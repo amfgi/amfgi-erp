@@ -137,6 +137,9 @@ model Company {
   journalTemplates          JournalTemplate[]
   journalAttachments        JournalAttachment[]
   journalCounter            JournalCounter?
+  salesInvoices             SalesInvoice[]
+  salesInvoiceLines         SalesInvoiceLine[]
+  salesInvoiceCounter       SalesInvoiceCounter?
 }
 
 model User {
@@ -1116,6 +1119,7 @@ model Customer {
   contacts              CustomerContact[]
   jobs                  Job[]
   salesQueries          SalesQuery[]
+  salesInvoices         SalesInvoice[]
 
   @@unique([companyId, id])
   @@unique([companyId, externalPartyId])
@@ -1215,6 +1219,7 @@ model SalesQuery {
   attachments    SalesAttachment[]
   quotationDocuments SalesQuotationDocument[]
   workLogs       SalesWorkLog[]
+  invoices       SalesInvoice[]
 
   @@unique([companyId, id])
   @@unique([companyId, queryNumberKey])
@@ -1225,6 +1230,75 @@ model SalesQuery {
   @@index([companyId, customerId])
   @@index([companyId, salesmanId])
   @@index([assignedToId])
+}
+
+enum SalesInvoiceStatus {
+  DRAFT
+  ISSUED
+  VOID
+}
+
+/// Customer invoice copied from a purchase order. The journal id lives here so JournalEntry columns stay unchanged.
+/// At most one DRAFT or ISSUED row per purchase order is enforced by SalesInvoice_one_open_per_order.
+model SalesInvoice {
+  id                  String             @id @default(cuid())
+  companyId           String
+  salesQueryId        String
+  customerId          String
+  invoiceNumber       String
+  invoiceNumberKey    String
+  status              SalesInvoiceStatus @default(DRAFT)
+  invoiceDate         DateTime           @db.Date
+  subtotal            Decimal            @default(0) @db.Decimal(18, 2)
+  vatAmount           Decimal            @default(0) @db.Decimal(18, 2)
+  originalSubtotal    Decimal            @default(0) @db.Decimal(18, 2)
+  originalVatAmount   Decimal            @default(0) @db.Decimal(18, 2)
+  journalEntryId      String?
+  voidJournalEntryId  String?
+  createdById         String?
+  issuedAt            DateTime?
+  voidedAt            DateTime?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  company          Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  salesQuery       SalesQuery        @relation(fields: [companyId, salesQueryId], references: [companyId, id], onDelete: Restrict)
+  customer         Customer          @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict)
+  lines            SalesInvoiceLine[]
+  journalEntry     JournalEntry?     @relation("InvoiceIssueJournal", fields: [journalEntryId], references: [id], onDelete: Restrict)
+  voidJournalEntry JournalEntry?     @relation("InvoiceVoidJournal", fields: [voidJournalEntryId], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, invoiceNumberKey])
+  @@unique([journalEntryId])
+  @@unique([voidJournalEntryId])
+  @@index([companyId, status, invoiceDate])
+  @@index([companyId, salesQueryId])
+  @@index([companyId, customerId])
+}
+
+model SalesInvoiceLine {
+  id             String   @id @default(cuid())
+  companyId      String
+  invoiceId      String
+  item           String   @db.VarChar(200)
+  description    String?  @db.Text
+  unitPrice      Decimal  @db.Decimal(18, 2)
+  quantity       Decimal  @db.Decimal(18, 3)
+  sourceQuantity Decimal  @db.Decimal(18, 3)
+  lineTotal      Decimal  @db.Decimal(18, 2)
+  sortOrder      Int      @default(0)
+
+  company Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invoice SalesInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, invoiceId, sortOrder])
+}
+
+model SalesInvoiceCounter {
+  companyId  String @id
+  lastNumber Int    @default(0)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 }
 
 model SalesWorkLog {
@@ -2892,11 +2966,13 @@ model JournalEntry {
   createdAt       DateTime           @default(now())
   updatedAt       DateTime           @updatedAt
 
-  company      Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  reversedFrom JournalEntry?       @relation("JournalReversal", fields: [reversedFromId], references: [id], onDelete: Restrict)
-  reversals    JournalEntry[]      @relation("JournalReversal")
-  lines        JournalLine[]
-  attachments  JournalAttachment[]
+  company         Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  reversedFrom    JournalEntry?       @relation("JournalReversal", fields: [reversedFromId], references: [id], onDelete: Restrict)
+  reversals       JournalEntry[]      @relation("JournalReversal")
+  lines           JournalLine[]
+  attachments     JournalAttachment[]
+  issuedInvoices  SalesInvoice[]      @relation("InvoiceIssueJournal")
+  voidedInvoices  SalesInvoice[]      @relation("InvoiceVoidJournal")
 
   @@unique([companyId, entryNumber])
   @@unique([companyId, idempotencyKey])

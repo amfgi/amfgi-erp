@@ -1,5 +1,6 @@
 import type { AccountNormalSide, FinancialStatementSection, Prisma, PrismaClient } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import { INVENTORY_ACCOUNT_NAME, shouldInsertInventoryAccount } from '@/lib/sales/invoicePosting';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -69,7 +70,10 @@ export async function ensureAccountingDefaults(db: Db, companyId: string): Promi
   }
 
   const typeCount = await db.ledgerAccountType.count({ where: { companyId } });
-  if (typeCount > 0) return;
+  if (typeCount > 0) {
+    await ensureInventoryAccount(db, companyId);
+    return;
+  }
 
   const groups = await db.ledgerStatementGroup.findMany({
     where: { companyId },
@@ -111,5 +115,33 @@ export async function ensureAccountingDefaults(db: Db, companyId: string): Promi
         isActive: true,
       }];
     }),
+  });
+  await ensureInventoryAccount(db, companyId);
+}
+
+const INVENTORY_TYPE_NAME = 'Other Current Asset';
+
+/** Adds Inventory under Other Current Asset when that name is missing. Does not change any other account. */
+export async function ensureInventoryAccount(db: Db, companyId: string): Promise<void> {
+  const existing = await db.ledgerAccount.findFirst({
+    where: { companyId, name: { equals: INVENTORY_ACCOUNT_NAME, mode: 'insensitive' } },
+    select: { name: true },
+  });
+  if (!shouldInsertInventoryAccount(existing ? [existing.name] : [])) return;
+
+  const type = await db.ledgerAccountType.findFirst({
+    where: { companyId, name: INVENTORY_TYPE_NAME },
+    select: { id: true },
+  });
+  if (!type) return;
+
+  await db.ledgerAccount.create({
+    data: {
+      id: randomUUID(),
+      companyId,
+      accountTypeId: type.id,
+      name: INVENTORY_ACCOUNT_NAME,
+      isActive: true,
+    },
   });
 }

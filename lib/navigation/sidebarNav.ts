@@ -151,6 +151,7 @@ export const SIDEBAR_NAV_ENTRIES: SidebarNavEntry[] = [
 			{ href: '/sales/queries', label: 'Queries', perm: P.SALES_QUERY_VIEW },
 			{ href: '/sales/quotations', label: 'Quotations', perm: P.SALES_QUOTATION_VIEW },
 			{ href: '/sales/purchase-orders', label: 'Purchase Orders', perm: P.SALES_PURCHASE_ORDERS_VIEW },
+			{ href: '/sales/invoices', label: 'Invoices', perm: P.SALES_PURCHASE_ORDERS_VIEW },
 		],
 	},
 	{

@@ -408,6 +408,7 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
   const [logOpen, setLogOpen] = useState(false);
   const [documentsOpen, setDocumentsOpen] = useState(false);
   const [jobSaving, setJobSaving] = useState(false);
+  const [invoiceOpening, setInvoiceOpening] = useState(false);
   const [email, setEmail] = useState('');
   const [address, setAddress] = useState('');
   const [tradeLicenseNumber, setTradeLicenseNumber] = useState('');
@@ -963,6 +964,28 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
     }
   }
 
+  async function openInvoice() {
+    if (!id || invoiceOpening) return;
+    setInvoiceOpening(true);
+    try {
+      const response = await fetch('/api/sales/invoices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ salesQueryId: id }),
+      });
+      const body = await response.json();
+      if (!response.ok || !body.success) {
+        toast.error(typeof body.error === 'string' ? body.error : 'Could not open the invoice');
+        return;
+      }
+      router.push(`/sales/invoices/${body.data.id}`);
+    } catch {
+      toast.error('Could not open the invoice');
+    } finally {
+      setInvoiceOpening(false);
+    }
+  }
+
   function openCreateJob() {
     const customer = record?.customer;
     setEmail(customer?.email?.trim() ?? '');
@@ -1443,15 +1466,22 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
             Extra notes
             <textarea value={purchaseOrderNotes} onChange={(event) => setPurchaseOrderNotes(event.target.value)} disabled={!purchaseOrderEditable} rows={3} className={`${INPUT_CLASS} resize-none`} />
           </label>
-          {record.job ? (
-            <Button type="button" variant="outline" size="sm" data-nav-href={`/customers/jobs/${record.job!.id}`} onClick={() => router.push(`/customers/jobs/${record.job!.id}`)}>
-              Open job {record.job.jobNumber}
-            </Button>
-          ) : purchaseOrderEditable && access.jobCreate ? (
-            <Button type="button" size="sm" onClick={openCreateJob}>
-              Create job
-            </Button>
-          ) : null}
+          <div className="flex flex-wrap gap-2">
+            {record.job ? (
+              <Button type="button" variant="outline" size="sm" data-nav-href={`/customers/jobs/${record.job!.id}`} onClick={() => router.push(`/customers/jobs/${record.job!.id}`)}>
+                Open job {record.job.jobNumber}
+              </Button>
+            ) : purchaseOrderEditable && access.jobCreate ? (
+              <Button type="button" size="sm" onClick={openCreateJob}>
+                Create job
+              </Button>
+            ) : null}
+            {access.purchaseOrdersManage ? (
+              <Button type="button" variant="outline" size="sm" disabled={invoiceOpening} onClick={() => void openInvoice()}>
+                {invoiceOpening ? 'Opening invoice…' : 'Invoice'}
+              </Button>
+            ) : null}
+          </div>
         </Section>
       ) : null}
 
