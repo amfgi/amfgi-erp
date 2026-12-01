@@ -27,6 +27,7 @@ export interface HrEmployee {
   phone: string | null;
   designation: string | null;
   department: string | null;
+  employmentType?: string | null;
   photoUrl: string | null;
   status: HrEmployeeStatus;
   portalEnabled: boolean;
@@ -69,6 +70,7 @@ export interface HrEmployeeExportRecord {
   portalEnabled: boolean;
   adminNotes: string | null;
   profileExtension: unknown;
+  company?: { id: string; name: string; slug: string } | null;
   currentCompensation?: HrEmployeeCompensationSnapshot | null;
 }
 

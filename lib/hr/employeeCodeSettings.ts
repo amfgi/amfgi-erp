@@ -14,6 +14,14 @@ export type EmployeeCodeSettings = {
   countingStyle: EmployeeCodeCountingStyle;
   /** First number when no matching codes exist yet. */
   startFrom: number;
+  /** Forward-only last issued sequence for each prefix and period. Never reused. */
+  issuedMarks: EmployeeCodeIssuedMark[];
+};
+
+export type EmployeeCodeIssuedMark = {
+  prefix: string;
+  period: string | null;
+  sequence: number;
 };
 
 export const DEFAULT_EMPLOYEE_CODE_SETTINGS: EmployeeCodeSettings = {
@@ -23,6 +31,7 @@ export const DEFAULT_EMPLOYEE_CODE_SETTINGS: EmployeeCodeSettings = {
   padLength: 4,
   countingStyle: 'SEQUENTIAL',
   startFrom: 1,
+  issuedMarks: [],
 };
 
 export const EMPLOYEE_CODE_COUNTING_STYLE_OPTIONS: Array<{
@@ -101,7 +110,80 @@ export function normalizeEmployeeCodeSettings(raw: unknown): EmployeeCodeSetting
     padLength: normalizePadLength(rec.padLength, fallback.padLength),
     countingStyle: normalizeCountingStyle(rec.countingStyle, fallback.countingStyle),
     startFrom: normalizeStartFrom(rec.startFrom, fallback.startFrom),
+    issuedMarks: normalizeIssuedMarks(rec.issuedMarks),
   };
+}
+
+function normalizeIssuedMarks(raw: unknown): EmployeeCodeIssuedMark[] {
+  if (!Array.isArray(raw)) return [];
+  const byKey = new Map<string, EmployeeCodeIssuedMark>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const prefix = normalizePrefix(rec.prefix, '');
+    const sequence = typeof rec.sequence === 'number' ? rec.sequence : Number(rec.sequence);
+    if (!prefix || !Number.isInteger(sequence) || sequence < 1) continue;
+    const period = rec.period == null || rec.period === '' ? null : String(rec.period).trim();
+    if (period && !/^\d{4}(\d{2})?$/.test(period)) continue;
+    const mark = { prefix, period, sequence };
+    const key = issuedMarkKey(prefix, period);
+    const previous = byKey.get(key);
+    if (!previous || previous.sequence < sequence) byKey.set(key, mark);
+  }
+  return [...byKey.values()];
+}
+
+function issuedMarkKey(prefix: string, period: string | null): string {
+  return `${prefix.trim().toLowerCase()}|${period ?? ''}`;
+}
+
+export function readIssuedSequence(
+  settings: EmployeeCodeSettings,
+  prefix: string,
+  period: string | null,
+): number | null {
+  const key = issuedMarkKey(prefix, period);
+  const mark = normalizeEmployeeCodeSettings(settings).issuedMarks.find(
+    (item) => issuedMarkKey(item.prefix, item.period) === key,
+  );
+  return mark?.sequence ?? null;
+}
+
+/** Raises the stored sequence for this prefix and period. A lower number does not move it backward. */
+export function bumpIssuedSequence(
+  settings: EmployeeCodeSettings,
+  prefix: string,
+  period: string | null,
+  sequence: number,
+): EmployeeCodeSettings {
+  const normalized = normalizeEmployeeCodeSettings(settings);
+  if (!Number.isInteger(sequence) || sequence < 1) return normalized;
+  const key = issuedMarkKey(prefix, period);
+  const previous = normalized.issuedMarks.find((item) => issuedMarkKey(item.prefix, item.period) === key);
+  const next = Math.max(previous?.sequence ?? 0, sequence);
+  return {
+    ...normalized,
+    issuedMarks: [
+      ...normalized.issuedMarks.filter((item) => issuedMarkKey(item.prefix, item.period) !== key),
+      { prefix, period, sequence: next },
+    ],
+  };
+}
+
+/** Records a code that has been issued, including one that is about to leave its series. */
+export function rememberIssuedEmployeeCode(settings: EmployeeCodeSettings, code: string): EmployeeCodeSettings {
+  const normalized = normalizeEmployeeCodeSettings(settings);
+  const parsed = parseEmployeeCode(code, normalized);
+  if (!parsed) return normalized;
+  return bumpIssuedSequence(normalized, parsed.prefix, parsed.period, parsed.sequence);
+}
+
+/** Replaces stored marks with the highest sequence present in these codes. */
+export function issuedMarksForCodes(settings: EmployeeCodeSettings, codes: string[]): EmployeeCodeSettings {
+  return codes.reduce(
+    (current, code) => rememberIssuedEmployeeCode(current, code),
+    { ...normalizeEmployeeCodeSettings(settings), issuedMarks: [] },
+  );
 }
 
 export function isTemporaryEmploymentType(value: string | null | undefined): boolean {
@@ -198,22 +280,6 @@ export function employeeCodeSeriesPrefixes(settings: EmployeeCodeSettings): stri
   return prefixes;
 }
 
-/** Highest number on either prefix for the same separator and period. Pass the original settings, not a prefix-swapped copy. */
-export function extractSharedMaxSequence(
-  codes: string[],
-  settings: EmployeeCodeSettings,
-  referenceDate = new Date(),
-): number | null {
-  const normalized = normalizeEmployeeCodeSettings(settings);
-  let max: number | null = null;
-  for (const prefix of employeeCodeSeriesPrefixes(normalized)) {
-    const seriesMax = extractMaxSequenceFromCodes(codes, { ...normalized, prefix }, referenceDate);
-    if (seriesMax === null) continue;
-    max = max === null ? seriesMax : Math.max(max, seriesMax);
-  }
-  return max;
-}
-
 export function nextEmployeeCodeFromExisting(
   codes: string[],
   settings: EmployeeCodeSettings,
@@ -221,9 +287,29 @@ export function nextEmployeeCodeFromExisting(
   employmentType?: string | null,
 ): string {
   const normalized = normalizeEmployeeCodeSettings(settings);
-  const max = extractSharedMaxSequence(codes, normalized, referenceDate);
-  const next = max === null ? normalized.startFrom : max + 1;
-  return formatEmployeeCode(codeSettingsForEmploymentType(normalized, employmentType), next, referenceDate);
+  const target = codeSettingsForEmploymentType(normalized, employmentType);
+  const next = nextSeriesSequence(codes, normalized, target, referenceDate);
+  return formatEmployeeCode(target, next, referenceDate);
+}
+
+function nextSeriesSequence(
+  codes: string[],
+  settings: EmployeeCodeSettings,
+  series: EmployeeCodeSettings,
+  referenceDate: Date,
+): number {
+  const period = periodKeyForStyle(series.countingStyle, referenceDate);
+  let live: number | null = null;
+  for (const code of codes) {
+    const parsed = parseEmployeeCode(code, settings);
+    if (!parsed || parsed.prefix.toLowerCase() !== series.prefix.toLowerCase()) continue;
+    if ((parsed.period ?? null) !== period) continue;
+    live = live === null ? parsed.sequence : Math.max(live, parsed.sequence);
+  }
+  const marked = readIssuedSequence(settings, series.prefix, period);
+  const known = [live, marked].filter((value): value is number => value !== null);
+  if (known.length === 0) return series.startFrom;
+  return Math.max(...known) + 1;
 }
 
 /** Example preview for the settings UI (uses startFrom, not live DB). */
@@ -266,24 +352,27 @@ function compareArrival(a: EmployeeCodeRenumberSource, b: EmployeeCodeRenumberSo
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
-/** Whoever arrived earlier gets the smaller number. One date or both is enough. Prefix follows employment type; the number is one series. */
+/** Whoever arrived earlier gets the smaller number inside their own prefix. The other prefix starts again at startFrom. */
 export function planEmployeeCodeRenumber(
   employees: EmployeeCodeRenumberSource[],
   settings: EmployeeCodeSettings,
   referenceDate = new Date()
 ): EmployeeCodeRenumberRow[] {
   const normalized = normalizeEmployeeCodeSettings(settings);
-  return [...employees].sort(compareArrival).map((employee, index) => ({
-    id: employee.id,
-    fullName: employee.fullName,
-    employmentType: employee.employmentType?.trim() || null,
-    oldCode: employee.employeeCode,
-    newCode: formatEmployeeCode(
-      codeSettingsForEmploymentType(normalized, employee.employmentType),
-      normalized.startFrom + index,
-      referenceDate,
-    ),
-  }));
+  const nextByPrefix = new Map<string, number>();
+  return [...employees].sort(compareArrival).map((employee) => {
+    const series = codeSettingsForEmploymentType(normalized, employee.employmentType);
+    const key = series.prefix.toLowerCase();
+    const sequence = nextByPrefix.get(key) ?? normalized.startFrom;
+    nextByPrefix.set(key, sequence + 1);
+    return {
+      id: employee.id,
+      fullName: employee.fullName,
+      employmentType: employee.employmentType?.trim() || null,
+      oldCode: employee.employeeCode,
+      newCode: formatEmployeeCode(series, sequence, referenceDate),
+    };
+  });
 }
 
 export function employeeCodeRenumberClash(rows: EmployeeCodeRenumberRow[]): string | null {
@@ -344,30 +433,16 @@ export function parseEmployeeCode(code: string, settings: EmployeeCodeSettings):
   return null;
 }
 
-function formatEmployeeCodeWithPeriod(
-  settings: EmployeeCodeSettings,
-  sequence: number,
-  period: string | null,
-  separator: string,
-): string {
-  const normalized = normalizeEmployeeCodeSettings(settings);
-  const padded = String(Math.max(0, Math.round(sequence))).padStart(normalized.padLength, '0');
-  const parts = [normalized.prefix];
-  if (period) parts.push(period);
-  parts.push(padded);
-  return parts.join(separator);
-}
-
 /**
  * Visible code after an employment-type change. The hidden employee id is not involved.
- * Keeps the number when the new prefix is free. Otherwise steps ahead, then back, inside the same period.
- * The person's own code must not be included in otherCodes.
+ * A different prefix takes the next number after that series. The caller's own code must not be in otherCodes.
  */
 export function employeeCodeForEmploymentType(
   currentCode: string,
   employmentType: string | null | undefined,
   settings: EmployeeCodeSettings,
   otherCodes: string[],
+  referenceDate = new Date(),
 ): string {
   const normalized = normalizeEmployeeCodeSettings(settings);
   const current = String(currentCode ?? '').trim();
@@ -377,27 +452,6 @@ export function employeeCodeForEmploymentType(
   const target = codeSettingsForEmploymentType(normalized, employmentType);
   if (target.prefix.toLowerCase() === parsed.prefix.toLowerCase()) return current;
 
-  const periodKey = parsed.period ?? '';
-  const used = new Set<number>();
-  for (const code of otherCodes) {
-    const row = parseEmployeeCode(code, normalized);
-    if (!row || row.separator !== parsed.separator || (row.period ?? '') !== periodKey) continue;
-    used.add(row.sequence);
-  }
-
-  const preferred = formatEmployeeCodeWithPeriod(target, parsed.sequence, parsed.period, parsed.separator);
-  const preferredTaken = otherCodes.some((code) => code.trim().toLowerCase() === preferred.toLowerCase());
-  if (!preferredTaken) return preferred;
-
-  const highest = Math.max(parsed.sequence, ...used, 0);
-  const limit = highest + used.size + 1;
-  for (let step = 1; step <= limit; step++) {
-    const ahead = parsed.sequence + step;
-    if (!used.has(ahead)) return formatEmployeeCodeWithPeriod(target, ahead, parsed.period, parsed.separator);
-    const behind = parsed.sequence - step;
-    if (behind >= 1 && !used.has(behind)) {
-      return formatEmployeeCodeWithPeriod(target, behind, parsed.period, parsed.separator);
-    }
-  }
-  return preferred;
+  const next = nextSeriesSequence(otherCodes, normalized, target, referenceDate);
+  return formatEmployeeCode(target, next, referenceDate);
 }
