@@ -1,4 +1,3 @@
-import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 
 import { prisma } from '@/lib/db/prisma';
@@ -7,7 +6,9 @@ import {
   applyEmployeeCodeRenumber,
   EmployeeCodeClashError,
   loadEmployeeCodeSettings,
+  lockEmployeeCodeAllocation,
   previewEmployeeCodeRenumber,
+  saveEmployeeCodeSettings,
 } from '@/lib/hr/allocateEmployeeCode';
 import {
   EMPLOYEE_CODE_COUNTING_STYLES,
@@ -99,26 +100,27 @@ export async function PUT(req: Request) {
   if (!writeCompanyId) return errorResponse('companyId is required', 400);
   if (!authCtx.companyIds.includes(writeCompanyId)) return errorResponse('Forbidden', 403);
 
-  const settings = normalizeEmployeeCodeSettings({
-    prefix: parsed.data.prefix,
-    temporaryPrefix: parsed.data.temporaryPrefix ?? '',
-    separator: parsed.data.separator,
-    padLength: parsed.data.padLength,
-    countingStyle: parsed.data.countingStyle,
-    startFrom: parsed.data.startFrom,
-  });
-  if (employeeCodePrefixesClash(settings.prefix, settings.temporaryPrefix)) {
+  if (employeeCodePrefixesClash(parsed.data.prefix, parsed.data.temporaryPrefix ?? '')) {
     return errorResponse(
       'The temporary prefix must differ from the company prefix, and one must not begin with the other.',
       422,
     );
   }
 
-  await prisma.company.update({
-    where: { id: writeCompanyId },
-    data: {
-      hrEmployeeCodeSettings: settings as unknown as Prisma.InputJsonValue,
-    },
+  const settings = await prisma.$transaction(async (tx) => {
+    await lockEmployeeCodeAllocation(tx, writeCompanyId);
+    const existing = await loadEmployeeCodeSettings(tx, writeCompanyId);
+    const next = normalizeEmployeeCodeSettings({
+      prefix: parsed.data.prefix,
+      temporaryPrefix: parsed.data.temporaryPrefix ?? '',
+      separator: parsed.data.separator,
+      padLength: parsed.data.padLength,
+      countingStyle: parsed.data.countingStyle,
+      startFrom: parsed.data.startFrom,
+      issuedMarks: existing.issuedMarks,
+    });
+    await saveEmployeeCodeSettings(tx, writeCompanyId, next);
+    return next;
   });
 
   const preview = await codePreview(writeCompanyId, settings);

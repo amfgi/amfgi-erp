@@ -1,4 +1,8 @@
-import { compareEmployeesByCodeSerial } from '@/lib/hr/employeeListQuery';
+import {
+  compareEmployeesByCodeSerial,
+  compareEmployeesByCompanyName,
+  compareEmployeesByTemporaryLast,
+} from '@/lib/hr/employeeListQuery';
 import { parseWorkforceProfile } from '@/lib/hr/workforceProfile';
 import type { HrEmployeeExportRecord } from '@/store/api/endpoints/hr';
 
@@ -25,6 +29,7 @@ export const EMPLOYEE_EXPORT_COLUMN_GROUPS: Array<{ id: EmployeeExportColumnGrou
 ];
 
 export const EMPLOYEE_EXPORT_COLUMNS: EmployeeExportColumnDef[] = [
+  { key: 'Company', label: 'Company', group: 'identity', exportOnly: true },
   { key: 'ID', label: 'ID', group: 'identity' },
   { key: 'Employee Code', label: 'Employee Code', group: 'identity' },
   { key: 'Full Name', label: 'Full Name', group: 'identity' },
@@ -109,22 +114,33 @@ function sortValue(employee: HrEmployeeExportRecord, sortBy: EmployeeExportSortK
   }
 }
 
+function compareExportRecordsWithinCompany(
+  a: HrEmployeeExportRecord,
+  b: HrEmployeeExportRecord,
+  sortBy: EmployeeExportSortKey,
+  factor: number
+): number {
+  if (sortBy === 'employeeCode') return compareEmployeesByCodeSerial(a, b) * factor;
+  const cmp = sortValue(a, sortBy).localeCompare(sortValue(b, sortBy), undefined, {
+    numeric: true,
+    sensitivity: 'base',
+  });
+  if (cmp !== 0) return cmp * factor;
+  return a.fullName.localeCompare(b.fullName, undefined, { sensitivity: 'base' }) * factor;
+}
+
 export function sortEmployeeExportRecords(
   rows: HrEmployeeExportRecord[],
   sortBy: EmployeeExportSortKey,
   direction: 'asc' | 'desc'
 ): HrEmployeeExportRecord[] {
   const factor = direction === 'asc' ? 1 : -1;
-  if (sortBy === 'employeeCode') {
-    return [...rows].sort((a, b) => compareEmployeesByCodeSerial(a, b) * factor);
-  }
   return [...rows].sort((a, b) => {
-    const cmp = sortValue(a, sortBy).localeCompare(sortValue(b, sortBy), undefined, {
-      numeric: true,
-      sensitivity: 'base',
-    });
-    if (cmp !== 0) return cmp * factor;
-    return a.fullName.localeCompare(b.fullName) * factor;
+    const companyCmp = compareEmployeesByCompanyName(a, b);
+    if (companyCmp !== 0) return companyCmp;
+    const temporaryCmp = compareEmployeesByTemporaryLast(a, b);
+    if (temporaryCmp !== 0) return temporaryCmp;
+    return compareExportRecordsWithinCompany(a, b, sortBy, factor);
   });
 }
 

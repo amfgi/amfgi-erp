@@ -2,6 +2,7 @@ import { Prisma, type EmployeeStatus, type PrismaClient } from '@prisma/client';
 
 import {
   allocateNextEmployeeCode,
+  commitIssuedEmployeeCode,
   loadEmployeeCodeSettings,
   lockEmployeeCodeAllocation,
   resolveEmployeeCodeForTypeChange,
@@ -242,7 +243,9 @@ export async function runEmployeeBulkImport(
         try {
           emp = await prisma.$transaction(async (tx) => {
             await lockEmployeeCodeAllocation(tx, companyId);
-            const { code } = await allocateNextEmployeeCode(tx, companyId, new Date(), row.employmentType);
+            const allocated = await allocateNextEmployeeCode(tx, companyId, new Date(), row.employmentType);
+            await commitIssuedEmployeeCode(tx, companyId, allocated.settings, allocated.code);
+            const code = allocated.code;
             return tx.employee.create({
               data: employeeCreateData(companyId, row, patch, nationality ?? null, code),
             });

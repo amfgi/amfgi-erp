@@ -3,6 +3,7 @@ import {
   compareEmployeesByCodeSerial,
   filterEmployeesByWorkforceFilters,
   parseEmployeeFilterValues,
+  sortEmployeesByCompanyThenCode,
   sortEmployeesByName,
 } from '@/lib/hr/employeeListQuery';
 
@@ -96,5 +97,46 @@ describe('employee list query filters', () => {
       { fullName: 'Ann', preferredName: null },
     ]);
     expect(sorted.map((row) => row.preferredName || row.fullName)).toEqual(['Ann', 'Bea', 'Zed']);
+  });
+
+  it('groups employees by company name, then code serial, with a missing company last', () => {
+    const rows = [
+      { employeeCode: 'B-0001', fullName: 'Bee', preferredName: null, company: { name: 'Beta' } },
+      { employeeCode: 'A-0010', fullName: 'Ten', preferredName: null, company: { name: 'Alpha' } },
+      { employeeCode: 'A-0001', fullName: 'One', preferredName: null, company: { name: 'Alpha' } },
+      { employeeCode: 'Z-0001', fullName: 'None', preferredName: null, company: null },
+    ];
+    const sorted = sortEmployeesByCompanyThenCode(rows);
+    expect(sorted.map((row) => row.employeeCode)).toEqual(['A-0001', 'A-0010', 'B-0001', 'Z-0001']);
+  });
+
+  it('lists a company regular employees before that company temporary employees', () => {
+    const rows = [
+      {
+        employeeCode: 'TEMP-0001',
+        fullName: 'Temp',
+        preferredName: null,
+        employmentType: 'Temporary',
+        company: { name: 'Alpha' },
+      },
+      { employeeCode: 'A-0010', fullName: 'Ten', preferredName: null, employmentType: 'Permanent', company: { name: 'Alpha' } },
+      { employeeCode: 'A-0001', fullName: 'One', preferredName: null, company: { name: 'Alpha' } },
+      {
+        employeeCode: 'B-TEMP-0001',
+        fullName: 'Beta temp',
+        preferredName: null,
+        employmentType: 'temporary',
+        company: { name: 'Beta' },
+      },
+      { employeeCode: 'B-0002', fullName: 'Bee', preferredName: null, employmentType: 'Permanent', company: { name: 'Beta' } },
+    ];
+    const sorted = sortEmployeesByCompanyThenCode(rows);
+    expect(sorted.map((row) => row.employeeCode)).toEqual([
+      'A-0001',
+      'A-0010',
+      'TEMP-0001',
+      'B-0002',
+      'B-TEMP-0001',
+    ]);
   });
 });

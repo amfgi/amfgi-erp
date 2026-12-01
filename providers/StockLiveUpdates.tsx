@@ -568,6 +568,8 @@ export default function StockLiveUpdates() {
           employeeType?: string;
           portal?: string;
           compensation?: string;
+          companyId?: string;
+          designation?: string;
         };
         const searchParams = new URLSearchParams();
         searchParams.set('limit', String(params.limit));
@@ -582,6 +584,8 @@ export default function StockLiveUpdates() {
         if (params.compensation && params.compensation !== 'ALL') {
           searchParams.set('compensation', params.compensation);
         }
+        if (params.companyId?.trim()) searchParams.set('companyId', params.companyId.trim());
+        if (params.designation?.trim()) searchParams.set('designation', params.designation.trim());
         const json = await fetchJson<{ data: unknown }>(`/api/hr/employees?${searchParams.toString()}`);
         upsertQueryData(appApi, 'getHrEmployeesPage', arg, json.data);
       }),

@@ -93,6 +93,7 @@ function visaHoldingLabel(value: string) {
 export function employeeToExportRow(employee: HrEmployeeExportRecord): Record<string, string | boolean> {
   const profile = parseWorkforceProfile(employee.profileExtension);
   return {
+    Company: employee.company?.name?.trim() || '',
     ID: employee.id,
     'Employee Code': employee.employeeCode,
     'Full Name': employee.fullName,

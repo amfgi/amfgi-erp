@@ -4,9 +4,11 @@ import {
   employeeCodeForEmploymentType,
   employeeCodeRenumberClash,
   employeeCodeSeriesPrefixes,
+  issuedMarksForCodes,
   nextEmployeeCodeFromExisting,
   planEmployeeCodeRenumber,
   readEmployeeCodeSettingsFromCompanyData,
+  rememberIssuedEmployeeCode,
   temporaryEmployeeCode,
   type EmployeeCodeRenumberRow,
   type EmployeeCodeSettings,
@@ -62,6 +64,27 @@ export async function allocateNextEmployeeCode(
   return { code, settings };
 }
 
+export async function saveEmployeeCodeSettings(
+  db: DbClient,
+  companyId: string,
+  settings: EmployeeCodeSettings,
+): Promise<void> {
+  await db.company.update({
+    where: { id: companyId },
+    data: { hrEmployeeCodeSettings: settings as unknown as Prisma.InputJsonValue },
+  });
+}
+
+/** Records a code that was actually issued. Call inside the same transaction as the employee write. */
+export async function commitIssuedEmployeeCode(
+  db: DbClient,
+  companyId: string,
+  settings: EmployeeCodeSettings,
+  code: string,
+): Promise<void> {
+  await saveEmployeeCodeSettings(db, companyId, rememberIssuedEmployeeCode(settings, code));
+}
+
 /** Next visible code when employment type changes. Caller must already hold the company row lock. */
 export async function resolveEmployeeCodeForTypeChange(
   db: DbClient,
@@ -75,12 +98,19 @@ export async function resolveEmployeeCodeForTypeChange(
     where: { companyId, NOT: { id: employeeId } },
     select: { employeeCode: true },
   });
-  return employeeCodeForEmploymentType(
+  const next = employeeCodeForEmploymentType(
     currentCode,
     employmentType,
     settings,
     others.map((row) => row.employeeCode),
   );
+  if (next === currentCode.trim()) return currentCode;
+  await saveEmployeeCodeSettings(
+    db,
+    companyId,
+    rememberIssuedEmployeeCode(rememberIssuedEmployeeCode(settings, currentCode), next),
+  );
+  return next;
 }
 
 export async function syncPayRunEmployeeCode(
@@ -163,6 +193,11 @@ export async function applyEmployeeCodeRenumber(
         });
         await syncPayRunEmployeeCode(tx, companyId, row.id, row.newCode);
       }
+      await saveEmployeeCodeSettings(
+        tx,
+        companyId,
+        issuedMarksForCodes(settings, plan.map((row) => row.newCode)),
+      );
       return plan;
     },
     { timeout: 120_000 }

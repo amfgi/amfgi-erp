@@ -2,7 +2,7 @@ import { prisma } from '@/lib/db/prisma';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
 import type { Employee, Prisma } from '@prisma/client';
 import { Prisma as PrismaNS } from '@prisma/client';
-import { allocateNextEmployeeCode, lockEmployeeCodeAllocation } from '@/lib/hr/allocateEmployeeCode';
+import { allocateNextEmployeeCode, commitIssuedEmployeeCode, lockEmployeeCodeAllocation } from '@/lib/hr/allocateEmployeeCode';
 import { provisionEmployeeUser } from '@/lib/hr/provisionEmployeeUser';
 import {
   checkEmployeeEmailUserConflict,
@@ -19,7 +19,7 @@ import {
   countEmployeeDirectoryStats,
   filterEmployeesByWorkforceFilters,
   readEmployeeDirectoryFiltersFromSearchParams,
-  sortEmployeesByCodeSerial,
+  sortEmployeesByCompanyThenCode,
 } from '@/lib/hr/employeeListQuery';
 import { batchCurrentCompensationForEmployees } from '@/lib/import-export/employeeCompensationServer';
 import { canHrCompensationView } from '@/lib/hr/compensationPermissions';
@@ -147,12 +147,12 @@ export async function GET(req: Request) {
 
     const list = await prisma.employee.findMany({
       where,
-      orderBy: [{ fullName: 'asc' }],
+      orderBy: [{ company: { name: 'asc' } }, { fullName: 'asc' }],
       take: 10000,
       select: exportSelect,
     });
     const filtered = filterEmployeesByWorkforceFilters(list, directoryFilters);
-    const sorted = sortEmployeesByCodeSerial(filtered);
+    const sorted = sortEmployeesByCompanyThenCode(filtered);
     const compensationByEmployee = await batchCurrentCompensationForEmployees(
       prisma,
       companyIds,
@@ -252,7 +252,7 @@ export async function GET(req: Request) {
         loadDesignationChoices(companyIds),
       ]);
       const filtered = applyEmployeeTypeFilter(allRows);
-      const ordered = sortEmployeesByCodeSerial(filtered);
+      const ordered = sortEmployeesByCompanyThenCode(filtered);
       const typeSource = needsTypeFilter ? allRows : typeRows;
       const employeeTypes = Array.from(
         new Set(
@@ -392,7 +392,9 @@ export async function POST(req: Request) {
       try {
         const result = await prisma.$transaction(async (tx) => {
           await lockEmployeeCodeAllocation(tx, companyId);
-          const employeeCode = (await allocateNextEmployeeCode(tx, companyId, new Date(), d.employmentType)).code;
+          const allocated = await allocateNextEmployeeCode(tx, companyId, new Date(), d.employmentType);
+          await commitIssuedEmployeeCode(tx, companyId, allocated.settings, allocated.code);
+          const employeeCode = allocated.code;
           const emp = await tx.employee.create({
             data: {
               companyId,

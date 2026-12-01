@@ -12,6 +12,10 @@ import AttendanceEntryGrid, {
   type AttendanceGridEmployee,
 } from '@/components/hr/AttendanceEntryGrid';
 import {
+  draftMatchesAbsentTarget,
+  listAbsentMarkTargets,
+} from '@/lib/hr/absentMarkTargets';
+import {
   defaultUnpaidLeaveTypeId,
   isDraftNonWorking,
   normalizeDraftStatusFromApi,
@@ -661,8 +665,8 @@ export default function AttendanceCreatePage() {
   const [search, setSearch] = useState('');
   const [scopeFilter, setScopeFilter] = useState<'all' | 'assigned' | 'exceptions'>('all');
   const [insertEmployeeId, setInsertEmployeeId] = useState('');
-  const [bulkAbsentSnapshot, setBulkAbsentSnapshot] = useState<AttendanceDraftRow[] | null>(null);
-  const [bulkAbsentConfirm, setBulkAbsentConfirm] = useState<'mark' | 'undo' | null>(null);
+  const [markAbsentOpen, setMarkAbsentOpen] = useState(false);
+  const [absentTargetId, setAbsentTargetId] = useState('all');
   const [saveValidationConfirm, setSaveValidationConfirm] = useState<SaveValidationIssues | null>(null);
   const [includeAllJobs, setIncludeAllJobs] = useState(false);
   const [allJobOptions, setAllJobOptions] = useState<AllJobOption[]>([]);
@@ -808,7 +812,6 @@ export default function AttendanceCreatePage() {
 
       if (!suspendHistoryRef.current && options?.recordUndo !== false) {
         pushUndoSnapshot(current);
-        setBulkAbsentSnapshot(null);
       }
 
       draftsRef.current = next;
@@ -824,7 +827,6 @@ export default function AttendanceCreatePage() {
     undoStackRef.current = stack.slice(0, -1);
     redoStackRef.current = [...redoStackRef.current, cloneDraftRows(draftsRef.current)];
     restoreDraftRows(previous);
-    setBulkAbsentSnapshot(null);
     syncHistoryUi();
   }, [restoreDraftRows, syncHistoryUi]);
 
@@ -840,7 +842,7 @@ export default function AttendanceCreatePage() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (bulkAbsentConfirm !== null) return;
+      if (markAbsentOpen) return;
 
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
@@ -879,7 +881,7 @@ export default function AttendanceCreatePage() {
 
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [bulkAbsentConfirm, redo, undo]);
+  }, [markAbsentOpen, redo, undo]);
 
   useEffect(() => {
     let cancelled = false;
@@ -894,7 +896,7 @@ export default function AttendanceCreatePage() {
       }
       if (!cancelled) {
         setLoading(true);
-        setBulkAbsentSnapshot(null);
+        setMarkAbsentOpen(false);
       }
 
       const [scheduleRes, attendanceRes, leaveTypesRes, activeEmpRes, onLeaveEmpRes, leavePreviewRes] =
@@ -1325,6 +1327,11 @@ export default function AttendanceCreatePage() {
       });
   }, [assignmentsById, deferredSearch, drafts, employeeById, externalJobMetaById, leaveSectionEmployeeIdSet, scopeFilter]);
 
+  const absentTargets = useMemo(
+    () => listAbsentMarkTargets(mainSheetDrafts, employeeById, leaveSectionEmployeeIdSet),
+    [employeeById, leaveSectionEmployeeIdSet, mainSheetDrafts]
+  );
+
   const visibleLeaveSectionDrafts = useMemo(() => {
     return drafts
       .filter((draft) => leaveSectionEmployeeIdSet.has(draft.employeeId))
@@ -1418,7 +1425,6 @@ export default function AttendanceCreatePage() {
         if (session.employeeId !== employeeId || !session.pushed) {
           pushUndoSnapshot(draftsRef.current);
           editHistorySessionRef.current = { employeeId, pushed: true };
-          setBulkAbsentSnapshot(null);
         }
         scheduleEditHistorySessionReset();
       }
@@ -1546,32 +1552,27 @@ export default function AttendanceCreatePage() {
     setInsertEmployeeId('');
   };
 
-  const openBulkAbsentConfirm = () => {
+  const openMarkAbsent = () => {
     if (!canEdit || mainSheetDrafts.length === 0) return;
-    setBulkAbsentConfirm(bulkAbsentSnapshot ? 'undo' : 'mark');
+    setAbsentTargetId('all');
+    setMarkAbsentOpen(true);
   };
 
-  const confirmBulkAbsent = () => {
-    if (!bulkAbsentConfirm) return;
-
-    if (bulkAbsentConfirm === 'undo' && bulkAbsentSnapshot) {
-      runWithoutHistory(() => {
-        restoreDraftRows(bulkAbsentSnapshot);
-        setBulkAbsentSnapshot(null);
-      });
-    } else if (bulkAbsentConfirm === 'mark') {
-      setBulkAbsentSnapshot(cloneDraftRows(draftsRef.current));
-      applyDraftRows((prev) =>
-        prev.map((draft) => {
-          if (leaveSectionEmployeeIdSet.has(draft.employeeId)) {
-            return draft;
-          }
-          return applyAbsentToDraft(draft, leaveTypes);
-        })
-      );
+  const confirmMarkAbsent = () => {
+    const target = absentTargets.find((item) => item.id === absentTargetId);
+    if (!target) {
+      setMarkAbsentOpen(false);
+      return;
     }
-
-    setBulkAbsentConfirm(null);
+    applyDraftRows((prev) =>
+      prev.map((draft) => {
+        if (!draftMatchesAbsentTarget(draft, employeeById.get(draft.employeeId), target.id, leaveSectionEmployeeIdSet)) {
+          return draft;
+        }
+        return applyAbsentToDraft(draft, leaveTypes);
+      })
+    );
+    setMarkAbsentOpen(false);
   };
 
   const saveAll = async () => {
@@ -1771,16 +1772,14 @@ export default function AttendanceCreatePage() {
               </Button>
               <button
                 type="button"
-                disabled={drafts.length === 0}
-                onClick={openBulkAbsentConfirm}
+                disabled={mainSheetDrafts.length === 0}
+                onClick={openMarkAbsent}
                 className={cn(
                   TOOLBAR_TAG_CLASS,
-                  bulkAbsentSnapshot
-                    ? 'border-border bg-primary text-primary-foreground'
-                    : 'border-destructive/45 bg-destructive/12 text-destructive dark:text-destructive-foreground'
+                  'border-destructive/45 bg-destructive/12 text-destructive dark:text-destructive-foreground'
                 )}
               >
-                {bulkAbsentSnapshot ? 'Undo all absent' : 'Mark all absent'}
+                Mark absent
               </button>
             </>
           ) : null}
@@ -1914,46 +1913,83 @@ export default function AttendanceCreatePage() {
       </form>
 
       <Modal
-        isOpen={bulkAbsentConfirm !== null}
-        onClose={() => setBulkAbsentConfirm(null)}
-        title={bulkAbsentConfirm === 'undo' ? 'Undo all absent?' : 'Mark all employees absent?'}
-        size="sm"
+        isOpen={markAbsentOpen}
+        onClose={() => setMarkAbsentOpen(false)}
+        title="Mark absent?"
+        size="md"
         actions={
           <>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setBulkAbsentConfirm(null)}>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setMarkAbsentOpen(false)}>
               Cancel
             </Button>
             <Button
               type="button"
               size="sm"
-              variant={bulkAbsentConfirm === 'mark' ? 'destructive' : 'default'}
-              onClick={confirmBulkAbsent}
+              variant="destructive"
+              disabled={!absentTargets.some((target) => target.id === absentTargetId)}
+              onClick={confirmMarkAbsent}
             >
-              {bulkAbsentConfirm === 'undo' ? 'Restore rows' : 'Mark all absent'}
+              Mark absent
             </Button>
           </>
         }
       >
-        {bulkAbsentConfirm === 'mark' ? (
-          <div className="space-y-3 text-sm text-muted-foreground">
-            <p>
-              You are about to mark all <strong className="text-foreground">{mainSheetDrafts.length}</strong> employees
-              absent for <strong className="text-foreground">{formatWorkDateLabel(workDate)}</strong>.
-            </p>
-            <Alert variant="destructive">
-              <AlertDescription>
-                Check-in, check-out, and break times will be cleared on every row. Changes are not saved until you
-                click Save. You can undo from the toolbar before saving.
-              </AlertDescription>
-            </Alert>
-          </div>
-        ) : bulkAbsentConfirm === 'undo' ? (
-          <p className="text-sm text-muted-foreground">
-            Restore attendance rows for{' '}
-            <strong className="text-foreground">{formatWorkDateLabel(workDate)}</strong> to how they were before
-            marking all absent?
-          </p>
-        ) : null}
+        {(() => {
+          const target = absentTargets.find((item) => item.id === absentTargetId) ?? null;
+          const visibleCount = target
+            ? visibleDrafts.filter((draft) =>
+                draftMatchesAbsentTarget(
+                  draft,
+                  employeeById.get(draft.employeeId),
+                  target.id,
+                  leaveSectionEmployeeIdSet
+                )
+              ).length
+            : 0;
+          const hiddenCount = target ? Math.max(0, target.count - visibleCount) : 0;
+          return (
+            <div className="flex flex-col gap-3 text-sm text-muted-foreground">
+              <SearchSelect
+                items={absentTargets.map((item) => ({
+                  id: item.id,
+                  label: `${item.label} (${item.count})`,
+                  searchText: item.label,
+                }))}
+                value={target?.id ?? ''}
+                onChange={setAbsentTargetId}
+                placeholder="Choose who to mark absent"
+                openOnFocus
+                browseAllOnOpen
+                minCharactersToSearch={0}
+                allowClearButton={false}
+                dropdownInPortal
+                inputProps={{
+                  className:
+                    'h-10 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground shadow-sm focus:outline-none focus:ring-2 focus:ring-ring',
+                }}
+              />
+              {target ? (
+                <p>
+                  You are about to mark <strong className="text-foreground">{target.count}</strong> employees
+                  {target.id === 'all' ? '' : <> in <strong className="text-foreground">{target.label}</strong></>}{' '}
+                  absent for <strong className="text-foreground">{formatWorkDateLabel(workDate)}</strong>.
+                </p>
+              ) : null}
+              {hiddenCount > 0 ? (
+                <p>
+                  {hiddenCount} of them {hiddenCount === 1 ? 'is' : 'are'} hidden by the current search or scope
+                  filter. They will still be marked absent.
+                </p>
+              ) : null}
+              <Alert variant="destructive">
+                <AlertDescription>
+                  Check-in, check-out, and break times will be cleared on the selected rows. Changes are not saved
+                  until you click Save. You can undo from the toolbar before saving.
+                </AlertDescription>
+              </Alert>
+            </div>
+          );
+        })()}
       </Modal>
 
       <Modal
