@@ -6,10 +6,12 @@ import {
   extractMaxSequenceFromCodes,
   formatEmployeeCode,
   isTemporaryEmploymentType,
+  issuedMarksForCodes,
   nextEmployeeCodeFromExisting,
   normalizeEmployeeCodeSettings,
   planEmployeeCodeRenumber,
   previewEmployeeCodeExample,
+  rememberIssuedEmployeeCode,
   temporaryEmployeeCode,
   type EmployeeCodeRenumberSource,
 } from '@/lib/hr/employeeCodeSettings';
@@ -110,20 +112,56 @@ describe('employeeCodeSettings', () => {
     expect(isTemporaryEmploymentType(null)).toBe(false);
   });
 
-  it('shares one next number across the company and temporary prefixes', () => {
-    const settings = { ...DEFAULT_EMPLOYEE_CODE_SETTINGS, prefix: 'AMFGI', temporaryPrefix: 'TEMP' };
-    const codes = ['AMFGI-0008', 'TEMP-0003'];
-    expect(nextEmployeeCodeFromExisting(codes, settings, ref, 'Temporary')).toBe('TEMP-0009');
-    expect(nextEmployeeCodeFromExisting(codes, settings, ref, 'Full-time')).toBe('AMFGI-0009');
-    expect(nextEmployeeCodeFromExisting(codes, settings, ref, null)).toBe('AMFGI-0009');
-    const sameNumber = ['AMFGI-0015', 'TEMP-0003'];
-    expect(nextEmployeeCodeFromExisting(sameNumber, settings, ref, 'Temporary')).toBe('TEMP-0016');
-    expect(nextEmployeeCodeFromExisting(sameNumber, settings, ref, 'Permanent')).toBe('AMFGI-0016');
-    const duplicated = ['AMFGI-0015', 'TEMP-0015'];
-    expect(nextEmployeeCodeFromExisting(duplicated, settings, ref, 'Full-time')).toBe('AMFGI-0016');
+  it('counts the company prefix and the temporary prefix as separate series', () => {
+    const settings = {
+      ...DEFAULT_EMPLOYEE_CODE_SETTINGS,
+      prefix: 'AMFGI',
+      temporaryPrefix: 'TEMP',
+      separator: '_',
+    };
+    const codes = ['AMFGI_0029', 'TEMP_0012'];
+    expect(nextEmployeeCodeFromExisting(codes, settings, ref, 'Temporary')).toBe('TEMP_0013');
+    expect(nextEmployeeCodeFromExisting(codes, settings, ref, 'Full-time')).toBe('AMFGI_0030');
+    expect(nextEmployeeCodeFromExisting(codes, settings, ref, null)).toBe('AMFGI_0030');
+    expect(nextEmployeeCodeFromExisting(['AMFGI_0008', 'TEMP_0003'], settings, ref, 'Temporary')).toBe('TEMP_0004');
+    expect(nextEmployeeCodeFromExisting([], settings, ref, 'Temporary')).toBe('TEMP_0001');
+    expect(nextEmployeeCodeFromExisting([], settings, ref, 'Permanent')).toBe('AMFGI_0001');
   });
 
-  it('shares the yearly counter and ignores another year', () => {
+  it('does not fill a gap in the middle of a series', () => {
+    const settings = { ...DEFAULT_EMPLOYEE_CODE_SETTINGS, prefix: 'AMFGI', separator: '_' };
+    expect(nextEmployeeCodeFromExisting(['AMFGI_0001', 'AMFGI_0029'], settings, ref)).toBe('AMFGI_0030');
+  });
+
+  it('does not reuse a number that has already left its series', () => {
+    const settings = {
+      ...DEFAULT_EMPLOYEE_CODE_SETTINGS,
+      prefix: 'AMFGI',
+      temporaryPrefix: 'TEMP',
+      separator: '_',
+      issuedMarks: [{ prefix: 'TEMP', period: null, sequence: 12 }],
+    };
+    expect(nextEmployeeCodeFromExisting(['TEMP_0011', 'AMFGI_0030'], settings, ref, 'Temporary')).toBe('TEMP_0013');
+    expect(nextEmployeeCodeFromExisting(['AMFGI_0029'], settings, ref, 'Permanent')).toBe('AMFGI_0030');
+  });
+
+  it('keeps a lower stored number from moving the series backward', () => {
+    const settings = {
+      ...DEFAULT_EMPLOYEE_CODE_SETTINGS,
+      prefix: 'AMFGI',
+      temporaryPrefix: 'TEMP',
+      separator: '_',
+    };
+    const burned = rememberIssuedEmployeeCode(
+      rememberIssuedEmployeeCode(settings, 'TEMP_0012'),
+      'AMFGI_0030',
+    );
+    expect(nextEmployeeCodeFromExisting(['TEMP_0010'], burned, ref, 'Temporary')).toBe('TEMP_0013');
+    const stillBurned = rememberIssuedEmployeeCode(burned, 'TEMP_0004');
+    expect(nextEmployeeCodeFromExisting(['TEMP_0010'], stillBurned, ref, 'Temporary')).toBe('TEMP_0013');
+  });
+
+  it('counts each prefix inside the current year', () => {
     const settings = {
       ...DEFAULT_EMPLOYEE_CODE_SETTINGS,
       prefix: 'AMFGI',
@@ -131,9 +169,9 @@ describe('employeeCodeSettings', () => {
       countingStyle: 'YEARLY' as const,
       padLength: 3,
     };
-    expect(
-      nextEmployeeCodeFromExisting(['AMFGI-2025-099', 'TEMP-2026-002', 'AMFGI-2026-004'], settings, ref, 'Temporary'),
-    ).toBe('TEMP-2026-005');
+    const codes = ['AMFGI-2025-099', 'TEMP-2026-002', 'AMFGI-2026-004'];
+    expect(nextEmployeeCodeFromExisting(codes, settings, ref, 'Temporary')).toBe('TEMP-2026-003');
+    expect(nextEmployeeCodeFromExisting(codes, settings, ref, 'Full-time')).toBe('AMFGI-2026-005');
   });
 
   it('uses the company prefix for Temporary while the temporary prefix is blank', () => {
@@ -234,8 +272,8 @@ describe('planEmployeeCodeRenumber', () => {
     );
     expect(rows.map((row) => [row.id, row.newCode])).toEqual([
       ['temp', 'TEMP-0001'],
-      ['full', 'AMFGI-0002'],
-      ['other', 'AMFGI-0003'],
+      ['full', 'AMFGI-0001'],
+      ['other', 'AMFGI-0002'],
     ]);
     expect(employeeCodeRenumberClash(rows)).toBeNull();
   });
@@ -252,6 +290,31 @@ describe('planEmployeeCodeRenumber', () => {
     expect(rows.map((row) => row.newCode)).toEqual(['AMFGI-0001', 'AMFGI-0002']);
   });
 
+  it('replaces stored numbers with the renumbered series', () => {
+    const settings = {
+      ...DEFAULT_EMPLOYEE_CODE_SETTINGS,
+      prefix: 'AMFGI',
+      temporaryPrefix: 'TEMP',
+      issuedMarks: [
+        { prefix: 'AMFGI', period: null, sequence: 40 },
+        { prefix: 'TEMP', period: null, sequence: 12 },
+      ],
+    };
+    const rows = planEmployeeCodeRenumber(
+      [
+        { ...person('temp', 'TEMP-0012', '2019-01-01', '2019-01-01'), employmentType: 'Temporary' },
+        { ...person('full', 'AMFGI-0040', '2020-01-01', '2020-01-01'), employmentType: 'Full-time' },
+      ],
+      settings,
+      ref,
+    );
+    const reset = issuedMarksForCodes(settings, rows.map((row) => row.newCode));
+    expect(reset.issuedMarks).toEqual([
+      { prefix: 'TEMP', period: null, sequence: 1 },
+      { prefix: 'AMFGI', period: null, sequence: 1 },
+    ]);
+  });
+
   it('stops when the two series would share an ID', () => {
     expect(employeeCodeRenumberClash([
       { id: 'a', fullName: 'A', employmentType: 'Full-time', oldCode: 'A-1', newCode: 'AMFGI-0001' },
@@ -259,38 +322,34 @@ describe('planEmployeeCodeRenumber', () => {
     ])).toMatch(/same ID/);
   });
 
-  it('keeps one number when the new prefix is free', () => {
-    const settings = { ...DEFAULT_EMPLOYEE_CODE_SETTINGS, prefix: 'AMFGI', temporaryPrefix: 'TEMP' };
-    expect(employeeCodeForEmploymentType('TEMP-0016', 'Permanent', settings, [])).toBe('AMFGI-0016');
-    expect(employeeCodeForEmploymentType('AMFGI-0016', 'Temporary', settings, [])).toBe('TEMP-0016');
-    expect(employeeCodeForEmploymentType('AMFGI-0016', 'Part-time', settings, ['TEMP-0016'])).toBe('AMFGI-0016');
-  });
-
-  it('slides ahead, then back, when another employee already has the target code', () => {
-    const settings = { ...DEFAULT_EMPLOYEE_CODE_SETTINGS, prefix: 'AMFGI', temporaryPrefix: 'TEMP' };
-    expect(employeeCodeForEmploymentType('TEMP-0015', 'Permanent', settings, ['AMFGI-0015'])).toBe('AMFGI-0016');
-    expect(employeeCodeForEmploymentType('TEMP-0015', 'Permanent', settings, ['AMFGI-0015', 'TEMP-0016'])).toBe('AMFGI-0014');
-  });
-
-  it('keeps the year segment and ignores the same number in another year', () => {
+  it('takes the next number of the target series', () => {
     const settings = {
       ...DEFAULT_EMPLOYEE_CODE_SETTINGS,
       prefix: 'AMFGI',
       temporaryPrefix: 'TEMP',
-      countingStyle: 'YEARLY' as const,
+      separator: '_',
     };
-    expect(employeeCodeForEmploymentType('TEMP-2026-0015', 'Permanent', settings, ['AMFGI-2025-0015'])).toBe(
-      'AMFGI-2026-0015',
-    );
-    expect(employeeCodeForEmploymentType('TEMP-2026-0015', 'Permanent', settings, ['AMFGI-2026-0015'])).toBe(
-      'AMFGI-2026-0016',
-    );
+    expect(employeeCodeForEmploymentType('TEMP_0012', 'Permanent', settings, ['AMFGI_0029'], ref)).toBe('AMFGI_0030');
+    expect(
+      employeeCodeForEmploymentType('AMFGI_0015', 'Temporary', settings, ['TEMP_0012', 'AMFGI_0029'], ref),
+    ).toBe('TEMP_0013');
+    expect(employeeCodeForEmploymentType('TEMP_0012', 'Permanent', settings, [], ref)).toBe('AMFGI_0001');
+    expect(employeeCodeForEmploymentType('AMFGI_0029', 'Part-time', settings, ['TEMP_0012'], ref)).toBe('AMFGI_0029');
   });
 
-  it('keeps the separator already in the code when settings use a different one', () => {
-    const settings = { ...DEFAULT_EMPLOYEE_CODE_SETTINGS, prefix: 'AMFGI', temporaryPrefix: 'TEMP', separator: '_' };
-    expect(employeeCodeForEmploymentType('TEMP-0015', 'Parmanent', settings, ['AMFGI-0015'])).toBe('AMFGI-0016');
-    expect(employeeCodeForEmploymentType('TEMP-0016', 'Parmanent', settings, [])).toBe('AMFGI-0016');
+  it('uses the current period and the current separator', () => {
+    const yearly = {
+      ...DEFAULT_EMPLOYEE_CODE_SETTINGS,
+      prefix: 'AMFGI',
+      temporaryPrefix: 'TEMP',
+      countingStyle: 'YEARLY' as const,
+      padLength: 4,
+    };
+    expect(
+      employeeCodeForEmploymentType('TEMP-2025-0015', 'Permanent', yearly, ['AMFGI-2026-0004'], ref),
+    ).toBe('AMFGI-2026-0005');
+    const underscore = { ...DEFAULT_EMPLOYEE_CODE_SETTINGS, prefix: 'AMFGI', temporaryPrefix: 'TEMP', separator: '_' };
+    expect(employeeCodeForEmploymentType('TEMP-0012', 'Permanent', underscore, ['AMFGI-0029'], ref)).toBe('AMFGI_0030');
   });
 
   it('leaves a code that does not match the company pattern unchanged', () => {

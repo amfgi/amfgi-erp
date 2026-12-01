@@ -1,5 +1,6 @@
 import type { Employee, EmployeeStatus, Prisma, PrismaClient } from '@prisma/client';
 
+import { isTemporaryEmploymentType } from '@/lib/hr/employeeCodeSettings';
 import { employeeTypeFromProfileExtension } from '@/lib/hr/employeeTypeSettings';
 import { parseWorkforceProfile } from '@/lib/hr/workforceProfile';
 
@@ -203,6 +204,7 @@ export function sortEmployeesByName<T extends Pick<Employee, 'fullName'> & { pre
 type EmployeeCodeSerialSource = Pick<Employee, 'fullName'> & {
   preferredName?: string | null;
   employeeCode?: string | null;
+  employmentType?: string | null;
 };
 
 /** Trailing digits are the shared serial. The text before them is the prefix. */
@@ -238,6 +240,44 @@ export function compareEmployeesByCodeSerial(a: EmployeeCodeSerialSource, b: Emp
 
 export function sortEmployeesByCodeSerial<T extends EmployeeCodeSerialSource>(rows: T[]): T[] {
   return [...rows].sort(compareEmployeesByCodeSerial);
+}
+
+type EmployeeCompanyNameSource = {
+  company?: { name?: string | null } | null;
+};
+
+/** Blank company names sort after named companies. Named companies are A–Z. */
+export function compareEmployeesByCompanyName(a: EmployeeCompanyNameSource, b: EmployeeCompanyNameSource): number {
+  const aName = a.company?.name?.trim() ?? '';
+  const bName = b.company?.name?.trim() ?? '';
+  if (!aName || !bName) {
+    if (!aName && !bName) return 0;
+    return aName ? -1 : 1;
+  }
+  return aName.localeCompare(bName, undefined, { sensitivity: 'base' });
+}
+
+/** Regular employees before Temporary. Missing employment type stays with the regular list. */
+export function compareEmployeesByTemporaryLast(
+  a: { employmentType?: string | null },
+  b: { employmentType?: string | null }
+): number {
+  const aTemporary = isTemporaryEmploymentType(a.employmentType) ? 1 : 0;
+  const bTemporary = isTemporaryEmploymentType(b.employmentType) ? 1 : 0;
+  return aTemporary - bTemporary;
+}
+
+/** Company name, then regular employees, then that company's temporary employees, then code serial. */
+export function sortEmployeesByCompanyThenCode<
+  T extends EmployeeCodeSerialSource & EmployeeCompanyNameSource,
+>(rows: T[]): T[] {
+  return [...rows].sort((a, b) => {
+    const companyCmp = compareEmployeesByCompanyName(a, b);
+    if (companyCmp !== 0) return companyCmp;
+    const temporaryCmp = compareEmployeesByTemporaryLast(a, b);
+    if (temporaryCmp !== 0) return temporaryCmp;
+    return compareEmployeesByCodeSerial(a, b);
+  });
 }
 
 export function readEmployeeDirectoryFiltersFromSearchParams(

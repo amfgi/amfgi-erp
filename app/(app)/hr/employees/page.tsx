@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useState, type MouseEvent } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState, type MouseEvent, Fragment } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { LayoutGrid, Table2 } from 'lucide-react';
@@ -23,6 +23,7 @@ import { TableSkeleton } from '@/components/ui/skeleton/TableSkeleton';
 import { DEFAULT_LIST_PAGE_SIZE, parseListLimit } from '@/lib/pagination/serverList';
 import { formatDirectoryCompensationAmount } from '@/lib/import-export/employeeCompensationFields';
 import { canHrCompensationView } from '@/lib/hr/compensationPermissions';
+import { isTemporaryEmploymentType } from '@/lib/hr/employeeCodeSettings';
 import { rememberHrEmployeesDirectoryUrl } from '@/lib/hr/employeesDirectoryUrl';
 import { cn } from '@/lib/utils';
 import { useGlobalContextMenu } from '@/providers/ContextMenuProvider';
@@ -36,6 +37,26 @@ type EmployeeStatus = 'ACTIVE' | 'ON_LEAVE' | 'SUSPENDED' | 'EXITED';
 type DirectoryViewMode = 'table' | 'grid';
 type PortalFilter = 'ALL' | 'enabled' | 'disabled';
 type CompensationFilter = 'ALL' | 'set' | 'not_set';
+
+function employeeListBlocks(employees: HrEmployee[]) {
+  const blocks: Array<{
+    key: string;
+    companyKey: string;
+    name: string;
+    temporary: boolean;
+    employees: HrEmployee[];
+  }> = [];
+  for (const employee of employees) {
+    const companyKey = employee.company?.id ?? '';
+    const name = employee.company?.name?.trim() || 'No company';
+    const temporary = isTemporaryEmploymentType(employee.employmentType);
+    const key = `${companyKey}:${temporary ? 'temporary' : 'regular'}`;
+    const last = blocks[blocks.length - 1];
+    if (!last || last.key !== key) blocks.push({ key, companyKey, name, temporary, employees: [employee] });
+    else last.employees.push(employee);
+  }
+  return blocks;
+}
 
 const VIEW_MODE_STORAGE_KEY = 'hr-employees-view-mode';
 const STATUS_VALUES = new Set(['ALL', 'ACTIVE', 'ON_LEAVE', 'SUSPENDED', 'EXITED']);
@@ -438,6 +459,9 @@ export default function HrEmployeesPage() {
   );
 
   const list = employeesPage?.items ?? [];
+  const showCompanySections = !companyId.trim();
+  const employeeSections = useMemo(() => employeeListBlocks(list), [list]);
+  const directoryColumnCount = canViewCompensation ? 8 : 7;
   const totalEmployees = employeesPage?.total ?? 0;
   const employeeTypeChoices = useMemo(
     () => employeesPage?.employeeTypes ?? [],
@@ -765,16 +789,33 @@ export default function HrEmployeesPage() {
             <p className="mt-2 text-sm text-muted-foreground">Try another page or adjust filters.</p>
           </div>
         ) : viewMode === 'grid' ? (
-          <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-            {list.map((employee) => (
-              <EmployeeGridCard
-                key={employee.id}
-                employee={employee}
-                onOpen={openEmployeeProfile}
-                onContextMenu={openEmployeeContextMenu}
-                showCompensation={canViewCompensation}
-              />
-            ))}
+          <div className="space-y-6 p-5">
+            {employeeSections.map((section, index) => {
+              const showCompanyHeading =
+                showCompanySections &&
+                (index === 0 || employeeSections[index - 1]?.companyKey !== section.companyKey);
+              return (
+              <section key={section.key || 'all'} className="space-y-3">
+                {showCompanyHeading ? (
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-foreground">{section.name}</h3>
+                ) : null}
+                {section.temporary ? (
+                  <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Temporary</h3>
+                ) : null}
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+                  {section.employees.map((employee) => (
+                    <EmployeeGridCard
+                      key={employee.id}
+                      employee={employee}
+                      onOpen={openEmployeeProfile}
+                      onContextMenu={openEmployeeContextMenu}
+                      showCompensation={canViewCompensation}
+                    />
+                  ))}
+                </div>
+              </section>
+              );
+            })}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -808,7 +849,33 @@ export default function HrEmployeesPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border text-muted-foreground">
-                {list.map((employee) => (
+                {employeeSections.map((section, index) => {
+                  const showCompanyHeading =
+                    showCompanySections &&
+                    (index === 0 || employeeSections[index - 1]?.companyKey !== section.companyKey);
+                  return (
+                  <Fragment key={section.key || 'all'}>
+                    {showCompanyHeading ? (
+                      <tr>
+                        <td
+                          colSpan={directoryColumnCount}
+                          className="bg-muted/70 px-5 py-2 text-xs font-semibold uppercase tracking-wide text-foreground"
+                        >
+                          {section.name}
+                        </td>
+                      </tr>
+                    ) : null}
+                    {section.temporary ? (
+                      <tr>
+                        <td
+                          colSpan={directoryColumnCount}
+                          className="bg-muted/40 px-5 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground"
+                        >
+                          Temporary
+                        </td>
+                      </tr>
+                    ) : null}
+                    {section.employees.map((employee) => (
                   <tr
                     key={employee.id}
                     className="cursor-pointer align-top transition-colors hover:bg-muted/40"
@@ -854,7 +921,10 @@ export default function HrEmployeesPage() {
                     </td>
                     <td className="px-5 py-4">{employee.phone || 'Not added'}</td>
                   </tr>
-                ))}
+                    ))}
+                  </Fragment>
+                  );
+                })}
               </tbody>
             </table>
           </div>
