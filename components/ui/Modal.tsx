@@ -15,6 +15,8 @@ interface ModalProps {
   size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl';
   /** Rendered in a responsive footer bar (not in the header). */
   actions?: ReactNode;
+  /** Replaces the default text-button footer layout. */
+  actionsClassName?: string;
 }
 
 const sizes = {
@@ -35,6 +37,7 @@ export default function Modal({
   children,
   size = 'md',
   actions,
+  actionsClassName,
 }: ModalProps) {
   useEffect(() => {
     if (!isOpen) return;
@@ -92,7 +95,7 @@ export default function Modal({
 
         {actions ? (
           <div className="shrink-0 border-t border-border bg-muted/20 px-4 py-4 sm:px-6">
-            <div className={cn(modalFooterActionsClassName)}>
+            <div className={cn(actionsClassName ?? modalFooterActionsClassName)}>
               {actions}
             </div>
           </div>

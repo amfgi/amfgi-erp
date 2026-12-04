@@ -270,6 +270,8 @@ export const ROLE_PRESETS: Record<string, Permission[]> = {
     P.CUSTOMER_VIEW,
     P.CUSTOMER_CREATE,
   ],
+
+  accounting: [P.ACCOUNTING_MANAGE],
 };
 
 export const ROLE_PRESET_LABELS: Record<keyof typeof ROLE_PRESETS, string> = {
@@ -280,6 +282,7 @@ export const ROLE_PRESET_LABELS: Record<keyof typeof ROLE_PRESETS, string> = {
   employee_self: 'Employee self-service',
   hr: 'HR',
   salesman: 'Salesman',
+  accounting: 'Accounting',
 };
 
 // ── Permission group labels (for UI checkboxes) ───────────────────────────────
@@ -403,7 +406,7 @@ export const PERMISSION_GROUPS: Array<{
   },
   {
     group: 'Accounting',
-    perms: [{ key: P.ACCOUNTING_MANAGE, label: 'Account types, chart, journal, and trial balance' }],
+    perms: [{ key: P.ACCOUNTING_MANAGE, label: 'Chart, journal, trial balance, pay bills, and reports' }],
   },
   {
     group: 'Settings — Workspace',

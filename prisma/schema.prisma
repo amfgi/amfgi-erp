@@ -115,6 +115,8 @@ model Company {
   deliveryNotes             DeliveryNote[]
   deliveryNoteMaterialLines DeliveryNoteMaterialLine[]
   salesQueries              SalesQuery[]
+  localPurchaseOrders       LocalPurchaseOrder[]
+  localPurchaseOrderLines   LocalPurchaseOrderLine[]
   quotationTermsTemplates   QuotationTermsTemplate[]
   quotationCustomSections   QuotationCustomSection[]
   quotationSectionPresets   QuotationSectionPreset[]
@@ -137,6 +139,9 @@ model Company {
   journalTemplates          JournalTemplate[]
   journalAttachments        JournalAttachment[]
   journalCounter            JournalCounter?
+  supplierBills             SupplierBill[]
+  supplierPayments          SupplierPayment[]
+  supplierCheques           SupplierCheque[]
   salesInvoices             SalesInvoice[]
   salesInvoiceLines         SalesInvoiceLine[]
   salesInvoiceCounter       SalesInvoiceCounter?
@@ -571,6 +576,7 @@ model Material {
   productionStockPostings  ProductionStockPosting[] @relation("ProductionPostingMaterial")
   factoryProductionLines   FactoryProductionLine[]
   deliveryNoteMaterialLines  DeliveryNoteMaterialLine[]
+  localPurchaseOrderLines    LocalPurchaseOrderLine[]
 
   @@unique([companyId, id])
   @@unique([companyId, name])
@@ -613,6 +619,7 @@ model MaterialUom {
   unit           Unit          @relation(fields: [unitId], references: [id], onDelete: Restrict)
   parent         MaterialUom?  @relation("MaterialUomParent", fields: [parentUomId], references: [id], onDelete: Restrict)
   children       MaterialUom[] @relation("MaterialUomParent")
+  localPurchaseOrderLines LocalPurchaseOrderLine[]
 
   @@unique([materialId, unitId])
   @@index([companyId, materialId])
@@ -1113,6 +1120,7 @@ model Customer {
   tradeLicenseExpiry    DateTime?
   trnNumber             String?
   trnExpiry             DateTime?
+  receivableAccountId   String?
   createdAt             DateTime          @default(now())
   updatedAt             DateTime          @updatedAt
   company               Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
@@ -1120,12 +1128,15 @@ model Customer {
   jobs                  Job[]
   salesQueries          SalesQuery[]
   salesInvoices         SalesInvoice[]
+  receivableLedgers     LedgerAccount[]
+  receivableAccount     LedgerAccount?    @relation("CustomerReceivableAccount", fields: [receivableAccountId], references: [id], onDelete: Restrict)
 
   @@unique([companyId, id])
   @@unique([companyId, externalPartyId])
   @@index([companyId, name])
   @@index([companyId, isActive])
   @@index([companyId, source])
+  @@index([receivableAccountId])
 }
 
 model CustomerContact {
@@ -1238,42 +1249,56 @@ enum SalesInvoiceStatus {
   VOID
 }
 
-/// Customer invoice copied from a purchase order. The journal id lives here so JournalEntry columns stay unchanged.
+/// Standalone proforma, or an older invoice that still points at a purchase order.
 /// At most one DRAFT or ISSUED row per purchase order is enforced by SalesInvoice_one_open_per_order.
+/// New proformas leave salesQueryId empty, so that index does not apply to them.
 model SalesInvoice {
-  id                  String             @id @default(cuid())
-  companyId           String
-  salesQueryId        String
-  customerId          String
-  invoiceNumber       String
-  invoiceNumberKey    String
-  status              SalesInvoiceStatus @default(DRAFT)
-  invoiceDate         DateTime           @db.Date
-  subtotal            Decimal            @default(0) @db.Decimal(18, 2)
-  vatAmount           Decimal            @default(0) @db.Decimal(18, 2)
-  originalSubtotal    Decimal            @default(0) @db.Decimal(18, 2)
-  originalVatAmount   Decimal            @default(0) @db.Decimal(18, 2)
-  journalEntryId      String?
-  voidJournalEntryId  String?
-  createdById         String?
-  issuedAt            DateTime?
-  voidedAt            DateTime?
-  createdAt           DateTime           @default(now())
-  updatedAt           DateTime           @updatedAt
+  id                    String             @id @default(cuid())
+  companyId             String
+  salesQueryId          String?
+  customerId            String
+  invoiceNumber         String
+  invoiceNumberKey      String
+  proformaNumber        String?
+  status                SalesInvoiceStatus @default(DRAFT)
+  invoiceDate           DateTime           @db.Date
+  includeVat            Boolean?
+  notes                 String?            @db.Text
+  subtotal              Decimal            @default(0) @db.Decimal(18, 2)
+  vatAmount             Decimal            @default(0) @db.Decimal(18, 2)
+  originalSubtotal      Decimal            @default(0) @db.Decimal(18, 2)
+  originalVatAmount     Decimal            @default(0) @db.Decimal(18, 2)
+  receivableAccountId   String?
+  paymentAccountId      String?
+  journalEntryId        String?
+  paymentJournalEntryId String?
+  voidJournalEntryId    String?
+  createdById           String?
+  issuedAt              DateTime?
+  voidedAt              DateTime?
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
 
-  company          Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  salesQuery       SalesQuery        @relation(fields: [companyId, salesQueryId], references: [companyId, id], onDelete: Restrict)
-  customer         Customer          @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict)
-  lines            SalesInvoiceLine[]
-  journalEntry     JournalEntry?     @relation("InvoiceIssueJournal", fields: [journalEntryId], references: [id], onDelete: Restrict)
-  voidJournalEntry JournalEntry?     @relation("InvoiceVoidJournal", fields: [voidJournalEntryId], references: [id], onDelete: Restrict)
+  company           Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  salesQuery        SalesQuery?       @relation(fields: [companyId, salesQueryId], references: [companyId, id], onDelete: Restrict)
+  customer          Customer          @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict)
+  lines             SalesInvoiceLine[]
+  receivableAccount LedgerAccount?    @relation("InvoiceReceivable", fields: [receivableAccountId], references: [id], onDelete: Restrict)
+  paymentAccount    LedgerAccount?    @relation("InvoicePayment", fields: [paymentAccountId], references: [id], onDelete: Restrict)
+  journalEntry      JournalEntry?     @relation("InvoiceIssueJournal", fields: [journalEntryId], references: [id], onDelete: Restrict)
+  paymentJournal    JournalEntry?     @relation("InvoiceReceiptJournal", fields: [paymentJournalEntryId], references: [id], onDelete: Restrict)
+  voidJournalEntry  JournalEntry?     @relation("InvoiceVoidJournal", fields: [voidJournalEntryId], references: [id], onDelete: Restrict)
 
   @@unique([companyId, invoiceNumberKey])
+  @@unique([companyId, proformaNumber])
   @@unique([journalEntryId])
+  @@unique([paymentJournalEntryId])
   @@unique([voidJournalEntryId])
   @@index([companyId, status, invoiceDate])
   @@index([companyId, salesQueryId])
   @@index([companyId, customerId])
+  @@index([receivableAccountId])
+  @@index([paymentAccountId])
 }
 
 model SalesInvoiceLine {
@@ -1295,8 +1320,9 @@ model SalesInvoiceLine {
 }
 
 model SalesInvoiceCounter {
-  companyId  String @id
-  lastNumber Int    @default(0)
+  companyId          String @id
+  lastNumber         Int    @default(0)
+  lastProformaNumber Int    @default(0)
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 }
@@ -1500,6 +1526,53 @@ model SalesQuotationDocument {
   @@index([typeId])
 }
 
+model LocalPurchaseOrder {
+  id           String    @id @default(cuid())
+  companyId    String
+  lpoNumber    String    @db.VarChar(100)
+  supplierId   String
+  orderDate    DateTime
+  expectedDate DateTime?
+  notes        String?   @db.Text
+  includeTax   Boolean   @default(false)
+  taxAmount    Decimal?  @db.Decimal(18, 4)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  company  Company                   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  supplier Supplier                  @relation(fields: [companyId, supplierId], references: [companyId, id], onDelete: Restrict)
+  lines    LocalPurchaseOrderLine[]
+
+  @@unique([companyId, lpoNumber])
+  @@unique([companyId, id])
+  @@index([companyId, supplierId])
+  @@index([companyId, orderDate])
+}
+
+model LocalPurchaseOrderLine {
+  id                   String   @id @default(cuid())
+  companyId            String
+  localPurchaseOrderId String
+  lineNo               Int
+  materialId           String
+  quantity             Decimal  @db.Decimal(18, 3)
+  quantityUomId        String?
+  unitCost             Decimal  @db.Decimal(18, 4)
+  warehouseId          String
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  company            Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  localPurchaseOrder LocalPurchaseOrder @relation(fields: [companyId, localPurchaseOrderId], references: [companyId, id], onDelete: Cascade)
+  material           Material           @relation(fields: [companyId, materialId], references: [companyId, id], onDelete: Restrict)
+  quantityUom        MaterialUom?       @relation(fields: [quantityUomId], references: [id], onDelete: SetNull)
+  warehouse          Warehouse          @relation(fields: [companyId, warehouseId], references: [companyId, id], onDelete: Restrict)
+
+  @@unique([localPurchaseOrderId, lineNo])
+  @@index([companyId, materialId])
+  @@index([companyId, warehouseId])
+}
+
 model Supplier {
   id                    String            @id @default(cuid())
   companyId             String
@@ -1525,6 +1598,9 @@ model Supplier {
   contacts              SupplierContact[]
   stockBatches          StockBatch[]
   deliveryNotes         DeliveryNote[]
+  localPurchaseOrders   LocalPurchaseOrder[]
+  payableLedgers        LedgerAccount[]
+  supplierBills         SupplierBill[]
 
   @@unique([companyId, id])
   @@unique([companyId, externalPartyId])
@@ -1605,6 +1681,7 @@ model Warehouse {
   deliveryNoteTargets      DeliveryNote[] @relation("DeliveryNoteTargetWarehouse")
   subcontractLineSources   DeliveryNoteMaterialLine[] @relation("SubcontractLineSourceWarehouse")
   subcontractLineTargets   DeliveryNoteMaterialLine[] @relation("SubcontractLineTargetWarehouse")
+  localPurchaseOrderLines  LocalPurchaseOrderLine[]
 
   @@unique([companyId, id])
   @@unique([companyId, name])
@@ -2926,6 +3003,8 @@ model LedgerAccount {
   companyId     String
   accountTypeId String
   parentId      String?
+  supplierId    String?
+  customerId    String?
   name          String
   code          String?
   description   String?
@@ -2934,12 +3013,22 @@ model LedgerAccount {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  company     Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  accountType LedgerAccountType @relation(fields: [accountTypeId], references: [id], onDelete: Restrict)
-  parent      LedgerAccount?    @relation("LedgerAccountTree", fields: [parentId], references: [id], onDelete: Restrict)
-  children    LedgerAccount[]   @relation("LedgerAccountTree")
+  company      Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  accountType  LedgerAccountType @relation(fields: [accountTypeId], references: [id], onDelete: Restrict)
+  parent       LedgerAccount?    @relation("LedgerAccountTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children     LedgerAccount[]   @relation("LedgerAccountTree")
+  supplier     Supplier?         @relation(fields: [companyId, supplierId], references: [companyId, id], onDelete: Restrict)
+  customer     Customer?         @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict)
   journalLines JournalLine[]
+  receivableCustomers Customer[]     @relation("CustomerReceivableAccount")
+  invoiceReceivables SalesInvoice[] @relation("InvoiceReceivable")
+  invoicePayments    SalesInvoice[] @relation("InvoicePayment")
+  supplierBills SupplierBill[]   @relation("SupplierBillPayable")
+  cashPayments  SupplierPayment[] @relation("SupplierPaymentCash")
+  chequeBanks   SupplierCheque[]  @relation("SupplierChequeBank")
 
+  @@unique([companyId, supplierId])
+  @@unique([companyId, customerId])
   @@index([companyId, accountTypeId])
   @@index([companyId, parentId])
   @@index([companyId, isActive])
@@ -2971,8 +3060,14 @@ model JournalEntry {
   reversals       JournalEntry[]      @relation("JournalReversal")
   lines           JournalLine[]
   attachments     JournalAttachment[]
-  issuedInvoices  SalesInvoice[]      @relation("InvoiceIssueJournal")
-  voidedInvoices  SalesInvoice[]      @relation("InvoiceVoidJournal")
+  issuedInvoices       SalesInvoice[]      @relation("InvoiceIssueJournal")
+  invoiceReceipts      SalesInvoice[]      @relation("InvoiceReceiptJournal")
+  voidedInvoices       SalesInvoice[]      @relation("InvoiceVoidJournal")
+  supplierBills        SupplierBill[]      @relation("SupplierBillJournal")
+  supplierBillVoids    SupplierBill[]      @relation("SupplierBillVoidJournal")
+  supplierPayments     SupplierPayment[]   @relation("SupplierPaymentJournal")
+  supplierPaymentVoids SupplierPayment[]   @relation("SupplierPaymentVoidJournal")
+  supplierChequeClears SupplierCheque[]    @relation("SupplierChequeClearJournal")
 
   @@unique([companyId, entryNumber])
   @@unique([companyId, idempotencyKey])
@@ -3025,4 +3120,93 @@ model JournalAttachment {
   journalEntry JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
 
   @@index([journalEntryId])
+}
+
+enum SupplierPaymentMethod {
+  CASH
+  CHEQUE
+}
+
+enum SupplierChequeStatus {
+  PENDING
+  CLEARED
+  VOID
+  BOUNCED
+}
+
+model SupplierBill {
+  id                    String    @id @default(cuid())
+  companyId             String
+  receiptNumber         String
+  supplierId            String
+  payableAccountId      String
+  journalEntryId        String    @unique
+  billDate              DateTime  @db.Date
+  subtotal              Decimal   @db.Decimal(18, 2)
+  taxAmount             Decimal   @db.Decimal(18, 2)
+  total                 Decimal   @db.Decimal(18, 2)
+  supplierInvoiceNumber String?
+  voidedAt              DateTime?
+  voidJournalEntryId    String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  company        Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  supplier       Supplier      @relation(fields: [companyId, supplierId], references: [companyId, id], onDelete: Restrict)
+  payableAccount LedgerAccount @relation("SupplierBillPayable", fields: [payableAccountId], references: [id], onDelete: Restrict)
+  journalEntry   JournalEntry  @relation("SupplierBillJournal", fields: [journalEntryId], references: [id], onDelete: Restrict)
+  voidJournal    JournalEntry? @relation("SupplierBillVoidJournal", fields: [voidJournalEntryId], references: [id], onDelete: Restrict)
+  payments       SupplierPayment[]
+
+  @@index([companyId, receiptNumber])
+  @@index([companyId, supplierId])
+  @@index([voidJournalEntryId])
+}
+
+model SupplierPayment {
+  id                 String                @id @default(cuid())
+  companyId          String
+  billId             String
+  journalEntryId     String                @unique
+  paymentDate        DateTime              @db.Date
+  amount             Decimal               @db.Decimal(18, 2)
+  method             SupplierPaymentMethod
+  cashAccountId      String?
+  voidedAt           DateTime?
+  voidJournalEntryId String?
+  createdAt          DateTime              @default(now())
+
+  company     Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  bill        SupplierBill    @relation(fields: [billId], references: [id], onDelete: Restrict)
+  cashAccount LedgerAccount?  @relation("SupplierPaymentCash", fields: [cashAccountId], references: [id], onDelete: Restrict)
+  journalEntry JournalEntry   @relation("SupplierPaymentJournal", fields: [journalEntryId], references: [id], onDelete: Restrict)
+  voidJournal  JournalEntry?  @relation("SupplierPaymentVoidJournal", fields: [voidJournalEntryId], references: [id], onDelete: Restrict)
+  cheque       SupplierCheque?
+
+  @@index([companyId, billId])
+  @@index([voidJournalEntryId])
+}
+
+model SupplierCheque {
+  id                  String               @id @default(cuid())
+  companyId           String
+  paymentId           String               @unique
+  chequeNumber        String
+  bankAccountId       String
+  chequeDate          DateTime             @db.Date
+  amount              Decimal              @db.Decimal(18, 2)
+  status              SupplierChequeStatus @default(PENDING)
+  clearedOn           DateTime?            @db.Date
+  bouncedOn           DateTime?            @db.Date
+  clearJournalEntryId String?
+  createdAt           DateTime             @default(now())
+
+  company      Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  payment      SupplierPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  bankAccount  LedgerAccount  @relation("SupplierChequeBank", fields: [bankAccountId], references: [id], onDelete: Restrict)
+  clearJournal JournalEntry?  @relation("SupplierChequeClearJournal", fields: [clearJournalEntryId], references: [id], onDelete: Restrict)
+
+  @@index([companyId, createdAt])
+  @@index([companyId, chequeNumber])
+  @@index([clearJournalEntryId])
 }

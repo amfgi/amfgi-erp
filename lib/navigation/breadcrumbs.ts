@@ -24,6 +24,9 @@ const ROUTES: RouteDef[] = [
   { pattern: '/stock/materials/new', label: 'New', parent: '/stock/materials' },
   { pattern: '/stock/materials/:id', label: 'Material', parent: '/stock/materials' },
   { pattern: '/stock/master-data', label: 'Master data', parent: '/stock' },
+  { pattern: '/stock/local-purchase-orders', label: 'Local purchase order', parent: '/stock' },
+  { pattern: '/stock/local-purchase-orders/form', label: 'New', parent: '/stock/local-purchase-orders' },
+  { pattern: '/stock/local-purchase-orders/:id', label: 'View', parent: '/stock/local-purchase-orders' },
   { pattern: '/stock/goods-receipt', label: 'Goods receipt', parent: '/stock' },
   { pattern: '/stock/goods-receipt/receive', label: 'Receive', parent: '/stock/goods-receipt' },
   { pattern: '/stock/dispatch', label: 'Dispatch', parent: '/stock' },
@@ -187,6 +190,7 @@ function labelFor(route: RouteDef, params: Record<string, string>, search: URLSe
     if (mode === 'variation') return 'Variation';
     return 'New';
   }
+  if (route.pattern === '/stock/local-purchase-orders/form' && search.get('edit')) return 'Edit';
   if (route.pattern.endsWith('/form')) {
     return search.get('id') ? 'Edit' : route.label;
   }

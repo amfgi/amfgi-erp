@@ -1,96 +1,231 @@
-import { prepareJournalLines } from '@/lib/accounting/posting';
+import { prepareJournalLines, type PreparedJournalLine } from '@/lib/accounting/posting';
+import { convertChoiceProblem } from '@/lib/customers/customerReceivable';
 import {
-  assertDraftQuantity,
-  assertIssueAllowed,
+  CUSTOMER_LEDGER_CHOICE,
+  assertReceiptOnOrAfterInvoice,
   assertVoidAllowed,
+  customerLedgerNameClash,
+  directInvoiceIdentity,
   invoiceIssueKey,
   invoiceJournalLines,
+  invoiceListLabel,
+  invoiceListStatuses,
+  invoiceReceiptKey,
+  invoiceReceiptVoidKey,
   invoiceVoidKey,
-  missingInvoiceAccountName,
-  scaledVatFils,
+  isCustomerLedgerAccount,
+  journalsToReverse,
+  proformaVatFils,
+  receiptJournalLines,
+  salesAccountProblem,
   shouldInsertInventoryAccount,
+  vatAccountProblem,
 } from '@/lib/sales/invoicePosting';
 
-const accounts = {
-  receivableAccountId: 'ar',
-  salesAccountId: 'sales',
-  vatAccountId: 'vat',
-  memo: 'Invoice INV26-0001',
-  partyName: 'Customer',
-};
+const party = { memo: 'Invoice INV26-0001', partyName: 'Customer' };
 
-function filsOf(lines: ReturnType<typeof invoiceJournalLines>) {
-  const prepared = prepareJournalLines(lines);
-  if (!prepared.ok) throw new Error(prepared.error);
-  const debit = prepared.lines.reduce((sum, line) => sum + line.debitFils, 0);
-  const credit = prepared.lines.reduce((sum, line) => sum + line.creditFils, 0);
-  return { debit, credit, lines: prepared.lines };
+function prepared(lines: ReturnType<typeof invoiceJournalLines>): PreparedJournalLine[] {
+  const result = prepareJournalLines(lines);
+  if (!result.ok) throw new Error(result.error);
+  return result.lines;
 }
 
-describe('invoice journal', () => {
-  it('posts receivable, sales, and VAT as a balanced journal', () => {
-    const posted = filsOf(invoiceJournalLines({ ...accounts, subtotalFils: 100000, vatFils: 5000 }));
-    expect(posted.debit).toBe(posted.credit);
-    expect(posted.debit).toBe(105000);
-    expect(posted.lines.map((line) => [line.accountId, line.debitFils, line.creditFils])).toEqual([
-      ['ar', 105000, 0],
+function bookOf(entries: PreparedJournalLine[][]) {
+  const nets = new Map<string, number>();
+  for (const entry of entries) {
+    for (const line of entry) {
+      nets.set(line.accountId, (nets.get(line.accountId) ?? 0) + line.debitFils - line.creditFils);
+    }
+  }
+  return nets;
+}
+
+function reversed(lines: PreparedJournalLine[]): PreparedJournalLine[] {
+  return lines.map((line) => ({ ...line, debitFils: line.creditFils, creditFils: line.debitFils }));
+}
+
+function shownCredit(net: number | undefined): number {
+  if (!net) return 0;
+  return -net;
+}
+
+function trial(nets: Map<string, number>) {
+  const debit = [...nets.values()].reduce((sum, net) => sum + (net > 0 ? net : 0), 0);
+  const credit = [...nets.values()].reduce((sum, net) => sum + (net < 0 ? -net : 0), 0);
+  return {
+    debit,
+    credit,
+    receivable: nets.get('customer') ?? 0,
+    income: shownCredit(nets.get('sales')),
+    vat: shownCredit(nets.get('vat')),
+    bank: nets.get('bank') ?? 0,
+    petty: nets.get('petty') ?? 0,
+  };
+}
+
+describe('sales invoice journals', () => {
+  const issue = () => prepared(invoiceJournalLines({
+    ...party,
+    subtotalFils: 100000,
+    vatFils: proformaVatFils(100000, true),
+    receivableAccountId: 'customer',
+    salesAccountId: 'sales',
+    vatAccountId: 'vat',
+  }));
+
+  it('leaves a 1,000 proforma off the books until convert, then debits the customer ledger', () => {
+    expect(proformaVatFils(100000, true)).toBe(5000);
+    const posted = issue();
+    expect(posted.map((line) => [line.accountId, line.debitFils, line.creditFils])).toEqual([
+      ['customer', 105000, 0],
       ['sales', 0, 100000],
       ['vat', 0, 5000],
     ]);
+    const rows = trial(bookOf([posted]));
+    expect(rows.receivable).toBe(105000);
+    expect(rows.income).toBe(100000);
+    expect(rows.vat).toBe(5000);
+    expect(rows.debit).toBe(rows.credit);
+    expect(posted.every((line) => line.accountId !== 'ar' && line.accountId !== 'inventory' && line.accountId !== 'cogs')).toBe(true);
   });
 
-  it('omits the VAT line when VAT is zero and stays balanced', () => {
-    const posted = filsOf(invoiceJournalLines({ ...accounts, subtotalFils: 80000, vatFils: 0 }));
-    expect(posted.debit).toBe(80000);
-    expect(posted.credit).toBe(80000);
-    expect(posted.lines.map((line) => line.accountId)).toEqual(['ar', 'sales']);
-  });
-
-  it('names the missing chart account and does not build a journal for it', () => {
-    expect(missingInvoiceAccountName({ receivable: true, sales: false, vat: true })).toBe('Sales');
-    expect(missingInvoiceAccountName({ receivable: false, sales: true, vat: true })).toBe('Accounts Receivable');
-    expect(missingInvoiceAccountName({ receivable: true, sales: true, vat: false })).toBe('VAT');
-    expect(missingInvoiceAccountName({ receivable: true, sales: true, vat: true })).toBeNull();
-  });
-
-  it('rejects a second issue until the first invoice is voided', () => {
-    expect(() => assertIssueAllowed({ status: 'DRAFT', otherIssued: true })).toThrow(/already has an issued invoice/);
-    expect(assertIssueAllowed({ status: 'DRAFT', otherIssued: false })).toBe('issue');
-    expect(assertIssueAllowed({ status: 'ISSUED', otherIssued: false })).toBe('already-issued');
-  });
-
-  it('voids only an issued invoice and keeps a separate reversal key', () => {
-    expect(() => assertVoidAllowed('DRAFT')).toThrow(/issued invoice/);
-    expect(() => assertVoidAllowed('VOID')).toThrow(/issued invoice/);
-    expect(() => assertVoidAllowed('ISSUED')).not.toThrow();
-    expect(invoiceVoidKey('inv-1')).not.toBe(invoiceIssueKey('inv-1'));
-    const reversal = filsOf(invoiceJournalLines({ ...accounts, subtotalFils: 100000, vatFils: 5000 })).lines.map((line) => ({
-      accountId: line.accountId,
-      debitFils: line.creditFils,
-      creditFils: line.debitFils,
+  it('clears the full customer balance when the bank receipt is posted later', () => {
+    const posted = issue();
+    const receipt = prepared(receiptJournalLines({
+      ...party,
+      totalFils: 105000,
+      paymentAccountId: 'bank',
+      receivableAccountId: 'customer',
     }));
-    const debit = reversal.reduce((sum, line) => sum + line.debitFils, 0);
-    const credit = reversal.reduce((sum, line) => sum + line.creditFils, 0);
-    expect(debit).toBe(credit);
-    expect(reversal[0]).toEqual({ accountId: 'ar', debitFils: 0, creditFils: 105000 });
+    const open = trial(bookOf([posted]));
+    const paid = trial(bookOf([posted, receipt]));
+    expect(open.receivable).toBe(105000);
+    expect(paid.receivable).toBe(0);
+    expect(paid.bank).toBe(105000);
+    expect(paid.income).toBe(100000);
+    expect(paid.vat).toBe(5000);
+    expect(paid.debit).toBe(paid.credit);
+    expect(invoiceReceiptKey('inv-1')).not.toBe(invoiceIssueKey('inv-1'));
   });
 
-  it('lets a draft quantity go down but not above the copied quantity', () => {
-    expect(() => assertDraftQuantity(2, 5)).not.toThrow();
-    expect(() => assertDraftQuantity(5, 5)).not.toThrow();
-    expect(() => assertDraftQuantity(6, 5)).toThrow(/cannot be higher/);
+  it('pays now into petty cash and leaves the customer ledger at zero', () => {
+    const posted = issue();
+    const receipt = prepared(receiptJournalLines({
+      ...party,
+      totalFils: 105000,
+      paymentAccountId: 'petty',
+      receivableAccountId: 'customer',
+    }));
+    const paid = trial(bookOf([posted, receipt]));
+    expect(paid.receivable).toBe(0);
+    expect(paid.petty).toBe(105000);
+    expect(paid.income).toBe(100000);
+    expect(paid.vat).toBe(50 * 100);
+    expect(paid.debit).toBe(paid.credit);
   });
 
-  it('scales VAT with a reduced subtotal', () => {
-    expect(scaledVatFils(100000, 5000, 50000)).toBe(2500);
-    expect(scaledVatFils(100000, 0, 50000)).toBe(0);
+  it('posts no VAT line when the checkbox is off', () => {
+    expect(proformaVatFils(100000, false)).toBe(0);
+    const posted = prepared(invoiceJournalLines({
+      ...party,
+      subtotalFils: 100000,
+      vatFils: 0,
+      receivableAccountId: 'customer',
+      salesAccountId: 'sales',
+      vatAccountId: null,
+    }));
+    const rows = trial(bookOf([posted]));
+    expect(posted.map((line) => line.accountId)).toEqual(['customer', 'sales']);
+    expect(rows.receivable).toBe(100000);
+    expect(rows.income).toBe(100000);
+    expect(rows.vat).toBe(0);
+    expect(rows.debit).toBe(rows.credit);
   });
 
-  it('inserts Inventory only when that name is missing and does not treat Cost of Goods Sold as Inventory', () => {
+  it('voids the receipt before the invoice so the customer ledger is never left in credit', () => {
+    const posted = issue();
+    const receipt = prepared(receiptJournalLines({
+      ...party,
+      totalFils: 105000,
+      paymentAccountId: 'bank',
+      receivableAccountId: 'customer',
+    }));
+    expect(journalsToReverse(true)).toEqual(['receipt', 'invoice']);
+    expect(journalsToReverse(false)).toEqual(['invoice']);
+    const steps = [posted, receipt];
+    for (const step of journalsToReverse(true)) {
+      steps.push(reversed(step === 'receipt' ? receipt : posted));
+      expect((bookOf(steps).get('customer') ?? 0) >= 0).toBe(true);
+    }
+    const cleared = trial(bookOf(steps));
+    expect(cleared.receivable).toBe(0);
+    expect(cleared.income).toBe(0);
+    expect(cleared.vat).toBe(0);
+    expect(cleared.bank).toBe(0);
+    expect(cleared.debit).toBe(0);
+    expect(invoiceReceiptVoidKey('inv-1')).not.toBe(invoiceVoidKey('inv-1'));
+    expect(() => assertVoidAllowed('DRAFT')).toThrow(/issued invoice/);
+    expect(() => assertVoidAllowed('ISSUED')).not.toThrow();
+  });
+
+  it('refuses the parent receivable, a clashing name, a missing Sales account, and an early receipt date', () => {
+    expect(isCustomerLedgerAccount({
+      accountId: 'parent',
+      controlAccountId: 'parent',
+      parentId: null,
+      childCount: 1,
+    })).toBe(false);
+    expect(isCustomerLedgerAccount({
+      accountId: 'child',
+      controlAccountId: 'parent',
+      parentId: 'parent',
+      childCount: 0,
+    })).toBe(true);
+    expect(customerLedgerNameClash(null, 'customer-1')).toBe(true);
+    expect(customerLedgerNameClash('other', 'customer-1')).toBe(true);
+    expect(customerLedgerNameClash('customer-1', 'customer-1')).toBe(false);
+    expect(salesAccountProblem({ exists: false, income: false })).toMatch(/Sales account is missing/);
+    expect(salesAccountProblem({ exists: true, income: false })).toMatch(/Income account/);
+    expect(salesAccountProblem({ exists: true, income: true })).toBeNull();
+    expect(vatAccountProblem(false, { exists: false, liability: false })).toBeNull();
+    expect(vatAccountProblem(true, { exists: false, liability: false })).toMatch(/VAT account is missing/);
+    expect(() => assertReceiptOnOrAfterInvoice('2026-12-03', '2026-12-02')).toThrow(/cannot be earlier/);
+    expect(() => assertReceiptOnOrAfterInvoice('2026-12-03', '2026-12-03')).not.toThrow();
+    expect(CUSTOMER_LEDGER_CHOICE).toBe('customer');
+    expect(convertChoiceProblem('', 'leaf')).toBeNull();
+    expect(convertChoiceProblem('customer', 'leaf')).toBeNull();
+    expect(convertChoiceProblem('leaf', 'leaf')).toBeNull();
+    expect(convertChoiceProblem('other', 'leaf')).toMatch(/customer’s receivable ledger/);
+    const posted = prepared(invoiceJournalLines({ ...party, subtotalFils: 10000, vatFils: 500, receivableAccountId: 'leaf', salesAccountId: 'sales', vatAccountId: 'vat' }));
+    expect(posted.find((line) => line.accountId === 'leaf')?.debitFils).toBe(10500);
+    expect(posted.some((line) => line.accountId === 'other')).toBe(false);
+    expect(invoiceListLabel({ status: 'DRAFT', receivableAccountId: null, paymentJournalEntryId: null })).toBe('Pro forma');
+    expect(invoiceListLabel({ status: 'ISSUED', receivableAccountId: 'child', paymentJournalEntryId: null })).toBe('Unpaid');
+    expect(invoiceListLabel({ status: 'ISSUED', receivableAccountId: 'child', paymentJournalEntryId: 'pay' })).toBe('Paid');
+    expect(invoiceListLabel({ status: 'ISSUED', receivableAccountId: null, paymentJournalEntryId: null })).toBe('Invoice');
+  });
+
+  it('keeps drafts on the proforma list and issued or void documents on the invoice list', () => {
+    expect(invoiceListStatuses('proforma')).toEqual(['DRAFT']);
+    expect(invoiceListStatuses('invoice')).toEqual(['ISSUED', 'VOID']);
+    const issued = directInvoiceIdentity();
+    expect(issued).toEqual({ status: 'ISSUED', proformaNumber: null });
+    expect(invoiceListStatuses('proforma').includes(issued.status)).toBe(false);
+    const posted = prepared(invoiceJournalLines({
+      ...party,
+      subtotalFils: 10000,
+      vatFils: 0,
+      receivableAccountId: 'customer',
+      salesAccountId: 'sales',
+      vatAccountId: null,
+    }));
+    expect(posted.find((line) => line.accountId === 'customer')?.debitFils).toBe(10000);
+    expect(proformaVatFils(10000, false)).toBe(0);
+  });
+
+  it('inserts Inventory only when that name is missing and does not post it on an invoice', () => {
     expect(shouldInsertInventoryAccount([])).toBe(true);
     expect(shouldInsertInventoryAccount(['Cost of Goods Sold', 'Sales'])).toBe(true);
     expect(shouldInsertInventoryAccount(['inventory'])).toBe(false);
-    const posted = filsOf(invoiceJournalLines({ ...accounts, subtotalFils: 1000, vatFils: 0 }));
-    expect(posted.lines.every((line) => line.accountId !== 'cogs')).toBe(true);
   });
 });

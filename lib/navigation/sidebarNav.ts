@@ -97,6 +97,11 @@ export const SIDEBAR_NAV_ENTRIES: SidebarNavEntry[] = [
 				perm: 'material.view',
 			},
 			{
+				href: '/stock/local-purchase-orders',
+				label: 'Local purchase order',
+				perm: 'transaction.stock_in',
+			},
+			{
 				href: '/stock/goods-receipt',
 				label: 'Goods Receipt',
 				perm: 'transaction.stock_in',
@@ -151,6 +156,7 @@ export const SIDEBAR_NAV_ENTRIES: SidebarNavEntry[] = [
 			{ href: '/sales/queries', label: 'Queries', perm: P.SALES_QUERY_VIEW },
 			{ href: '/sales/quotations', label: 'Quotations', perm: P.SALES_QUOTATION_VIEW },
 			{ href: '/sales/purchase-orders', label: 'Purchase Orders', perm: P.SALES_PURCHASE_ORDERS_VIEW },
+			{ href: '/sales/proformas', label: 'Proformas', perm: P.SALES_PURCHASE_ORDERS_VIEW },
 			{ href: '/sales/invoices', label: 'Invoices', perm: P.SALES_PURCHASE_ORDERS_VIEW },
 		],
 	},
@@ -326,6 +332,18 @@ export const SIDEBAR_NAV_ENTRIES: SidebarNavEntry[] = [
 			{ href: '/accounting/chart', label: 'Chart of accounts', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
 			{ href: '/accounting/journal', label: 'Journal', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
 			{ href: '/accounting/trial-balance', label: 'Trial balance', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
+			{
+				type: 'group',
+				id: 'pay-bill',
+				label: 'Pay bill',
+				href: '/accounting/pay-bill',
+				anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE],
+				children: [
+					{ href: '/accounting/pay-bill', label: 'Pay bill', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
+					{ href: '/accounting/cheques', label: 'Cheques', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
+				],
+			},
+			{ href: '/accounting/reports', label: 'Reports', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
 		],
 	},
 	{

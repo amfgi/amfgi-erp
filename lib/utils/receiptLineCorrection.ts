@@ -1,4 +1,6 @@
 import { Prisma } from '@prisma/client';
+import { assertReceiptHasNoActivePayment, resyncUnpaidReceiptBill } from '@/lib/accounting/supplierPayables';
+import { assertReceiptPrepaidNotUsedLater } from '@/lib/stock/lpoBillState';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import {
   buildReceiptCorrectionNotes,
@@ -295,10 +297,14 @@ export async function requestReceiptLineCorrection(args: {
     throw new Error('At least one line correction is required');
   }
 
+  await assertReceiptPrepaidNotUsedLater(tx, companyId, receiptNumber);
+
   const uniqueBatchIds = Array.from(new Set(lines.map((line) => line.batchId)));
   if (uniqueBatchIds.length !== lines.length) {
     throw new Error('Duplicate batch lines are not allowed');
   }
+
+  await assertReceiptHasNoActivePayment(tx, companyId, receiptNumber);
 
   const pending = await tx.stockExceptionApproval.findFirst({
     where: {
@@ -404,10 +410,14 @@ export async function applyReceiptLineCorrections(args: {
     throw new Error('At least one line correction is required');
   }
 
+  await assertReceiptPrepaidNotUsedLater(tx, companyId, receiptNumber);
+
   const uniqueBatchIds = Array.from(new Set(lines.map((line) => line.batchId)));
   if (uniqueBatchIds.length !== lines.length) {
     throw new Error('Duplicate batch lines are not allowed');
   }
+
+  await assertReceiptHasNoActivePayment(tx, companyId, receiptNumber);
 
   const batches = await loadReceiptBatches(tx, companyId, receiptNumber, uniqueBatchIds);
   const batchById = new Map(batches.map((batch) => [batch.id, batch]));
@@ -445,6 +455,7 @@ export async function applyReceiptLineCorrections(args: {
       quantityUomId: lineMeta.quantityUomId,
       displayQuantity,
       displayUnitCost,
+      billQuantity: lineMeta.billQuantity,
     });
     const nextMeta: Prisma.InputJsonValue | undefined = receiptLineMeta
       ? batch.meta && typeof batch.meta === 'object' && !Array.isArray(batch.meta)
@@ -564,6 +575,12 @@ export async function applyReceiptLineCorrections(args: {
       },
     });
   }
+
+  await resyncUnpaidReceiptBill(tx, {
+    companyId,
+    userId: decidedBy?.id ?? actor?.id ?? null,
+    receiptNumber,
+  });
 
   return {
     corrected: true,

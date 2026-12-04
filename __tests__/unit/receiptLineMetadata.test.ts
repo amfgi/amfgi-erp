@@ -42,6 +42,13 @@ describe('receiptLineMetadata', () => {
       quantityUomId: null,
       displayQuantity: null,
       displayUnitCost: null,
+      billQuantity: null,
+      inventoryValue: null,
+      revalue: null,
+      prepaidDebit: null,
+      prepaidCredit: null,
+      unbilledDebit: null,
+      unbilledCredit: null,
     });
   });
 });

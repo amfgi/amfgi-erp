@@ -5,6 +5,7 @@ export const DOCUMENT_SERIAL_CONTROLS = [
   { kind: 'Q', key: 'quotation', label: 'Quotations' },
   { kind: 'PO', key: 'purchaseOrder', label: 'Purchase Orders' },
   { kind: 'J', key: 'job', label: 'Jobs' },
+  { kind: 'LPO', key: 'localPurchaseOrder', label: 'Local purchase orders' },
 ] as const;
 
 export type DocumentSerialKey = (typeof DOCUMENT_SERIAL_CONTROLS)[number]['key'];
@@ -16,6 +17,7 @@ export type DocumentSerialSettings = {
   quotation: number;
   purchaseOrder: number;
   job: number;
+  localPurchaseOrder: number;
   journal: number;
   prefixes: DocumentSerialPrefixes;
 };
@@ -25,6 +27,7 @@ export const DEFAULT_DOCUMENT_SERIAL_PREFIXES: DocumentSerialPrefixes = {
   quotation: 'Q',
   purchaseOrder: 'PO',
   job: 'J',
+  localPurchaseOrder: 'LPO',
 };
 
 export const DEFAULT_DOCUMENT_SERIAL_SETTINGS: DocumentSerialSettings = {
@@ -32,6 +35,7 @@ export const DEFAULT_DOCUMENT_SERIAL_SETTINGS: DocumentSerialSettings = {
   quotation: 1,
   purchaseOrder: 1,
   job: 1,
+  localPurchaseOrder: 1,
   journal: 1,
   prefixes: { ...DEFAULT_DOCUMENT_SERIAL_PREFIXES },
 };
@@ -95,19 +99,22 @@ export function normalizeDocumentSerialSettings(raw: unknown): DocumentSerialSet
     quotation: readStart(record.quotation, fallback.quotation),
     purchaseOrder: readStart(record.purchaseOrder, fallback.purchaseOrder),
     job: readStart(record.job, fallback.job),
+    localPurchaseOrder: readStart(record.localPurchaseOrder, fallback.localPurchaseOrder),
     journal: readStart(record.journal, fallback.journal),
     prefixes: distinctPrefixes({
       query: readPrefix(record.query, prefixRecord.query, fallback.prefixes.query),
       quotation: readPrefix(record.quotation, prefixRecord.quotation, fallback.prefixes.quotation),
       purchaseOrder: readPrefix(record.purchaseOrder, prefixRecord.purchaseOrder, fallback.prefixes.purchaseOrder),
       job: readPrefix(record.job, prefixRecord.job, fallback.prefixes.job),
+      localPurchaseOrder: readPrefix(record.localPurchaseOrder, prefixRecord.localPurchaseOrder, fallback.prefixes.localPurchaseOrder),
     }),
   };
 }
 
-export function serialKeyForKind(kind: DocumentKind): DocumentSerialKey {
+export function serialKeyForKind(kind: DocumentKind): Exclude<DocumentSerialKey, 'localPurchaseOrder'> {
   const row = DOCUMENT_SERIAL_CONTROLS.find((item) => item.kind === kind);
-  return row?.key ?? 'query';
+  if (!row || row.key === 'localPurchaseOrder') return 'query';
+  return row.key;
 }
 
 export function startFromForKind(settings: DocumentSerialSettings, kind: DocumentKind): number {

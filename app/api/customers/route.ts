@@ -9,8 +9,20 @@ import {
   prismaPartyFieldsFromBody,
 } from '@/lib/partyListRecordPayload';
 import { parseListLimit, parseListOffset } from '@/lib/pagination/serverList';
+import {
+  ReceivableError,
+  assignCustomerReceivable,
+  emptyReceivableLink,
+  receivableLinksForCustomers,
+  type ReceivableChoice,
+} from '@/lib/customers/customerReceivable';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
+
+const receivableLedgerSchema = z.union([
+  z.object({ mode: z.literal('own') }),
+  z.object({ mode: z.literal('existing'), accountId: z.string() }),
+]);
 
 /** Body matches party lists API field names for license/TRN/contacts; see API-party-lists.md */
 const CustomerSchema = z
@@ -20,8 +32,19 @@ const CustomerSchema = z
     phone: z.string().max(30).optional(),
     email: z.union([z.string().email(), z.literal('')]).optional(),
     address: z.string().max(500).optional(),
+    receivableLedger: receivableLedgerSchema.optional(),
   })
   .merge(partyListPartyFieldsSchema);
+
+type CustomerRecord = Parameters<typeof serializeCustomerWithContacts>[0];
+
+async function presentCustomers(companyId: string, customers: CustomerRecord[]) {
+  const links = await receivableLinksForCustomers(prisma, companyId, customers);
+  return customers.map((customer) => ({
+    ...serializeCustomerWithContacts(customer),
+    receivableLedger: links.get(customer.id) ?? emptyReceivableLink(),
+  }));
+}
 
 async function buildCustomerListWhere(
   companyId: string,
@@ -105,7 +128,7 @@ export async function GET(req: Request) {
       ]);
 
       return successResponse({
-        items: customers.map(serializeCustomerWithContacts),
+        items: await presentCustomers(companyId, customers),
         total,
       });
     }
@@ -119,7 +142,7 @@ export async function GET(req: Request) {
         },
       },
     });
-    return successResponse(customers.map(serializeCustomerWithContacts));
+    return successResponse(await presentCustomers(companyId, customers));
   } catch {
     return errorResponse('Failed to fetch customers', 500);
   }
@@ -180,6 +203,9 @@ export async function POST(req: Request) {
         customerId: created.id,
         contacts: party.contacts,
       });
+      if (p.receivableLedger) {
+        await assignCustomerReceivable(tx, companyId, created.id, p.receivableLedger satisfies ReceivableChoice);
+      }
       return tx.customer.findUniqueOrThrow({
         where: { id: created.id },
         include: {
@@ -195,8 +221,10 @@ export async function POST(req: Request) {
       entity: 'customer',
       action: 'created',
     });
-    return successResponse(serializeCustomerWithContacts(customer), 201);
+    const [presented] = await presentCustomers(companyId, [customer]);
+    return successResponse(presented, 201);
   } catch (err: unknown) {
+    if (err instanceof ReceivableError) return errorResponse(err.message, 422);
     const errorMsg = err instanceof Error ? err.message : 'Failed to create customer';
     if (errorMsg.includes('Unique constraint failed')) {
       return errorResponse('Customer name already exists for this company', 409);

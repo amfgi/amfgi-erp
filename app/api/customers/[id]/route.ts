@@ -4,7 +4,19 @@ import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 import { applyPartialPartyFieldsToUpdate, partyListPartyFieldsSchema } from '@/lib/partyListRecordPayload';
 import { serializeCustomerWithContacts, syncCustomerContacts } from '@/lib/partyContacts';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
+import {
+  ReceivableError,
+  assignCustomerReceivable,
+  emptyReceivableLink,
+  receivableLinksForCustomers,
+  type ReceivableChoice,
+} from '@/lib/customers/customerReceivable';
 import { z } from 'zod';
+
+const receivableLedgerSchema = z.union([
+  z.object({ mode: z.literal('own') }),
+  z.object({ mode: z.literal('existing'), accountId: z.string() }),
+]);
 
 const UpdateSchema = z
   .object({
@@ -14,6 +26,7 @@ const UpdateSchema = z
     email: z.union([z.string().email(), z.literal('')]).optional(),
     address: z.string().max(500).optional(),
     isActive: z.boolean().optional(),
+    receivableLedger: receivableLedgerSchema.optional(),
   })
   .merge(partyListPartyFieldsSchema.partial());
 
@@ -40,7 +53,11 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     },
   });
   if (!customer) return errorResponse('Customer not found', 404);
-  return successResponse(serializeCustomerWithContacts(customer));
+  const links = await receivableLinksForCustomers(prisma, companyId, [customer]);
+  return successResponse({
+    ...serializeCustomerWithContacts(customer),
+    receivableLedger: links.get(customer.id) ?? emptyReceivableLink(),
+  });
 }
 
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -86,6 +103,9 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
           contacts: d.contacts,
         });
       }
+      if (d.receivableLedger) {
+        await assignCustomerReceivable(tx, companyId, customer.id, d.receivableLedger satisfies ReceivableChoice);
+      }
       return tx.customer.findUniqueOrThrow({
         where: { id: customer.id },
         include: {
@@ -101,8 +121,13 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
       entity: 'customer',
       action: 'updated',
     });
-    return successResponse(serializeCustomerWithContacts(updated));
+    const links = await receivableLinksForCustomers(prisma, companyId, [updated]);
+    return successResponse({
+      ...serializeCustomerWithContacts(updated),
+      receivableLedger: links.get(updated.id) ?? emptyReceivableLink(),
+    });
   } catch (err: unknown) {
+    if (err instanceof ReceivableError) return errorResponse(err.message, 422);
     const errorMsg = err instanceof Error ? err.message : 'Failed to update customer';
     if (errorMsg.includes('not found')) {
       return errorResponse('Customer not found', 404);

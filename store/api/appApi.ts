@@ -41,6 +41,7 @@ export const appApi = createApi({
     'QuotationSectionPreset',
     'QuotationTemplate',
     'QuotationDocument',
+    'LocalPurchaseOrder',
   ],
   endpoints: () => ({}),
 });

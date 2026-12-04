@@ -406,6 +406,9 @@ export default function ChartOfAccounts() {
               <p className="text-sm font-medium text-foreground">{opened ? pathName(opened) : 'Account'}</p>
               <h1 className="text-xl font-semibold text-foreground">Account QuickReport</h1>
               <p className="text-sm text-muted-foreground">{reportHeading(reportFrom, reportTo)}</p>
+              {opened ? (
+                <p className="text-sm text-muted-foreground">Balance {formatMoney(opened.balanceFils ?? 0)}. The lines below are only the selected dates.</p>
+              ) : null}
             </div>
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" onClick={backToList}>Back to list view</Button>

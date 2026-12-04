@@ -4,18 +4,22 @@ export const STOCK_BATCH_RECEIPT_HEADER_META_KEY = 'receiptHeader';
 
 export interface ReceiptHeaderMetadata {
   lpoNumber: string | null;
+  localPurchaseOrderId: string | null;
   supplierInvoiceNumber: string | null;
   billAmount: number | null;
   includeTax: boolean | null;
   taxAmount: number | null;
+  settlementJournalEntryId: string | null;
 }
 
 const EMPTY_HEADER: ReceiptHeaderMetadata = {
   lpoNumber: null,
+  localPurchaseOrderId: null,
   supplierInvoiceNumber: null,
   billAmount: null,
   includeTax: null,
   taxAmount: null,
+  settlementJournalEntryId: null,
 };
 
 function normalizeOptionalString(value: unknown): string | null {
@@ -52,36 +56,44 @@ export function parseReceiptHeaderMetadata(meta: unknown): ReceiptHeaderMetadata
   const row = receiptHeader as Record<string, unknown>;
   return {
     lpoNumber: normalizeOptionalString(row.lpoNumber),
+    localPurchaseOrderId: normalizeOptionalString(row.localPurchaseOrderId),
     supplierInvoiceNumber: normalizeOptionalString(row.supplierInvoiceNumber),
     billAmount: normalizeOptionalNumber(row.billAmount),
     includeTax: typeof row.includeTax === 'boolean' ? row.includeTax : null,
     taxAmount: normalizeOptionalNumber(row.taxAmount),
+    settlementJournalEntryId: normalizeOptionalString(row.settlementJournalEntryId),
   };
 }
 
 export function buildStockBatchReceiptHeaderMeta(input: {
   lpoNumber?: string | null;
+  localPurchaseOrderId?: string | null;
   supplierInvoiceNumber?: string | null;
   billAmount?: number | null;
   includeTax?: boolean | null;
   taxAmount?: number | null;
+  settlementJournalEntryId?: string | null;
 }): Prisma.InputJsonValue | undefined {
   const lpoNumber = normalizeOptionalString(input.lpoNumber);
+  const localPurchaseOrderId = normalizeOptionalString(input.localPurchaseOrderId);
   const supplierInvoiceNumber = normalizeOptionalString(input.supplierInvoiceNumber);
   const billAmount = normalizeOptionalNumber(input.billAmount);
   const includeTax = typeof input.includeTax === 'boolean' ? input.includeTax : null;
   const taxAmount = normalizeOptionalNumber(input.taxAmount);
+  const settlementJournalEntryId = normalizeOptionalString(input.settlementJournalEntryId);
 
-  if (!lpoNumber && !supplierInvoiceNumber && billAmount == null && includeTax == null && taxAmount == null) {
+  if (!lpoNumber && !localPurchaseOrderId && !supplierInvoiceNumber && billAmount == null && includeTax == null && taxAmount == null && !settlementJournalEntryId) {
     return undefined;
   }
 
   const receiptHeader: Record<string, string | number | boolean> = {};
   if (lpoNumber) receiptHeader.lpoNumber = lpoNumber;
+  if (localPurchaseOrderId) receiptHeader.localPurchaseOrderId = localPurchaseOrderId;
   if (supplierInvoiceNumber) receiptHeader.supplierInvoiceNumber = supplierInvoiceNumber;
   if (billAmount != null) receiptHeader.billAmount = billAmount;
   if (includeTax != null) receiptHeader.includeTax = includeTax;
   if (taxAmount != null) receiptHeader.taxAmount = taxAmount;
+  if (settlementJournalEntryId) receiptHeader.settlementJournalEntryId = settlementJournalEntryId;
 
   return { [STOCK_BATCH_RECEIPT_HEADER_META_KEY]: receiptHeader };
 }

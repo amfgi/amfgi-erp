@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { auth } from '@/auth';
+import { postReceiptVendorBill } from '@/lib/accounting/supplierPayables';
 import { prisma } from '@/lib/db/prisma';
 import { heavyTransactionOptions } from '@/lib/db/transactionOptions';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
@@ -206,7 +207,8 @@ function optionalNonEmptyString() {
 
 const LineSchema = z.object({
   materialId:     z.string().min(1),
-  quantity:       z.number().finite().min(0.001),
+  quantity:       z.number().finite().min(0),
+  billQuantity:   z.number().finite().min(0).optional(),
   quantityUomId:  z.string().optional(),
   unitCost:       z.number().finite().min(0).optional(),
   returnQty:      z.number().finite().min(0).optional(),
@@ -219,6 +221,7 @@ const BatchSchema = z.object({
   lines:         z.array(LineSchema),
   receiptNumber: z.string().max(50).optional().transform((val) => val && val.trim().length > 0 ? val.trim() : undefined),
   lpoNumber: z.string().max(100).optional().transform((val) => val && val.trim().length > 0 ? val.trim() : undefined),
+  localPurchaseOrderId: optionalNonEmptyString(),
   supplierInvoiceNumber: z.string().max(100).optional().transform((val) => val && val.trim().length > 0 ? val.trim() : undefined),
   jobId:         z.string().optional(),
   supplier:      z.string().max(100).optional(),
@@ -266,6 +269,14 @@ const BatchSchema = z.object({
   .refine(
     (data) => data.type !== 'STOCK_IN' || Boolean(data.receiptNumber),
     { message: 'Receipt number is required for goods receipt', path: ['receiptNumber'] }
+  )
+  .refine(
+    (data) => data.type !== 'STOCK_OUT' || data.lines.every((line) => line.quantity >= 0.001),
+    { message: 'Each stock line needs a quantity', path: ['lines'] }
+  )
+  .refine(
+    (data) => data.type !== 'STOCK_IN' || data.lines.every((line) => line.quantity >= 0.001 || (line.billQuantity ?? line.quantity) >= 0.001),
+    { message: 'Each receipt line needs a received or billed quantity', path: ['lines'] }
   )
   .refine(
     (data) => {
@@ -317,6 +328,7 @@ export async function POST(req: Request) {
     lines,
     receiptNumber,
     lpoNumber,
+    localPurchaseOrderId,
     supplierInvoiceNumber,
     jobId,
     supplier,
@@ -363,6 +375,15 @@ export async function POST(req: Request) {
       select: { id: true },
     });
     if (!supOk) return errorResponse('Supplier not found', 422);
+  }
+
+  if (type === 'STOCK_IN') {
+    if (!supplierId?.trim()) {
+      return errorResponse('Supplier is required. Search and select a supplier before posting.', 422);
+    }
+    if (!supplierInvoiceNumber?.trim()) {
+      return errorResponse('Supplier invoice number is required. Enter the vendor invoice reference.', 422);
+    }
   }
 
   try {
@@ -787,6 +808,8 @@ export async function POST(req: Request) {
       });
 
       // Process each line item
+      const receiptBillLines: Array<{ quantity: number; unitCost: number; billQuantity?: number }> = [];
+
       for (const line of lines) {
         const mat = await tx.material.findUnique({
           where: { id: line.materialId },
@@ -1104,9 +1127,11 @@ export async function POST(req: Request) {
                 quantityUomId: line.quantityUomId,
                 displayQuantity: line.quantity,
                 displayUnitCost: line.unitCost ?? null,
+                billQuantity: line.billQuantity ?? line.quantity,
               }),
               buildStockBatchReceiptHeaderMeta({
                 lpoNumber,
+                localPurchaseOrderId,
                 supplierInvoiceNumber,
                 billAmount,
                 includeTax,
@@ -1161,7 +1186,28 @@ export async function POST(req: Request) {
           });
 
           created.push(stockInTxn.id);
+          receiptBillLines.push({
+            quantity: line.quantity,
+            unitCost: line.unitCost ?? 0,
+            billQuantity: line.billQuantity ?? line.quantity,
+          });
         }
+      }
+
+      if (type === 'STOCK_IN' && receiptNumber && supplierId) {
+        await postReceiptVendorBill(tx, {
+          companyId,
+          userId: session.user.id ?? null,
+          receiptNumber,
+          supplierId,
+          supplierName: supplier?.trim() || '',
+          receivedDate: txDate,
+          supplierInvoiceNumber: supplierInvoiceNumber ?? null,
+          lines: receiptBillLines,
+          includeTax: includeTax === true,
+          taxAmount: taxAmount ?? null,
+          headerBillAmount: billAmount ?? null,
+        });
       }
 
       // Update material unit costs and create price logs.

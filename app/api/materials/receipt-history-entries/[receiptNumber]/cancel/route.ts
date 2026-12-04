@@ -1,4 +1,6 @@
 import { auth } from '@/auth';
+import { voidReceiptVendorBill } from '@/lib/accounting/supplierPayables';
+import { assertReceiptPrepaidNotUsedLater } from '@/lib/stock/lpoBillState';
 import { prisma } from '@/lib/db/prisma';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
@@ -75,6 +77,14 @@ export async function POST(
       if (consumedBatch) {
         throw new Error('Receipt cannot be cancelled because some quantity has already been consumed');
       }
+
+      await assertReceiptPrepaidNotUsedLater(tx, companyId, receiptNumber);
+
+      await voidReceiptVendorBill(tx, {
+        companyId,
+        userId: session.user.id ?? null,
+        receiptNumber,
+      });
 
       for (const batch of batches) {
         const reversalQuantity = decimalToNumberOrZero(batch.quantityAvailable);

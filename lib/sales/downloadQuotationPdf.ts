@@ -154,9 +154,9 @@ async function buildPdf(pages: HTMLElement[], fileDeadline: number) {
   return blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' });
 }
 
-export async function quotationPdfBlob(root: HTMLElement): Promise<Blob> {
-  const pages = [...root.querySelectorAll<HTMLElement>('.quotation-page')];
-  if (!pages.length) throw new Error('The quotation page is not ready');
+export async function quotationPdfBlob(root: HTMLElement, pageSelector = '.quotation-page'): Promise<Blob> {
+  const pages = [...root.querySelectorAll<HTMLElement>(pageSelector)];
+  if (!pages.length) throw new Error('The page is not ready');
   root.classList.add('quotation-capturing');
   try {
     return await buildPdf(pages, Date.now() + FILE_BUDGET_MS);
@@ -167,9 +167,13 @@ export async function quotationPdfBlob(root: HTMLElement): Promise<Blob> {
   }
 }
 
-export async function downloadQuotationPdf(root: HTMLElement, fileName: string): Promise<'saved' | 'cancelled'> {
-  const pages = [...root.querySelectorAll<HTMLElement>('.quotation-page')];
-  if (!pages.length) throw new Error('The quotation page is not ready');
+export async function downloadQuotationPdf(
+  root: HTMLElement,
+  fileName: string,
+  pageSelector = '.quotation-page',
+): Promise<'saved' | 'cancelled'> {
+  const pages = [...root.querySelectorAll<HTMLElement>(pageSelector)];
+  if (!pages.length) throw new Error('The page is not ready');
   const ticket = startDownload(pdfName(fileName), pages.length);
   root.classList.add('quotation-capturing');
   try {

@@ -14,6 +14,7 @@ import CustomerImportModal from '@/components/customers/CustomerImportModal';
 import JobDeleteModal from '@/components/jobs/JobDeleteModal';
 import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
 import Modal from '@/components/ui/Modal';
+import SearchSelect from '@/components/ui/SearchSelect';
 import { useSingleFlight } from '@/hooks/useSingleFlight';
 import { exportCustomersToXlsx } from '@/lib/import-export/exportCustomers';
 import { cn } from '@/lib/utils';
@@ -23,10 +24,12 @@ import {
   useCreateCustomerMutation,
   useUpdateCustomerMutation,
   useDeleteCustomerMutation,
+  useGetReceivableLedgersQuery,
   useLazyGetCustomersForExportQuery,
   CUSTOMER_PAGE_SIZE_OPTIONS,
   type Customer,
   type CustomerFilter,
+  type ReceivableLedgerBody,
 } from '@/store/hooks';
 import { useGlobalContextMenu } from '@/providers/ContextMenuProvider';
 import type { Job } from '@/store/api/endpoints/jobs';
@@ -106,6 +109,27 @@ function FormField({
   );
 }
 
+function sharedNames(people: Array<{ name: string }> | undefined): string {
+  const names = (people ?? []).map((person) => person.name).filter(Boolean);
+  return names.length > 0 ? `Also used by ${names.join(', ')}` : '';
+}
+
+function receivableLedgerText(customer: Customer): string {
+  const link = customer.receivableLedger;
+  if (!link || link.mode === 'none' || !link.accountName) return 'No receivable ledger yet.';
+  const name = link.inactive ? `${link.accountName} (Inactive)` : link.accountName;
+  const shared = sharedNames(link.sharedWith);
+  return shared ? `${name}. ${shared}.` : name;
+}
+
+const fieldClass =
+  'w-full rounded-xl border px-3 py-2.5 text-sm outline-none ring-emerald-500/30 transition focus:ring-2';
+const fieldStyle = {
+  backgroundColor: 'var(--input-background)',
+  color: 'var(--input-foreground)',
+  borderColor: 'var(--input-border)',
+};
+
 function customerContactsForDisplay(customer: Customer): Array<Record<string, unknown>> {
   if (Array.isArray(customer.contactsJson) && customer.contactsJson.length > 0) {
     return customer.contactsJson as Array<Record<string, unknown>>;
@@ -155,6 +179,7 @@ function CustomerReadOnlyDetails({ customer }: { customer: Customer }) {
         <InfoField label="Trade license expiry" value={formatDate(customer.tradeLicenseExpiry)} />
         <InfoField label="TRN number" value={customer.trnNumber || 'Not set'} />
         <InfoField label="TRN expiry" value={formatDate(customer.trnExpiry)} />
+        <InfoField label="Receivable ledger" value={receivableLedgerText(customer)} />
       </div>
 
       <div>
@@ -287,9 +312,12 @@ export default function CustomersPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [formMode, setFormMode] = useState<CustomerFormMode>('create');
   const [editing, setEditing] = useState<Customer | null>(null);
+  const { data: receivableLedgers = [] } = useGetReceivableLedgersQuery(editing?.id ?? '', { skip: !modalOpen });
   const [detailsCustomerId, setDetailsCustomerId] = useState<string | null>(null);
   const [expandedMainJobs, setExpandedMainJobs] = useState<Set<string>>(new Set());
   const [partyForm, setPartyForm] = useState<CustomerPartyFormState>(emptyCustomerPartyFormState());
+  const [ledgerChoice, setLedgerChoice] = useState<'own' | 'existing' | 'unset'>('own');
+  const [existingLedgerId, setExistingLedgerId] = useState('');
   const [partyStatus, setPartyStatus] = useState(true);
   const [deleteModal, setDeleteModal] = useState<{
     open: boolean;
@@ -403,14 +431,27 @@ export default function CustomersPage() {
     setEditing(null);
     setPartyForm(emptyCustomerPartyFormState());
     setPartyStatus(true);
+    setLedgerChoice('own');
+    setExistingLedgerId('');
     setModalOpen(true);
   };
 
   const handleEditClick = (customer: Customer) => {
+    const link = customer.receivableLedger;
     setFormMode('edit');
     setEditing(customer);
     setPartyForm(customerToPartyFormState(customer));
     setPartyStatus(customer.isActive);
+    if (!link || link.mode === 'none') {
+      setLedgerChoice('unset');
+      setExistingLedgerId('');
+    } else if (link.mode === 'existing') {
+      setLedgerChoice('existing');
+      setExistingLedgerId(link.accountId ?? '');
+    } else {
+      setLedgerChoice('own');
+      setExistingLedgerId('');
+    }
     setModalOpen(true);
   };
 
@@ -442,13 +483,28 @@ export default function CustomersPage() {
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
     const data = customerPartyFormToApiBody(partyForm);
+    let receivableLedger: ReceivableLedgerBody | undefined;
+    if (formMode === 'create' || ledgerChoice !== 'unset') {
+      if (ledgerChoice === 'existing') {
+        if (!existingLedgerId) {
+          toast.error('Choose a receivable ledger.');
+          return;
+        }
+        receivableLedger = { mode: 'existing', accountId: existingLedgerId };
+      } else if (ledgerChoice === 'own') {
+        receivableLedger = { mode: 'own' };
+      }
+    }
 
     try {
       if (editing) {
-        await updateCustomer({ id: editing.id, data: { ...data, isActive: partyStatus } }).unwrap();
+        await updateCustomer({
+          id: editing.id,
+          data: { ...data, isActive: partyStatus, ...(receivableLedger ? { receivableLedger } : {}) },
+        }).unwrap();
         toast.success('Customer updated');
       } else {
-        const created = await createCustomer(data).unwrap();
+        const created = await createCustomer({ ...data, receivableLedger: receivableLedger ?? { mode: 'own' } }).unwrap();
         setSelectedCustomerId(created.id);
         toast.success('Customer created');
       }
@@ -577,6 +633,41 @@ export default function CustomersPage() {
       `/customers/jobs/${job.id}`,
     );
   };
+
+  const ledgerItems = receivableLedgers.map((ledger) => {
+    const shared = sharedNames(ledger.sharedWith);
+    return {
+      id: ledger.id,
+      label: ledger.name,
+      searchText: `${ledger.code ?? ''} ${ledger.name} ${shared}`.trim(),
+      shared,
+    };
+  });
+  const currentLink = editing?.receivableLedger;
+  if (
+    currentLink?.mode === 'existing'
+    && currentLink.accountId
+    && currentLink.accountName
+    && !ledgerItems.some((item) => item.id === currentLink.accountId)
+  ) {
+    ledgerItems.unshift({
+      id: currentLink.accountId,
+      label: currentLink.inactive ? `${currentLink.accountName} (Inactive)` : currentLink.accountName,
+      searchText: currentLink.accountName,
+      shared: sharedNames(currentLink.sharedWith),
+    });
+  }
+  const typedName = partyForm.name.trim();
+  const dedicated = currentLink?.dedicated ?? null;
+  const ownTitle = formMode === 'create'
+    ? `Create a ledger named ${typedName || 'this customer'}`
+    : dedicated
+      ? "This customer's ledger"
+      : `Create a new ledger named ${typedName || 'this customer'}`;
+  const ownPreviewName = dedicated
+    ? `${dedicated.inactive ? `${dedicated.accountName} (Inactive)` : dedicated.accountName}`
+    : `Accounts Receivable / ${typedName || 'Customer name'}`;
+  const ownShared = dedicated ? sharedNames(dedicated.sharedWith) : '';
 
   return (
     <div className="flex w-full min-w-0 flex-col gap-5">
@@ -1184,6 +1275,90 @@ export default function CustomersPage() {
               }}
             />
           </FormField>
+
+          <section className="space-y-3">
+            <div>
+              <h3 className="text-sm font-semibold" style={{ color: 'var(--foreground)' }}>
+                Accounts receivable
+              </h3>
+              <p className="mt-1 text-sm" style={{ color: 'var(--foreground-muted)' }}>
+                Invoices for this customer post to this ledger. Several customers can share one account.
+              </p>
+              {formMode === 'edit' && ledgerChoice === 'unset' ? (
+                <p className="mt-2 text-sm" style={{ color: 'var(--foreground-muted)' }}>
+                  No receivable ledger yet.
+                </p>
+              ) : null}
+            </div>
+            <label
+              className="grid grid-cols-[18px_minmax(0,1fr)] gap-3 rounded-2xl border p-3"
+              style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--surface-subtle)' }}
+            >
+              <input
+                type="radio"
+                name="customer-receivable-ledger"
+                className="mt-1"
+                checked={ledgerChoice === 'own'}
+                onChange={() => setLedgerChoice('own')}
+              />
+              <span>
+                <span className="block text-sm font-medium" style={{ color: 'var(--foreground)' }}>{ownTitle}</span>
+                {ledgerChoice === 'own' ? (
+                  <span className="mt-2 block rounded-xl border px-3 py-2" style={{ borderColor: 'var(--border-strong)' }}>
+                    <span className="block text-sm" style={{ color: 'var(--foreground)' }}>{ownPreviewName}</span>
+                    {ownShared ? (
+                      <span className="mt-1 block text-xs" style={{ color: 'var(--foreground-muted)' }}>{ownShared}</span>
+                    ) : null}
+                    <span className="mt-1 block text-xs" style={{ color: 'var(--foreground-muted)' }}>
+                      {dedicated
+                        ? 'This ledger keeps its current name if the customer name changes.'
+                        : 'Created when you save. Renaming the customer later does not rename this ledger.'}
+                    </span>
+                  </span>
+                ) : null}
+              </span>
+            </label>
+            <label
+              className="grid grid-cols-[18px_minmax(0,1fr)] gap-3 rounded-2xl border p-3"
+              style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--surface-subtle)' }}
+            >
+              <input
+                type="radio"
+                name="customer-receivable-ledger"
+                className="mt-1"
+                checked={ledgerChoice === 'existing'}
+                onChange={() => setLedgerChoice('existing')}
+              />
+              <span>
+                <span className="block text-sm font-medium" style={{ color: 'var(--foreground)' }}>Use an existing receivable ledger</span>
+                <span className="mt-1 block text-xs" style={{ color: 'var(--foreground-muted)' }}>
+                  No new ledger is created for this customer.
+                </span>
+                {ledgerChoice === 'existing' ? (
+                  <span className="mt-3 block">
+                    <SearchSelect
+                      items={ledgerItems}
+                      value={existingLedgerId}
+                      onChange={setExistingLedgerId}
+                      placeholder="Search receivable ledgers"
+                      openOnFocus
+                      minCharactersToSearch={0}
+                      dropdownInPortal
+                      inputProps={{ className: fieldClass, style: fieldStyle }}
+                      renderItem={(item) => (
+                        <span className="block">
+                          <span className="block">{item.label}</span>
+                          {item.shared ? (
+                            <span className="block text-xs text-muted-foreground">{item.shared}</span>
+                          ) : null}
+                        </span>
+                      )}
+                    />
+                  </span>
+                ) : null}
+              </span>
+            </label>
+          </section>
 
           <div>
             <div className="flex items-center justify-between gap-3">

@@ -242,6 +242,12 @@ export default function StockPage() {
           canSeeReceipts
             ? [
                 {
+                  href: '/stock/local-purchase-orders',
+                  title: 'Local purchase order',
+                  description: 'Order from a supplier, then receive the delivery in more than one batch.',
+                  tone: 'sky',
+                },
+                {
                   href: '/stock/goods-receipt',
                   title: 'Goods receipt',
                   description: 'Create receipts, reopen bills, and trace incoming stock.',

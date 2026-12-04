@@ -688,6 +688,110 @@ export async function peekNextEntryNumber(companyId: string): Promise<number> {
   return nextSerialFromHighest(highest, startFrom);
 }
 
+/** Saved journal inside the caller's transaction. Does not commit on its own. */
+export async function insertSavedJournalTx(
+  tx: Tx,
+  input: {
+    companyId: string;
+    userId: string | null;
+    entryDate: Date;
+    idempotencyKey: string;
+    lines: JournalLineInput[];
+  },
+): Promise<string> {
+  const key = input.idempotencyKey.trim();
+  if (!key) throw new AccountingError('Save needs an idempotency key.');
+  const existing = await tx.journalEntry.findFirst({
+    where: { companyId: input.companyId, idempotencyKey: key },
+    select: { id: true },
+  });
+  if (existing) return existing.id;
+  const prepared = prepareJournalLines(input.lines);
+  if (!prepared.ok) throw new AccountingError(prepared.error);
+  await assertPostableAccounts(tx, input.companyId, prepared.lines.map((line) => line.accountId));
+  const entryNumber = await allocateEntryNumber(tx, input.companyId);
+  const id = randomUUID();
+  await tx.journalEntry.create({
+    data: {
+      id,
+      companyId: input.companyId,
+      entryNumber,
+      entryDate: input.entryDate,
+      status: 'SAVED',
+      idempotencyKey: key,
+      savedAt: new Date(),
+      createdById: input.userId,
+    },
+  });
+  await tx.journalLine.createMany({ data: lineCreateData(input.companyId, id, prepared) });
+  return id;
+}
+
+/** Saved reversal inside the caller's transaction. A draft reversal does not change the trial balance. */
+export async function insertSavedReversalTx(
+  tx: Tx,
+  input: {
+    companyId: string;
+    userId: string | null;
+    sourceId: string;
+    idempotencyKey: string;
+    entryDate: Date;
+  },
+): Promise<string> {
+  const key = input.idempotencyKey.trim();
+  if (!key) throw new AccountingError('Save needs an idempotency key.');
+  const existing = await tx.journalEntry.findFirst({
+    where: { companyId: input.companyId, idempotencyKey: key },
+    select: { id: true },
+  });
+  if (existing) return existing.id;
+  const source = await tx.journalEntry.findFirst({
+    where: { id: input.sourceId, companyId: input.companyId },
+    include: { lines: { orderBy: { sortOrder: 'asc' } } },
+  });
+  if (!source) throw new AccountingError('Journal entry not found.', 404);
+  if (source.status !== 'SAVED') throw new AccountingError('Save the entry before reversing it.');
+  if (source.reversedById) throw new AccountingError('That entry has already been reversed.');
+  const entryNumber = await allocateEntryNumber(tx, input.companyId);
+  const id = randomUUID();
+  await tx.journalEntry.create({
+    data: {
+      id,
+      companyId: input.companyId,
+      entryNumber,
+      entryDate: input.entryDate,
+      status: 'SAVED',
+      idempotencyKey: key,
+      savedAt: new Date(),
+      createdById: input.userId,
+      reversedFromId: source.id,
+    },
+  });
+  if (source.lines.length > 0) {
+    await tx.journalLine.createMany({
+      data: source.lines.map((line) => ({
+        id: randomUUID(),
+        companyId: input.companyId,
+        journalEntryId: id,
+        accountId: line.accountId,
+        sortOrder: line.sortOrder,
+        debit: line.credit,
+        credit: line.debit,
+        memo: line.memo,
+        partyName: line.partyName,
+        vatItem: line.vatItem,
+        billable: line.billable,
+        jobLabel: line.jobLabel,
+      })),
+    });
+  }
+  await tx.journalEntry.update({
+    where: { id: source.id },
+    data: { reversedById: id },
+  });
+  return id;
+}
+
 export async function recordJournal(input: {
   companyId: string;
   userId: string | null;

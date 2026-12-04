@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
@@ -114,6 +115,7 @@ export default function GoodsReceiptPage() {
   const isSA = session?.user?.isSuperAdmin ?? false;
   const canView = isSA || perms.includes('transaction.stock_in');
   const canDelete = isSA || perms.includes('transaction.stock_in');
+  const canPayBills = isSA || perms.includes('accounting.manage') || perms.includes('settings.manage');
 
   const [filterType, setFilterType] = useState<'day' | 'month' | 'all'>('month');
   const [page, setPage] = useState(1);
@@ -125,6 +127,45 @@ export default function GoodsReceiptPage() {
     return `${d.slice(0, 7)}-01`;
   });
   const [viewEntry, setViewEntry] = useState<ReceiptEntry | null>(null);
+  const [payOpenFils, setPayOpenFils] = useState<{ openFils: number; totalFils: number } | null>(null);
+
+  useEffect(() => {
+    if (!canPayBills || !viewEntry || viewEntry.status !== 'active') {
+      setPayOpenFils(null);
+      return;
+    }
+    const receiptNumber = viewEntry.receiptNumber;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        const res = await fetch(`/api/accounting/pay-bills/${encodeURIComponent(receiptNumber)}`, { cache: 'no-store' });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setPayOpenFils(null);
+          return;
+        }
+        setPayOpenFils(
+          typeof json.data?.openFils === 'number' && typeof json.data?.totalFils === 'number'
+            ? { openFils: json.data.openFils, totalFils: json.data.totalFils }
+            : null,
+        );
+      })();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [canPayBills, viewEntry]);
+
+  useEffect(() => {
+    if (!viewEntry) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setViewEntry(null);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [viewEntry]);
   const [deleteModal, setDeleteModal] = useState<{ open: boolean; entry: ReceiptEntry | null }>({
     open: false,
     entry: null,
@@ -314,7 +355,7 @@ export default function GoodsReceiptPage() {
 
       if (entry.status === 'active' && receiptHasConsumedLines(entry)) {
         options.push({
-          label: 'Correct receipt lines',
+          label: 'Correct receipt items',
           icon: (
             <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path
@@ -491,7 +532,7 @@ export default function GoodsReceiptPage() {
           <div className="min-w-[180px]">
             <div className="font-medium text-slate-900 dark:text-white">{entry.supplier || '-'}</div>
             <div className="mt-1 text-xs text-slate-500 dark:text-slate-500">
-              {entry.itemsCount} line{entry.itemsCount === 1 ? '' : 's'}
+              {entry.itemsCount} item{entry.itemsCount === 1 ? '' : 's'}
             </div>
           </div>
         ),
@@ -516,7 +557,7 @@ export default function GoodsReceiptPage() {
       },
       {
         key: 'itemsCount',
-        header: 'Lines',
+        header: 'Items',
         hiddenByDefault: true,
         render: (entry) => <Badge label={String(entry.itemsCount)} variant="blue" />,
       },
@@ -611,9 +652,9 @@ export default function GoodsReceiptPage() {
             note: 'Bill amount incl. tax for visible receipts',
           },
           {
-            label: 'Received lines',
+            label: 'Received items',
             value: String(totalLineItems),
-            note: 'Total material rows in scope',
+            note: 'Total items in scope',
           },
           {
             label: 'Supplier coverage',
@@ -725,16 +766,23 @@ export default function GoodsReceiptPage() {
         />
       </SectionShell>
 
-      {viewEntry ? (
-        <>
-          <div className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" onClick={() => setViewEntry(null)} />
-          <div className="fixed left-1/2 top-1/2 z-50 w-[min(94vw,52rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+      {viewEntry
+        ? createPortal(
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center p-2 sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="receipt-detail-title"
+        >
+          <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setViewEntry(null)} />
+          <div className="relative z-10 flex max-h-[min(92dvh,calc(100dvh-1rem))] w-full max-w-[52rem] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6">
             <div className="flex flex-col gap-5 border-b border-slate-200 pb-5 dark:border-slate-700 md:flex-row md:items-start md:justify-between">
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-emerald-700 dark:text-emerald-300/75">
                   Receipt detail
                 </p>
-                <h2 className="mt-2 text-xl font-semibold text-slate-900 dark:text-white">
+                <h2 id="receipt-detail-title" className="mt-2 text-xl font-semibold text-slate-900 dark:text-white">
                   {viewEntry.receiptNumber}
                 </h2>
                 <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
@@ -771,7 +819,7 @@ export default function GoodsReceiptPage() {
                   ) : null}
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 dark:border-slate-700 dark:bg-slate-950/70">
-                  <p className="text-xs uppercase tracking-[0.16em] text-slate-500 dark:text-slate-500">Lines</p>
+                  <p className="text-xs uppercase tracking-[0.16em] text-slate-500 dark:text-slate-500">Items</p>
                   <p className="mt-1 font-semibold text-slate-900 dark:text-white">{viewEntry.itemsCount}</p>
                 </div>
               </div>
@@ -785,8 +833,8 @@ export default function GoodsReceiptPage() {
             ) : null}
 
             <div className="mt-5">
-              <p className="text-sm font-medium text-slate-900 dark:text-white">Line items</p>
-              <div className="mt-3 space-y-2 max-h-[18rem] overflow-y-auto">
+              <p className="text-sm font-medium text-slate-900 dark:text-white">Items</p>
+              <div className="mt-3 space-y-2">
                 {viewEntry.materials.map((material, index) => (
                   <div
                     key={`${material.materialId}-${index}`}
@@ -827,11 +875,25 @@ export default function GoodsReceiptPage() {
             </div>
 
             <ReceiptCorrectionHistoryPanel receiptNumber={viewEntry.receiptNumber} />
+            </div>
 
-            <div className="mt-6 flex justify-end gap-3 border-t border-slate-200 pt-4 dark:border-slate-700">
+            <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-slate-200 px-4 py-3 dark:border-slate-700 sm:px-6">
               <Button type="button" variant="ghost" size="sm" onClick={() => setViewEntry(null)}>
                 Close
               </Button>
+              {viewEntry.status === 'active' && canPayBills && payOpenFils != null && payOpenFils.totalFils > 0 && payOpenFils.openFils <= 0 ? (
+                <Button type="button" size="sm" variant="outline" disabled>Paid</Button>
+              ) : null}
+              {viewEntry.status === 'active' && canPayBills && payOpenFils != null && payOpenFils.openFils > 0 ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => router.push(`/accounting/pay-bill?receipt=${encodeURIComponent(viewEntry.receiptNumber)}`)}
+                >
+                  Pay bill
+                </Button>
+              ) : null}
               {viewEntry.status === 'active' ? (
                 <Button
                   type="button"
@@ -844,8 +906,10 @@ export default function GoodsReceiptPage() {
               ) : null}
             </div>
           </div>
-        </>
-      ) : null}
+        </div>,
+          document.body,
+        )
+        : null}
 
       {adjustmentImpactModal.open && adjustmentImpactModal.entry ? (
         <>
@@ -901,16 +965,16 @@ export default function GoodsReceiptPage() {
                 <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300">
                   {adjustmentImpactModal.data.canCancel
                     ? 'This receipt is still untouched at the batch level and can be cancelled directly.'
-                    : 'This receipt already has downstream batch consumption. Use line correction to fix quantity or unit cost without deleting the bill.'}
+                    : 'This receipt already has downstream batch consumption. Use item correction to fix quantity or unit cost without deleting the bill.'}
                 </div>
 
                 {adjustmentImpactModal.data.needsAdjustmentReview ? (
                   <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-900/60 dark:bg-blue-950/20">
                     <p className="text-sm font-medium text-blue-900 dark:text-blue-100">
-                      Correct receipt line quantities or unit costs
+                      Correct receipt item quantities or unit costs
                     </p>
                     <p className="mt-1 text-sm text-blue-800 dark:text-blue-200">
-                      Fix swapped or wrong entries on consumed lines. Stock balances and linked job dispatch costs are
+                      Fix swapped or wrong entries on consumed items. Stock balances and linked job dispatch costs are
                       recalculated automatically.
                     </p>
                     <div className="mt-3 flex justify-end">

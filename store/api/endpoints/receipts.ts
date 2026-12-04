@@ -22,6 +22,8 @@ export interface ReceiptMaterial {
   displayQuantity?: number;
   /** Unit cost as entered on the receipt form (per purchase UOM). */
   displayUnitCost?: number;
+  /** Quantity on the supplier invoice. Missing on older receipts, which were billed for the received quantity. */
+  billQuantity?: number;
 }
 
 export interface ReceiptEntry {
@@ -30,6 +32,7 @@ export interface ReceiptEntry {
   receivedDate: Date;
   supplier?: string;
   lpoNumber?: string;
+  localPurchaseOrderId?: string;
   supplierInvoiceNumber?: string;
   billAmount?: number;
   includeTax?: boolean;
@@ -233,6 +236,7 @@ export const receiptsApi = appApi.injectEndpoints({
         { type: 'DispatchEntry' },
         { type: 'Consumption' },
         { type: 'StockExceptionApproval' },
+        { type: 'LocalPurchaseOrder' },
       ],
     }),
     cancelReceiptEntry: builder.mutation<
@@ -254,6 +258,7 @@ export const receiptsApi = appApi.injectEndpoints({
         { type: 'DispatchEntry' },
         { type: 'Consumption' },
         { type: 'StockExceptionApproval' },
+        { type: 'LocalPurchaseOrder' },
       ],
     }),
     adjustReceiptEntry: builder.mutation<
@@ -289,6 +294,7 @@ export const receiptsApi = appApi.injectEndpoints({
         { type: 'DispatchEntry' },
         { type: 'Consumption' },
         { type: 'StockExceptionApproval' },
+        { type: 'LocalPurchaseOrder' },
       ],
     }),
     correctReceiptLines: builder.mutation<
@@ -312,6 +318,7 @@ export const receiptsApi = appApi.injectEndpoints({
           : [
               { type: 'ReceiptEntry' },
               { type: 'StockExceptionApproval' },
+              { type: 'LocalPurchaseOrder' },
             ],
     }),
     getReceiptCorrectionHistory: builder.query<
@@ -325,6 +332,7 @@ export const receiptsApi = appApi.injectEndpoints({
       providesTags: (result, error, arg) => [
         { type: 'ReceiptEntry', id: arg },
         { type: 'StockExceptionApproval' },
+        { type: 'LocalPurchaseOrder' },
       ],
     }),
   }),

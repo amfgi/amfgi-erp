@@ -18,12 +18,14 @@ const BodySchema = z.object({
   quotation: z.number().int().min(1).max(MAX_DOCUMENT_SERIAL),
   purchaseOrder: z.number().int().min(1).max(MAX_DOCUMENT_SERIAL),
   job: z.number().int().min(1).max(MAX_DOCUMENT_SERIAL),
+  localPurchaseOrder: z.number().int().min(1).max(MAX_DOCUMENT_SERIAL),
   journal: z.number().int().min(1).max(MAX_DOCUMENT_SERIAL),
   prefixes: z.object({
     query: PrefixSchema,
     quotation: PrefixSchema,
     purchaseOrder: PrefixSchema,
     job: PrefixSchema,
+    localPurchaseOrder: PrefixSchema,
   }).optional(),
 });
 
@@ -64,8 +66,9 @@ export async function PUT(req: Request) {
       quotation: parsed.data.prefixes.quotation.toUpperCase(),
       purchaseOrder: parsed.data.prefixes.purchaseOrder.toUpperCase(),
       job: parsed.data.prefixes.job.toUpperCase(),
+      localPurchaseOrder: parsed.data.prefixes.localPurchaseOrder.toUpperCase(),
     };
-    if (new Set(Object.values(next)).size !== 4) {
+    if (new Set(Object.values(next)).size !== Object.keys(next).length) {
       return errorResponse('Each starting tag must be different', 422);
     }
     prefixes = next;
@@ -76,6 +79,7 @@ export async function PUT(req: Request) {
     quotation: parsed.data.quotation,
     purchaseOrder: parsed.data.purchaseOrder,
     job: parsed.data.job,
+    localPurchaseOrder: parsed.data.localPurchaseOrder,
     journal: parsed.data.journal,
     prefixes,
   });

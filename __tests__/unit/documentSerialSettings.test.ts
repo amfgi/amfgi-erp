@@ -1,6 +1,12 @@
 import { nextSerialFromHighest, normalizeDocumentSerialSettings } from '@/lib/sales/documentSerialSettings';
 
-const defaultPrefixes = { query: 'QR', quotation: 'Q', purchaseOrder: 'PO', job: 'J' };
+const defaultPrefixes = {
+  query: 'QR',
+  quotation: 'Q',
+  purchaseOrder: 'PO',
+  job: 'J',
+  localPurchaseOrder: 'LPO',
+};
 
 describe('document serial settings', () => {
   it('keeps a blank setting at 1 with the default tags', () => {
@@ -9,6 +15,7 @@ describe('document serial settings', () => {
       quotation: 1,
       purchaseOrder: 1,
       job: 1,
+      localPurchaseOrder: 1,
       journal: 1,
       prefixes: defaultPrefixes,
     });
@@ -25,6 +32,7 @@ describe('document serial settings', () => {
       quotation: 20,
       purchaseOrder: 1,
       job: 5000,
+      localPurchaseOrder: 1,
       journal: 1,
       prefixes: defaultPrefixes,
     });
@@ -42,7 +50,18 @@ describe('document serial settings', () => {
       quotation: 'Q',
       purchaseOrder: 'PO',
       job: 'JOB',
+      localPurchaseOrder: 'LPO',
     });
+  });
+
+  it('keeps a saved local purchase order tag and start number', () => {
+    const settings = normalizeDocumentSerialSettings({
+      localPurchaseOrder: 40,
+      prefixes: { localPurchaseOrder: 'lp' },
+    });
+    expect(settings.localPurchaseOrder).toBe(40);
+    expect(settings.prefixes.localPurchaseOrder).toBe('LP');
+    expect(settings.prefixes.purchaseOrder).toBe('PO');
   });
 
   it('keeps a journal starting serial and ignores a blank one', () => {

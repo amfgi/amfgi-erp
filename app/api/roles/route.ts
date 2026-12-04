@@ -5,6 +5,7 @@ import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 import { z }               from 'zod';
 import { ensureMissingSystemRoles } from '@/lib/auth/systemRoles';
 import { ensureSalesPipelineRoles } from '@/lib/sales/roles';
+import { ensureAccountingRole } from '@/lib/accounting/ensureAccountingRole';
 import { ALL_PERMISSIONS } from '@/lib/permissions';
 
 export async function GET() {
@@ -13,6 +14,7 @@ export async function GET() {
 
   await ensureMissingSystemRoles(prisma);
   await ensureSalesPipelineRoles(prisma);
+  await ensureAccountingRole(prisma);
 
   const roles = await prisma.role.findMany({
     orderBy: [

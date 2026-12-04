@@ -1,4 +1,6 @@
 import { auth }              from '@/auth';
+import { voidReceiptVendorBill } from '@/lib/accounting/supplierPayables';
+import { assertReceiptPrepaidNotUsedLater } from '@/lib/stock/lpoBillState';
 import { prisma } from '@/lib/db/prisma';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
@@ -85,6 +87,7 @@ export async function GET(
         ...(lineMeta.quantityUomId ? { quantityUomId: lineMeta.quantityUomId } : {}),
         ...(lineMeta.displayQuantity != null ? { displayQuantity: lineMeta.displayQuantity } : {}),
         ...(lineMeta.displayUnitCost != null ? { displayUnitCost: lineMeta.displayUnitCost } : {}),
+        ...(lineMeta.billQuantity != null ? { billQuantity: lineMeta.billQuantity } : {}),
       };
     });
 
@@ -97,6 +100,7 @@ export async function GET(
       receivedDate: firstBatch.receivedDate,
       supplier: firstBatch.supplier || undefined,
       lpoNumber: headerMetadata.lpoNumber || undefined,
+      localPurchaseOrderId: headerMetadata.localPurchaseOrderId || undefined,
       supplierInvoiceNumber: headerMetadata.supplierInvoiceNumber || undefined,
       notes: stripReceiptCancellationMarkers(firstBatch.notes) || undefined,
       billAmount,
@@ -175,6 +179,12 @@ export async function DELETE(
 
     if (isWarehouseTransferReceiptNumber(receiptNumber)) {
       await prisma.$transaction(async (tx) => {
+        await assertReceiptPrepaidNotUsedLater(tx, companyId, receiptNumber);
+        await voidReceiptVendorBill(tx, {
+          companyId,
+          userId: session.user.id ?? null,
+          receiptNumber,
+        });
         await deleteWarehouseTransferReceipt(tx, {
           companyId,
           receiptNumber,
@@ -196,6 +206,12 @@ export async function DELETE(
 
     // Use transaction to ensure atomicity
     await prisma.$transaction(async (tx) => {
+      await assertReceiptPrepaidNotUsedLater(tx, companyId, receiptNumber);
+      await voidReceiptVendorBill(tx, {
+        companyId,
+        userId: session.user.id ?? null,
+        receiptNumber,
+      });
       const receiptMarker = `[RECEIPT:${receiptNumber}]`;
       const taggedDelete = await tx.transaction.deleteMany({
         where: {

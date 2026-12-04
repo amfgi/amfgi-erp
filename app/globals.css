@@ -424,6 +424,19 @@ html.light textarea {
   border-color: var(--input-border) !important;
 }
 
+.receipt-short-qty-cell {
+  background-color: rgb(251 191 36 / 0.28);
+}
+
+html.light .receipt-short-qty-cell {
+  background-color: #fef3c7;
+}
+
+html.light input.receipt-short-qty {
+  background-color: transparent !important;
+  border-color: transparent !important;
+}
+
 html.light input::placeholder,
 html.light textarea::placeholder {
   color: var(--foreground-muted);

@@ -6,18 +6,39 @@ export interface ReceiptLineDisplayMetadata {
   quantityUomId: string | null;
   displayQuantity: number | null;
   displayUnitCost: number | null;
+  billQuantity: number | null;
+  inventoryValue: number | null;
+  revalue: number | null;
+  prepaidDebit: number | null;
+  prepaidCredit: number | null;
+  unbilledDebit: number | null;
+  unbilledCredit: number | null;
 }
 
 export interface StockBatchReceiptLineMetaInput {
   quantityUomId?: string | null;
   displayQuantity: number;
   displayUnitCost?: number | null;
+  billQuantity?: number | null;
+  inventoryValue?: number | null;
+  revalue?: number | null;
+  prepaidDebit?: number | null;
+  prepaidCredit?: number | null;
+  unbilledDebit?: number | null;
+  unbilledCredit?: number | null;
 }
 
 const EMPTY_METADATA: ReceiptLineDisplayMetadata = {
   quantityUomId: null,
   displayQuantity: null,
   displayUnitCost: null,
+  billQuantity: null,
+  inventoryValue: null,
+  revalue: null,
+  prepaidDebit: null,
+  prepaidCredit: null,
+  unbilledDebit: null,
+  unbilledCredit: null,
 };
 
 export function parseReceiptLineMetadata(meta: unknown): ReceiptLineDisplayMetadata {
@@ -43,8 +64,21 @@ export function parseReceiptLineMetadata(meta: unknown): ReceiptLineDisplayMetad
     typeof row.displayUnitCost === 'number' && Number.isFinite(row.displayUnitCost)
       ? row.displayUnitCost
       : null;
+  const numberOrNull = (value: unknown) =>
+    typeof value === 'number' && Number.isFinite(value) ? value : null;
 
-  return { quantityUomId, displayQuantity, displayUnitCost };
+  return {
+    quantityUomId,
+    displayQuantity,
+    displayUnitCost,
+    billQuantity: numberOrNull(row.billQuantity),
+    inventoryValue: numberOrNull(row.inventoryValue),
+    revalue: numberOrNull(row.revalue),
+    prepaidDebit: numberOrNull(row.prepaidDebit),
+    prepaidCredit: numberOrNull(row.prepaidCredit),
+    unbilledDebit: numberOrNull(row.unbilledDebit),
+    unbilledCredit: numberOrNull(row.unbilledCredit),
+  };
 }
 
 export function buildStockBatchReceiptLineMeta(
@@ -61,6 +95,16 @@ export function buildStockBatchReceiptLineMeta(
   if (quantityUomId) receiptLine.quantityUomId = quantityUomId;
   if (hasQty) receiptLine.displayQuantity = input.displayQuantity;
   if (hasCost) receiptLine.displayUnitCost = input.displayUnitCost as number;
+  const optionalNumber = (key: string, value: number | null | undefined) => {
+    if (value != null && Number.isFinite(value)) receiptLine[key] = value;
+  };
+  optionalNumber('billQuantity', input.billQuantity);
+  optionalNumber('inventoryValue', input.inventoryValue);
+  optionalNumber('revalue', input.revalue);
+  optionalNumber('prepaidDebit', input.prepaidDebit);
+  optionalNumber('prepaidCredit', input.prepaidCredit);
+  optionalNumber('unbilledDebit', input.unbilledDebit);
+  optionalNumber('unbilledCredit', input.unbilledCredit);
 
   return { [STOCK_BATCH_RECEIPT_LINE_META_KEY]: receiptLine };
 }

@@ -1,10 +1,12 @@
 'use client';
 
-import { useParams } from 'next/navigation';
-
-import InvoiceDetailPage from '@/components/sales/InvoiceDetailPage';
+import { useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 
 export default function SalesInvoicePage() {
-  const params = useParams<{ id: string }>();
-  return <InvoiceDetailPage invoiceId={params.id} />;
+  const router = useRouter();
+  useEffect(() => {
+    router.replace('/sales/invoices');
+  }, [router]);
+  return null;
 }

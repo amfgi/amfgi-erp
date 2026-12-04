@@ -72,6 +72,9 @@ export async function ensureAccountingDefaults(db: Db, companyId: string): Promi
   const typeCount = await db.ledgerAccountType.count({ where: { companyId } });
   if (typeCount > 0) {
     await ensureInventoryAccount(db, companyId);
+    await ensurePettyCashAccount(db, companyId);
+    await ensureNamedAccount(db, companyId, GOODS_BILLED_NOT_RECEIVED_NAME, INVENTORY_TYPE_NAME);
+    await ensureNamedAccount(db, companyId, GOODS_RECEIVED_NOT_BILLED_NAME, OTHER_CURRENT_LIABILITY_TYPE_NAME);
     return;
   }
 
@@ -117,9 +120,16 @@ export async function ensureAccountingDefaults(db: Db, companyId: string): Promi
     }),
   });
   await ensureInventoryAccount(db, companyId);
+  await ensurePettyCashAccount(db, companyId);
+  await ensureNamedAccount(db, companyId, GOODS_BILLED_NOT_RECEIVED_NAME, INVENTORY_TYPE_NAME);
+  await ensureNamedAccount(db, companyId, GOODS_RECEIVED_NOT_BILLED_NAME, OTHER_CURRENT_LIABILITY_TYPE_NAME);
 }
 
 const INVENTORY_TYPE_NAME = 'Other Current Asset';
+const OTHER_CURRENT_LIABILITY_TYPE_NAME = 'Other Current Liability';
+const PETTY_CASH_ACCOUNT_NAME = 'Petty cash';
+export const GOODS_BILLED_NOT_RECEIVED_NAME = 'Goods billed not received';
+export const GOODS_RECEIVED_NOT_BILLED_NAME = 'Goods received not billed';
 
 /** Adds Inventory under Other Current Asset when that name is missing. Does not change any other account. */
 export async function ensureInventoryAccount(db: Db, companyId: string): Promise<void> {
@@ -141,6 +151,52 @@ export async function ensureInventoryAccount(db: Db, companyId: string): Promise
       companyId,
       accountTypeId: type.id,
       name: INVENTORY_ACCOUNT_NAME,
+      isActive: true,
+    },
+  });
+}
+
+/** Adds one named account when that name is missing. Does not change any other account. */
+async function ensureNamedAccount(db: Db, companyId: string, name: string, typeName: string): Promise<void> {
+  const existing = await db.ledgerAccount.findFirst({
+    where: { companyId, name: { equals: name, mode: 'insensitive' } },
+    select: { id: true },
+  });
+  if (existing) return;
+  const type = await db.ledgerAccountType.findFirst({
+    where: { companyId, name: typeName },
+    select: { id: true },
+  });
+  if (!type) return;
+  await db.ledgerAccount.create({
+    data: {
+      id: randomUUID(),
+      companyId,
+      accountTypeId: type.id,
+      name,
+      isActive: true,
+    },
+  });
+}
+
+/** Adds Petty cash under Other Current Asset when that name is missing. Does not change any other account. */
+export async function ensurePettyCashAccount(db: Db, companyId: string): Promise<void> {
+  const existing = await db.ledgerAccount.findFirst({
+    where: { companyId, name: { equals: PETTY_CASH_ACCOUNT_NAME, mode: 'insensitive' } },
+    select: { id: true },
+  });
+  if (existing) return;
+  const type = await db.ledgerAccountType.findFirst({
+    where: { companyId, name: INVENTORY_TYPE_NAME },
+    select: { id: true },
+  });
+  if (!type) return;
+  await db.ledgerAccount.create({
+    data: {
+      id: randomUUID(),
+      companyId,
+      accountTypeId: type.id,
+      name: PETTY_CASH_ACCOUNT_NAME,
       isActive: true,
     },
   });

@@ -32,6 +32,7 @@ export interface GoodsReceiptLineGridRow {
   id: string;
   materialId: string;
   quantity: string;
+  billQuantity?: string;
   quantityUomId: string;
   unitCost: string;
   warehouseId: string;
@@ -46,6 +47,7 @@ type ReceiptGridColumnKey =
   | 'stock'
   | 'qty'
   | 'warehouse'
+  | 'billQty'
   | 'unitCost'
   | 'total';
 
@@ -62,8 +64,9 @@ const DEFAULT_GRID_COLUMNS: LineGridColumnConfig[] = [
   { key: 'material', label: 'Material', visible: true, width: 280, minWidth: 180, maxWidth: 420 },
   { key: 'uom', label: 'UOM', visible: true, width: 140, minWidth: 110, maxWidth: 220 },
   { key: 'stock', label: 'Stock', visible: true, width: 130, minWidth: 100, maxWidth: 200 },
-  { key: 'qty', label: 'Qty', visible: true, width: 132, minWidth: 110, maxWidth: 220 },
+  { key: 'qty', label: 'Received QTY', visible: true, width: 150, minWidth: 120, maxWidth: 220 },
   { key: 'warehouse', label: 'Warehouse', visible: true, width: 220, minWidth: 180, maxWidth: 320 },
+  { key: 'billQty', label: 'Bill QTY', visible: true, width: 140, minWidth: 110, maxWidth: 220 },
   { key: 'unitCost', label: 'Unit cost', visible: true, width: 132, minWidth: 110, maxWidth: 220 },
   { key: 'total', label: 'Total', visible: true, width: 140, minWidth: 110, maxWidth: 220 },
 ];
@@ -232,7 +235,9 @@ function getUnitCostPerBase(material: Material | undefined, line: GoodsReceiptLi
 }
 
 function lineTotal(line: GoodsReceiptLineGridRow) {
-  const quantity = parseFloat(line.quantity) || 0;
+  const quantity = line.billQuantity == null
+    ? parseFloat(line.quantity) || 0
+    : parseFloat(line.billQuantity) || 0;
   const unitCost = parseFloat(line.unitCost) || 0;
   return quantity * unitCost;
 }
@@ -252,7 +257,15 @@ function mergeStoredGridColumns(
   const rawOrder = stored?.order?.length ? stored.order : defaults.map((c) => c.key);
   const order = rawOrder.filter((k) => known.has(k));
   for (const k of defaults.map((c) => c.key)) {
-    if (!order.includes(k)) order.push(k);
+    if (order.includes(k)) continue;
+    if (k === 'billQty') {
+      const warehouseIndex = order.indexOf('warehouse');
+      if (warehouseIndex >= 0) {
+        order.splice(warehouseIndex + 1, 0, k);
+        continue;
+      }
+    }
+    order.push(k);
   }
   return order.map((key) => {
     const base = defaultByKey.get(key)!;
@@ -309,8 +322,11 @@ interface GoodsReceiptLineGridProps {
   onMaterialResolved: (lineId: string, material: Material) => void;
   warehouses: WarehouseOption[];
   showWarehouseColumn?: boolean;
+  showBillQuantity?: boolean;
+  quantityLabel?: string;
   emptyMessage: string;
   duplicateMaterialIds?: readonly string[];
+  lineMarks?: Readonly<Record<string, { qty?: boolean; short?: boolean; unitCost?: boolean; uom?: boolean; extra?: boolean; hint?: string }>>;
   onUpdateLine: (id: string, field: keyof GoodsReceiptLineGridRow, value: string) => void;
   canCreateMaterial?: boolean;
   onRequestCreateMaterial?: (lineId: string, suggestedName: string) => void;
@@ -325,8 +341,11 @@ export default function GoodsReceiptLineGrid({
   onMaterialResolved,
   warehouses,
   showWarehouseColumn = true,
+  showBillQuantity = false,
+  quantityLabel = 'Qty',
   emptyMessage,
   duplicateMaterialIds,
+  lineMarks,
   onUpdateLine,
   canCreateMaterial = false,
   onRequestCreateMaterial,
@@ -352,9 +371,10 @@ export default function GoodsReceiptLineGrid({
     return gridColumns.filter((column) => {
       if (!column.visible) return false;
       if (!showWarehouseColumn && column.key === 'warehouse') return false;
+      if (!showBillQuantity && column.key === 'billQty') return false;
       return true;
     });
-  }, [gridColumns, showWarehouseColumn]);
+  }, [gridColumns, showWarehouseColumn, showBillQuantity]);
 
   const gridTemplateColumns = useMemo(
     () => visibleGridColumns.map((column) => `${column.width}px`).join(' '),
@@ -536,8 +556,9 @@ export default function GoodsReceiptLineGrid({
         <LineGridColumnSettings
           columns={gridColumns.filter((column) => {
             if (!showWarehouseColumn && column.key === 'warehouse') return false;
+            if (!showBillQuantity && column.key === 'billQty') return false;
             return true;
-          })}
+          }).map((column) => column.key === 'qty' ? { ...column, label: quantityLabel } : column)}
           onToggle={setGridColumnVisibility}
           onMove={moveGridColumn}
         />
@@ -551,10 +572,10 @@ export default function GoodsReceiptLineGrid({
                 key={column.key}
                 className="relative flex min-w-0 items-center border-r border-border py-1 pl-2 pr-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground last:border-r-0"
               >
-                <span className="min-w-0 flex-1 truncate pr-1">{column.label}</span>
+                <span className="min-w-0 flex-1 truncate pr-1">{column.key === 'qty' ? quantityLabel : column.label}</span>
                 <button
                   type="button"
-                  aria-label={`Resize ${column.label} column`}
+                  aria-label={`Resize ${column.key === 'qty' ? quantityLabel : column.label} column`}
                   className="absolute right-0 top-0 z-1 h-full w-2 max-w-[10px] touch-none cursor-col-resize border-0 bg-transparent p-0 hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   onPointerDown={(ev) => beginHeaderResize(ev, column.key)}
                 />
@@ -573,6 +594,8 @@ export default function GoodsReceiptLineGrid({
               const stockDisplay = formatWarehouseStock(mat, line.warehouseId, line.quantityUomId);
               const isDuplicateRow =
                 Boolean(line.materialId) && duplicateMaterialIdSet?.has(line.materialId) === true;
+              const mark = lineMarks?.[line.id];
+              const markedInput = 'underline decoration-amber-600 decoration-2 underline-offset-2';
               const total = lineTotal(line);
               const perBase = getUnitCostPerBase(mat, line);
 
@@ -581,9 +604,11 @@ export default function GoodsReceiptLineGrid({
                   key={line.id}
                   className={cn(
                     'grid border-b border-border',
-                    isDuplicateRow
-                      ? 'bg-destructive/10 hover:bg-destructive/15'
-                      : 'hover:bg-muted/40'
+                    mark?.extra
+                      ? 'bg-amber-500/10'
+                      : isDuplicateRow
+                        ? 'bg-destructive/10 hover:bg-destructive/15'
+                        : 'hover:bg-muted/40'
                   )}
                   style={{ gridTemplateColumns }}
                 >
@@ -645,8 +670,10 @@ export default function GoodsReceiptLineGrid({
                                 clearOnEmptyInput
                                 passThroughArrowKeys
                                 inputProps={cellNavInputProps(idx, 'uom', {
-                                  className:
+                                  className: cn(
                                     '!rounded-none !border-0 !bg-transparent !px-2 !py-1.5 !text-xs focus:!ring-0 min-w-0',
+                                    mark?.uom && 'underline decoration-amber-600 decoration-2',
+                                  ),
                                 })}
                               />
                               )
@@ -683,7 +710,7 @@ export default function GoodsReceiptLineGrid({
                         );
                       case 'qty':
                         return (
-                          <div key={column.key} className={cellClassName}>
+                          <div key={column.key} className={cn(cellClassName, 'flex h-full min-h-full flex-col self-stretch', mark?.short && 'receipt-short-qty-cell')}>
                             <input
                               type="number"
                               min="0.001"
@@ -693,9 +720,16 @@ export default function GoodsReceiptLineGrid({
                               onChange={(event) => onUpdateLine(line.id, 'quantity', event.target.value)}
                               placeholder="0.000"
                               {...cellNavInputProps(idx, 'qty', {
-                                className: 'h-full w-full [appearance:textfield] border-0 bg-transparent px-2 py-1.5 text-right text-sm text-foreground focus:outline-none focus:ring-0 disabled:cursor-not-allowed disabled:opacity-50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none',
+                                className: cn(
+                                  'h-full min-h-9 w-full flex-1 [appearance:textfield] border-0 bg-transparent px-2 py-1.5 text-right text-sm text-foreground focus:outline-none focus:ring-0 disabled:cursor-not-allowed disabled:opacity-50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none',
+                                  mark?.short && 'receipt-short-qty',
+                                  mark?.qty && !mark.short && markedInput,
+                                ),
                               }, { blockWheel: true })}
                             />
+                            {mark?.hint ? (
+                              <p className="px-2 pb-1 text-[10px] leading-tight text-muted-foreground">{mark.hint}</p>
+                            ) : null}
                           </div>
                         );
                       case 'warehouse':
@@ -751,6 +785,20 @@ export default function GoodsReceiptLineGrid({
                             )}
                           </div>
                         );
+                      case 'billQty':
+                        return (
+                          <div key={column.key} className={cellClassName}>
+                            <input
+                              type="text"
+                              readOnly
+                              tabIndex={-1}
+                              aria-readonly="true"
+                              value={line.billQuantity ?? ''}
+                              placeholder="0.000"
+                              className="h-full min-h-9 w-full cursor-default border-0 bg-transparent px-2 py-1.5 text-right text-sm text-foreground outline-none"
+                            />
+                          </div>
+                        );
                       case 'unitCost':
                         return (
                           <div key={column.key} className={cellClassName}>
@@ -763,7 +811,10 @@ export default function GoodsReceiptLineGrid({
                               placeholder="0.00"
                               disabled={!mat}
                               {...cellNavInputProps(idx, 'unitCost', {
-                                className: 'h-full w-full [appearance:textfield] border-0 bg-transparent px-2 py-1.5 text-right text-sm text-foreground focus:outline-none focus:ring-0 disabled:cursor-not-allowed disabled:opacity-50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none',
+                                className: cn(
+                                  'h-full w-full [appearance:textfield] border-0 bg-transparent px-2 py-1.5 text-right text-sm text-foreground focus:outline-none focus:ring-0 disabled:cursor-not-allowed disabled:opacity-50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none',
+                                  mark?.unitCost && markedInput,
+                                ),
                               }, { blockWheel: true })}
                             />
                           </div>

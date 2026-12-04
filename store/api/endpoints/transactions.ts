@@ -372,6 +372,7 @@ export const transactionsApi = appApi.injectEndpoints({
           { type: 'JobMaterials' },
           { type: 'Consumption' },
           { type: 'StockExceptionApproval' },
+          { type: 'LocalPurchaseOrder' },
         ];
       },
     }),

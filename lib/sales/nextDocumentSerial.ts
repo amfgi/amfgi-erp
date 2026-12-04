@@ -19,7 +19,7 @@ import {
 type Db = Prisma.TransactionClient | PrismaClient;
 
 export type DocumentSerialView = {
-  kind: DocumentKind;
+  kind: DocumentKind | 'LPO';
   key: (typeof DOCUMENT_SERIAL_CONTROLS)[number]['key'];
   label: string;
   prefix: string;
@@ -77,6 +77,23 @@ async function highestIssuedSerial(
   }, 0);
 }
 
+export async function highestIssuedLocalPurchaseOrderSerial(
+  db: Db,
+  companyId: string,
+  prefix: string,
+  year: string,
+): Promise<number> {
+  const tag = `${prefix}${year}-`;
+  const rows = await db.localPurchaseOrder.findMany({
+    where: { companyId, lpoNumber: { startsWith: tag, mode: 'insensitive' } },
+    select: { lpoNumber: true },
+  });
+  return rows.reduce((max, row) => {
+    const serial = parseDocumentSerial(prefix, year, row.lpoNumber);
+    return serial && serial > max ? serial : max;
+  }, 0);
+}
+
 async function documentNumberTaken(db: Db, companyId: string, kind: DocumentKind, number: string): Promise<boolean> {
   const key = queryNumberKey(number);
   if (kind === 'QR') {
@@ -129,8 +146,10 @@ export async function describeDocumentSerials(db: Db, companyId: string, year = 
   const items: DocumentSerialView[] = [];
   for (const control of DOCUMENT_SERIAL_CONTROLS) {
     const prefix = settings.prefixes[control.key];
-    const highest = await highestIssuedSerial(db, companyId, control.kind, prefix, year);
     const startFrom = settings[control.key];
+    const highest = control.key === 'localPurchaseOrder'
+      ? await highestIssuedLocalPurchaseOrderSerial(db, companyId, prefix, year)
+      : await highestIssuedSerial(db, companyId, control.kind as DocumentKind, prefix, year);
     const nextSerial = nextSerialFromHighest(highest, startFrom);
     items.push({
       kind: control.kind,

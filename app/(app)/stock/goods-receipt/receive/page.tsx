@@ -1,12 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/shadcn/alert';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import ScheduleSearchSelect from '@/components/hr/ScheduleSearchSelect';
 import GoodsReceiptLineGrid from '@/components/stock/GoodsReceiptLineGrid';
+import SearchSelect from '@/components/ui/SearchSelect';
 import QuickCreateMaterialModal from '@/components/stock/QuickCreateMaterialModal';
 import {
   usePagedMaterialSearch,
@@ -15,12 +16,16 @@ import {
 } from '@/lib/stock/pagedSelectSearch';
 import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
+import { initialBillQty, markReceiptLineAgainstLpo, raisedBillQty } from '@/lib/stock/lpoBalance';
 import {
   useAddBatchTransactionMutation,
   useCorrectReceiptLinesMutation,
   useDeleteReceiptEntryMutation,
+  useGetLocalPurchaseOrderQuery,
+  useGetOpenLocalPurchaseOrdersQuery,
   useGetReceiptEntryQuery,
   useGetWarehousesQuery,
+  type LocalPurchaseOrderDetail,
   type Material,
 } from '@/store/hooks';
 import {
@@ -35,6 +40,7 @@ interface LineItem {
   batchId: string;
   materialId: string;
   quantity: string;
+  billQuantity: string;
   quantityUomId: string;
   unitCost: string;
   warehouseId: string;
@@ -66,6 +72,7 @@ function emptyLine(): LineItem {
     batchId: '',
     materialId: '',
     quantity: '',
+    billQuantity: '',
     quantityUomId: '',
     unitCost: '',
     warehouseId: '',
@@ -76,7 +83,7 @@ function emptyLine(): LineItem {
 }
 
 function isLineEmpty(line: LineItem) {
-  return !line.materialId && !line.quantity && !line.quantityUomId && !line.unitCost;
+  return !line.materialId && !line.quantity && !line.billQuantity && !line.quantityUomId && !line.unitCost;
 }
 
 function normalizeLines(lines: LineItem[], keepFixedRows = false) {
@@ -109,6 +116,7 @@ function ReceiptEditor({
   initialReceiptNumber,
   initialSupplierName,
   initialLpoNumber,
+  initialLocalPurchaseOrderId = '',
   initialSupplierInvoiceNumber,
   initialDate,
   initialNotes,
@@ -120,6 +128,7 @@ function ReceiptEditor({
   initialReceiptNumber: string;
   initialSupplierName: string;
   initialLpoNumber: string;
+  initialLocalPurchaseOrderId?: string;
   initialSupplierInvoiceNumber: string;
   initialDate: string;
   initialNotes: string;
@@ -147,12 +156,21 @@ function ReceiptEditor({
   const [supplierId, setSupplierId] = useState('');
   const [supplierKnownItem, setSupplierKnownItem] = useState<SupplierSelectItem | null>(null);
   const [lpoNumber, setLpoNumber] = useState(initialLpoNumber);
+  const [localPurchaseOrderId, setLocalPurchaseOrderId] = useState(initialLocalPurchaseOrderId);
+  const [lpoPickVersion, setLpoPickVersion] = useState(0);
+  const [filledLpoNotice, setFilledLpoNotice] = useState(false);
+  const appliedLpoKey = useRef<string | null>(null);
   const [supplierInvoiceNumber, setSupplierInvoiceNumber] = useState(initialSupplierInvoiceNumber);
   const [date, setDate] = useState(initialDate);
   const [notes, setNotes] = useState(initialNotes);
   const [correctionReason, setCorrectionReason] = useState('');
   const [includeTax, setIncludeTax] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const { data: openPurchaseOrders = [] } = useGetOpenLocalPurchaseOrdersQuery(undefined, { skip: isCorrectionMode });
+  const { data: selectedPurchaseOrder } = useGetLocalPurchaseOrderQuery(
+    { id: localPurchaseOrderId, excludeReceipt: editReceiptNumber ?? undefined },
+    { skip: !localPurchaseOrderId || isCorrectionMode },
+  );
   const [materialsById, setMaterialsById] = useState<Record<string, Material>>({});
   const [createMaterialContext, setCreateMaterialContext] = useState<{ lineId: string; name: string } | null>(
     null
@@ -169,6 +187,57 @@ function ReceiptEditor({
   const rememberMaterial = useCallback((material: Material) => {
     setMaterialsById((prev) => (prev[material.id] === material ? prev : { ...prev, [material.id]: material }));
   }, []);
+
+  const applyPurchaseOrder = useCallback((order: LocalPurchaseOrderDetail) => {
+    setLpoNumber(order.lpoNumber);
+    setSupplierId(order.supplierId);
+    setSupplierKnownItem({
+      id: order.supplierId,
+      label: order.supplierName,
+      searchText: order.supplierName,
+      supplier: { id: order.supplierId, name: order.supplierName } as SupplierSelectItem['supplier'],
+    });
+    const openLines = order.lines.filter((line) => line.openQty > 0.0005);
+    setLines(normalizeLines(openLines.map((line) => ({
+      id: uid(),
+      batchId: '',
+      materialId: line.materialId,
+      quantity: String(line.openQty),
+      billQuantity: String(initialBillQty(line.orderedQty, line.billedQty ?? 0)),
+      quantityUomId: line.quantityUomId ?? '',
+      unitCost: String(line.unitCost),
+      warehouseId: line.warehouseId,
+      originalQuantity: String(line.openQty),
+      originalUnitCost: String(line.unitCost),
+      quantityConsumed: 0,
+    }))));
+  }, []);
+
+  useEffect(() => {
+    if (!selectedPurchaseOrder || isCorrectionMode) return;
+    const key = `${selectedPurchaseOrder.id}:${lpoPickVersion}`;
+    if (appliedLpoKey.current === key) return;
+    appliedLpoKey.current = key;
+    if (isEditMode && lpoPickVersion === 0) {
+      setLpoNumber(selectedPurchaseOrder.lpoNumber);
+      setSupplierId(selectedPurchaseOrder.supplierId);
+      setSupplierKnownItem({
+        id: selectedPurchaseOrder.supplierId,
+        label: selectedPurchaseOrder.supplierName,
+        searchText: selectedPurchaseOrder.supplierName,
+        supplier: { id: selectedPurchaseOrder.supplierId, name: selectedPurchaseOrder.supplierName } as SupplierSelectItem['supplier'],
+      });
+      return;
+    }
+    if (selectedPurchaseOrder.filled) {
+      toast.error('Nothing is left to receive on this LPO');
+      setFilledLpoNotice(true);
+      setLocalPurchaseOrderId('');
+      setLpoNumber('');
+      return;
+    }
+    applyPurchaseOrder(selectedPurchaseOrder);
+  }, [applyPurchaseOrder, isCorrectionMode, isEditMode, lpoPickVersion, selectedPurchaseOrder]);
 
   useEffect(() => {
     const ids = [...new Set(initialLines.map((line) => line.materialId).filter(Boolean))];
@@ -255,6 +324,7 @@ function ReceiptEditor({
           if (field === 'materialId') {
             if (!value) {
               updated.quantity = '';
+              updated.billQuantity = '';
               updated.quantityUomId = '';
               updated.unitCost = '';
               updated.warehouseId = '';
@@ -281,7 +351,22 @@ function ReceiptEditor({
                 line.quantityUomId,
                 value
               );
+              updated.billQuantity = convertLineQuantity(
+                line.billQuantity,
+                material,
+                line.quantityUomId,
+                value
+              );
             }
+          }
+
+          if (field === 'quantity') {
+            const orderLine = selectedPurchaseOrder?.lines.find((item) => item.materialId === line.materialId);
+            updated.billQuantity = String(raisedBillQty({
+              previouslyReceived: orderLine?.receivedQty ?? 0,
+              previouslyBilled: orderLine?.billedQty ?? 0,
+              receivedQty: parseFloat(value) || 0,
+            }));
           }
 
           return updated;
@@ -292,13 +377,13 @@ function ReceiptEditor({
   };
 
   const lineTotal = (line: LineItem) => {
-    const quantity = parseFloat(line.quantity) || 0;
+    const quantity = parseFloat(line.billQuantity) || 0;
     const unitCost = parseFloat(line.unitCost) || 0;
     return quantity * unitCost;
   };
 
   const validLines = useMemo(
-    () => lines.filter((line) => line.materialId && parseFloat(line.quantity) > 0),
+    () => lines.filter((line) => line.materialId && ((parseFloat(line.quantity) || 0) > 0 || (parseFloat(line.billQuantity) || 0) > 0)),
     [lines]
   );
 
@@ -309,6 +394,37 @@ function ReceiptEditor({
         .filter((id, index, array) => array.indexOf(id) !== index),
     [validLines]
   );
+
+  const lineMarks = useMemo(() => {
+    if (!localPurchaseOrderId || !selectedPurchaseOrder || selectedPurchaseOrder.id !== localPurchaseOrderId) return {};
+    const marks: Record<string, { qty?: boolean; short?: boolean; unitCost?: boolean; uom?: boolean; extra?: boolean; hint?: string }> = {};
+    for (const line of validLines) {
+      const orderLine = selectedPurchaseOrder.lines.find((item) => item.materialId === line.materialId);
+      const mark = markReceiptLineAgainstLpo({
+        materialId: line.materialId,
+        quantity: Number(line.quantity),
+        unitCost: Number(line.unitCost),
+        quantityUomId: line.quantityUomId,
+        orderLine: orderLine
+          ? { openQty: orderLine.openQty, unitCost: orderLine.unitCost, quantityUomId: orderLine.quantityUomId }
+          : null,
+      });
+      marks[line.id] = {
+        ...mark,
+        hint: orderLine
+          ? `Ordered ${orderLine.orderedQty} · received ${orderLine.receivedQty} · billed ${orderLine.billedQty ?? orderLine.receivedQty} · open ${orderLine.openQty}`
+          : 'Not on this LPO',
+      };
+    }
+    return marks;
+  }, [localPurchaseOrderId, selectedPurchaseOrder, validLines]);
+
+  const missingPurchaseOrderLines = useMemo(() => {
+    if (!localPurchaseOrderId || !selectedPurchaseOrder || selectedPurchaseOrder.id !== localPurchaseOrderId) return [];
+    return selectedPurchaseOrder.lines.filter(
+      (line) => line.openQty > 0.0005 && !validLines.some((item) => item.materialId === line.materialId),
+    );
+  }, [localPurchaseOrderId, selectedPurchaseOrder, validLines]);
 
   const subTotal = useMemo(
     () => lines.reduce((sum, line) => sum + lineTotal(line), 0),
@@ -336,7 +452,7 @@ function ReceiptEditor({
     }
 
     if (validLines.length === 0) {
-      toast.error('Add at least one line item with material and quantity');
+      toast.error('Add at least one item with a received or billed quantity');
       return;
     }
 
@@ -365,8 +481,12 @@ function ReceiptEditor({
       toast.error('Duplicate materials found. Merge them into one row.');
       return;
     }
-    if (validLines.some((line) => !line.warehouseId)) {
-      toast.error('Select a warehouse for each receipt line');
+    if (validLines.some((line) => (parseFloat(line.quantity) || 0) > 0 && !line.warehouseId)) {
+      toast.error('Select a warehouse for each item');
+      return;
+    }
+    if (validLines.some((line) => (parseFloat(line.billQuantity) || 0) > 0 && !(parseFloat(line.unitCost) > 0))) {
+      toast.error('Enter a unit cost for each billed quantity');
       return;
     }
 
@@ -383,6 +503,7 @@ function ReceiptEditor({
         supplier: getSupplierName() || undefined,
         supplierId: supplierId || undefined,
         lpoNumber: lpoNumber.trim() || undefined,
+        localPurchaseOrderId: localPurchaseOrderId || undefined,
         supplierInvoiceNumber: normalizedSupplierInvoiceNumber,
         notes: notes || undefined,
         date,
@@ -391,7 +512,8 @@ function ReceiptEditor({
         taxAmount,
         lines: validLines.map((line) => ({
           materialId: line.materialId,
-          quantity: parseFloat(line.quantity),
+          quantity: parseFloat(line.quantity) || 0,
+          billQuantity: parseFloat(line.billQuantity) || 0,
           quantityUomId: line.quantityUomId.trim() || undefined,
           unitCost: line.unitCost ? parseFloat(line.unitCost) : undefined,
           warehouseId: line.warehouseId || undefined,
@@ -448,7 +570,7 @@ function ReceiptEditor({
       }));
 
     if (changedLines.length === 0) {
-      toast.error('Change at least one line quantity or unit cost');
+      toast.error('Change at least one item quantity or unit cost');
       return;
     }
 
@@ -468,13 +590,27 @@ function ReceiptEditor({
     }
   };
 
+  if (filledLpoNotice) {
+    return (
+      <div className="flex flex-col gap-3">
+        <Alert>
+          <AlertTitle>This LPO is already filled</AlertTitle>
+          <AlertDescription>Every line has been received. Open a receipt that already used it to reprint the order.</AlertDescription>
+        </Alert>
+        <Link href="/stock/goods-receipt" className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'w-fit')}>
+          Back to goods receipt
+        </Link>
+      </div>
+    );
+  }
+
   return (
     <div className="flex w-full min-w-0 flex-col gap-5">
       {isCorrectionMode ? (
         <Alert>
-          <AlertTitle>Request receipt line correction</AlertTitle>
+          <AlertTitle>Request receipt item correction</AlertTitle>
           <AlertDescription>
-            Material from this bill has already been consumed. Update quantity or unit cost in the line table, then
+            Material from this bill has already been consumed. Update quantity or unit cost in the item table, then
             submit a correction request. Stock and job costs change only after an approver accepts the request.
           </AlertDescription>
         </Alert>
@@ -496,7 +632,7 @@ function ReceiptEditor({
               ? 'Submit qty/unit-cost changes for approval. Nothing hits stock until an approver confirms.'
               : isEditMode
                 ? 'Adjust the receipt header, quantities, and costs before reposting inventory.'
-                : 'Build one receipt with all incoming lines, then post stock and cost updates together.'}
+                : 'Build one receipt with all incoming items, then post stock and cost updates together.'}
           </p>
         </div>
 
@@ -558,12 +694,39 @@ function ReceiptEditor({
               <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
                 LPO number
               </label>
-              <input
-                value={lpoNumber}
-                onChange={(e) => setLpoNumber(e.target.value)}
-                placeholder="Purchase order reference"
-                className="w-full rounded-md border border-border bg-background px-3 py-2.5 text-sm text-foreground shadow-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              <SearchSelect
+                items={[
+                  ...openPurchaseOrders.map((order) => ({
+                    id: order.id,
+                    label: order.lpoNumber,
+                    searchText: `${order.lpoNumber} ${order.supplierName}`,
+                  })),
+                  ...(selectedPurchaseOrder && !openPurchaseOrders.some((order) => order.id === selectedPurchaseOrder.id)
+                    ? [{
+                        id: selectedPurchaseOrder.id,
+                        label: selectedPurchaseOrder.lpoNumber,
+                        searchText: `${selectedPurchaseOrder.lpoNumber} ${selectedPurchaseOrder.supplierName}`,
+                      }]
+                    : []),
+                ]}
+                value={localPurchaseOrderId}
+                onChange={(id) => {
+                  if (id === localPurchaseOrderId) return;
+                  const hasLines = lines.some((line) => line.materialId);
+                  if (hasLines && !window.confirm('Replace the current items with this LPO?')) return;
+                  setLocalPurchaseOrderId(id);
+                  setLpoPickVersion((version) => version + 1);
+                  if (!id) setLpoNumber('');
+                }}
+                placeholder="Search LPO number or supplier"
+                openOnFocus
+                minCharactersToSearch={0}
+                dropdownInPortal
+                allowClearButton
               />
+              {!localPurchaseOrderId && lpoNumber ? (
+                <p className="mt-1 text-xs text-muted-foreground">Saved reference: {lpoNumber}</p>
+              ) : null}
             </div>
 
             <div>
@@ -617,11 +780,24 @@ function ReceiptEditor({
             </div>
           </div>
           <p className="mt-3 text-xs text-muted-foreground">
-            {totalQtyLines} active line{totalQtyLines === 1 ? '' : 's'} · {totalUnits.toFixed(2)} total quantity · draft
+            {totalQtyLines} active item{totalQtyLines === 1 ? '' : 's'} · {totalUnits.toFixed(2)} total quantity · draft
             rows stay ready while you work
           </p>
         </div>
         </fieldset>
+
+        {missingPurchaseOrderLines.length > 0 ? (
+          <div className="border-b border-amber-300 bg-amber-500/10 px-5 py-3 text-sm">
+            <p className="font-medium">Not included from the LPO this time</p>
+            <ul className="mt-1 list-disc pl-5">
+              {missingPurchaseOrderLines.map((line) => (
+                <li key={line.id} className="underline decoration-amber-600">
+                  {line.materialName}: ordered {line.orderedQty}, already received {line.receivedQty}, still open {line.openQty}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
 
         <GoodsReceiptLineGrid
           lines={lines}
@@ -631,8 +807,11 @@ function ReceiptEditor({
           onMaterialResolved={handleMaterialResolved}
           warehouses={warehouses}
           showWarehouseColumn={showWarehouseColumn}
-          emptyMessage="No receipt lines yet. Search for a material on the first row to start."
+          showBillQuantity
+          quantityLabel="Received QTY"
+          emptyMessage="No receipt items yet. Search for a material on the first row to start."
           duplicateMaterialIds={duplicateMaterials}
+          lineMarks={lineMarks}
           onUpdateLine={updateLine}
           canCreateMaterial={canCreateMaterial && !isCorrectionMode}
           onRequestCreateMaterial={handleRequestCreateMaterial}
@@ -741,11 +920,13 @@ export default function ReceiveStockPage() {
     return receiptEntry.materials.map((line) => {
       const quantity = String(line.displayQuantity ?? line.quantityReceived ?? '');
       const unitCost = String(line.displayUnitCost ?? line.unitCost ?? '');
+      const billQuantity = String(line.billQuantity ?? line.displayQuantity ?? line.quantityReceived ?? '');
       return {
         id: line.batchId || uid(),
         batchId: line.batchId || '',
         materialId: line.materialId || '',
         quantity,
+        billQuantity,
         quantityUomId: line.quantityUomId ?? '',
         unitCost,
         warehouseId: line.warehouseId || '',
@@ -799,12 +980,15 @@ export default function ReceiveStockPage() {
       (material) => material.quantityAvailable < material.quantityReceived - 0.0005
     ) ?? false;
 
+  const linkedLpoId = (isEditMode ? receiptEntry?.localPurchaseOrderId : searchParams.get('lpo')) || '';
+
   return (
     <ReceiptEditor
-      key={editReceiptNumber ?? 'new'}
+      key={`${editReceiptNumber ?? 'new'}:${linkedLpoId}`}
       initialReceiptNumber={receiptEntry?.receiptNumber || buildDraftReceiptNumber()}
       initialSupplierName={receiptEntry?.supplier ?? ''}
       initialLpoNumber={receiptEntry?.lpoNumber ?? ''}
+      initialLocalPurchaseOrderId={linkedLpoId}
       initialSupplierInvoiceNumber={receiptEntry?.supplierInvoiceNumber ?? ''}
       initialDate={receiptEntry ? new Date(receiptEntry.receivedDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]}
       initialNotes={receiptEntry?.notes || ''}

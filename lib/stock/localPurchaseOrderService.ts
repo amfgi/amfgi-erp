@@ -1,0 +1,424 @@
+import { Prisma } from '@prisma/client';
+
+import { prisma } from '@/lib/db/prisma';
+import { highestIssuedLocalPurchaseOrderSerial, readDocumentSerialSettings } from '@/lib/sales/nextDocumentSerial';
+import { formatDocumentNumber, salesYearCode } from '@/lib/sales/format';
+import { nextSerialFromHighest } from '@/lib/sales/documentSerialSettings';
+import { summarizeLpoLines, type LpoReceivedSlice } from '@/lib/stock/lpoBalance';
+import { decimalToNumberOrZero } from '@/lib/utils/decimal';
+import { computeFactorToBase } from '@/lib/utils/materialUom';
+import { parseReceiptCancellationMetadata } from '@/lib/utils/receiptCancellation';
+import { parseReceiptLineMetadata } from '@/lib/utils/receiptLineMetadata';
+
+type Db = Prisma.TransactionClient | typeof prisma;
+
+export class LpoError extends Error {
+  status: number;
+
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export type LpoLineInput = {
+  materialId: string;
+  quantity: number;
+  quantityUomId?: string | null;
+  unitCost: number;
+  warehouseId: string;
+};
+
+export type LpoWriteInput = {
+  lpoNumber?: string | null;
+  supplierId: string;
+  orderDate: string;
+  expectedDate?: string | null;
+  notes?: string | null;
+  includeTax?: boolean;
+  taxAmount?: number | null;
+  lines: LpoLineInput[];
+};
+
+type BatchSliceRow = {
+  lpoId: string;
+  materialId: string;
+  quantityReceived: Prisma.Decimal;
+  notes: string | null;
+  receiptNumber: string | null;
+  meta: Prisma.JsonValue;
+};
+
+function cleanText(value: string | null | undefined) {
+  const trimmed = value?.trim() ?? '';
+  return trimmed || null;
+}
+
+function parseDay(value: string, label: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) throw new LpoError(`${label} is required`);
+  return date;
+}
+
+function validateLines(lines: LpoLineInput[]) {
+  if (!lines.length) throw new LpoError('Add at least one line item with material and quantity');
+  const seen = new Set<string>();
+  return lines.map((line, index) => {
+    const materialId = line.materialId.trim();
+    const warehouseId = line.warehouseId.trim();
+    if (!materialId) throw new LpoError('Each line needs a material');
+    if (seen.has(materialId)) throw new LpoError('Duplicate materials found. Merge them into one row.');
+    seen.add(materialId);
+    if (!Number.isFinite(line.quantity) || line.quantity <= 0) throw new LpoError('Each line needs a quantity');
+    if (!warehouseId) throw new LpoError('Select a warehouse for each line');
+    if (!Number.isFinite(line.unitCost) || line.unitCost < 0) throw new LpoError('Each line needs a unit cost');
+    return {
+      lineNo: index + 1,
+      materialId,
+      quantity: line.quantity,
+      quantityUomId: cleanText(line.quantityUomId),
+      unitCost: line.unitCost,
+      warehouseId,
+    };
+  });
+}
+
+async function assertNumberFree(companyId: string, lpoNumber: string, exceptId?: string) {
+  const existing = await prisma.localPurchaseOrder.findFirst({
+    where: {
+      companyId,
+      lpoNumber: { equals: lpoNumber, mode: 'insensitive' },
+      ...(exceptId ? { NOT: { id: exceptId } } : {}),
+    },
+    select: { id: true },
+  });
+  if (existing) throw new LpoError('That LPO number is already used', 409);
+}
+
+export async function assignNextLpoNumber(companyId: string) {
+  const settings = await readDocumentSerialSettings(prisma, companyId);
+  const prefix = settings.prefixes.localPurchaseOrder;
+  const year = salesYearCode();
+  const highest = await highestIssuedLocalPurchaseOrderSerial(prisma, companyId, prefix, year);
+  let serial = nextSerialFromHighest(highest, settings.localPurchaseOrder);
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const candidate = formatDocumentNumber(prefix, year, serial);
+    const taken = await prisma.localPurchaseOrder.findFirst({
+      where: { companyId, lpoNumber: { equals: candidate, mode: 'insensitive' } },
+      select: { id: true },
+    });
+    if (!taken) return candidate;
+    serial += 1;
+  }
+  throw new LpoError('Could not assign the next LPO number', 409);
+}
+
+async function loadSlices(companyId: string, lpoId?: string): Promise<BatchSliceRow[]> {
+  if (lpoId) {
+    return prisma.$queryRaw<BatchSliceRow[]>`
+      SELECT
+        meta->'receiptHeader'->>'localPurchaseOrderId' AS "lpoId",
+        "materialId",
+        "quantityReceived",
+        notes,
+        "receiptNumber",
+        meta
+      FROM "StockBatch"
+      WHERE "companyId" = ${companyId}
+        AND meta->'receiptHeader'->>'localPurchaseOrderId' = ${lpoId}
+    `;
+  }
+  return prisma.$queryRaw<BatchSliceRow[]>`
+    SELECT
+      meta->'receiptHeader'->>'localPurchaseOrderId' AS "lpoId",
+      "materialId",
+      "quantityReceived",
+      notes,
+      "receiptNumber",
+      meta
+    FROM "StockBatch"
+    WHERE "companyId" = ${companyId}
+      AND meta->'receiptHeader'->>'localPurchaseOrderId' IS NOT NULL
+  `;
+}
+
+async function slicesInLpoUom(companyId: string, lpoId?: string) {
+  const rows = await loadSlices(companyId, lpoId);
+  const materialIds = [...new Set(rows.map((row) => row.materialId))];
+  const uoms = materialIds.length
+    ? await prisma.materialUom.findMany({ where: { companyId, materialId: { in: materialIds } } })
+    : [];
+  const uomsByMaterial = new Map<string, typeof uoms>();
+  for (const uom of uoms) {
+    const list = uomsByMaterial.get(uom.materialId) ?? [];
+    list.push(uom);
+    uomsByMaterial.set(uom.materialId, list);
+  }
+
+  const orderUomByLine = new Map<string, Map<string, string | null>>();
+  if (lpoId) {
+    const lines = await prisma.localPurchaseOrderLine.findMany({
+      where: { companyId, localPurchaseOrderId: lpoId },
+      select: { materialId: true, quantityUomId: true },
+    });
+    const map = new Map(lines.map((line) => [line.materialId, line.quantityUomId]));
+    orderUomByLine.set(lpoId, map);
+  } else {
+    const lines = await prisma.localPurchaseOrderLine.findMany({
+      where: { companyId },
+      select: { localPurchaseOrderId: true, materialId: true, quantityUomId: true },
+    });
+    for (const line of lines) {
+      const map = orderUomByLine.get(line.localPurchaseOrderId) ?? new Map<string, string | null>();
+      map.set(line.materialId, line.quantityUomId);
+      orderUomByLine.set(line.localPurchaseOrderId, map);
+    }
+  }
+
+  const received = new Map<string, LpoReceivedSlice[]>();
+  const billed = new Map<string, LpoReceivedSlice[]>();
+  for (const row of rows) {
+    const uomId = orderUomByLine.get(row.lpoId)?.get(row.materialId) ?? null;
+    const materialUoms = uomsByMaterial.get(row.materialId) ?? [];
+    const uomMap = new Map(materialUoms.map((uom) => [uom.id, uom]));
+    const baseQty = decimalToNumberOrZero(row.quantityReceived);
+    let quantity = baseQty;
+    let lpoFactor = 1;
+    if (uomId && uomMap.has(uomId)) {
+      lpoFactor = computeFactorToBase(uomId, uomMap);
+      if (lpoFactor > 0) quantity = baseQty / lpoFactor;
+    }
+    const lineMeta = parseReceiptLineMetadata(row.meta);
+    let billedQty = quantity;
+    if (lineMeta.billQuantity != null) {
+      const displayFactor = lineMeta.quantityUomId && uomMap.has(lineMeta.quantityUomId)
+        ? computeFactorToBase(lineMeta.quantityUomId, uomMap)
+        : 1;
+      const billBase = lineMeta.billQuantity * (displayFactor > 0 ? displayFactor : 1);
+      billedQty = lpoFactor > 0 ? billBase / lpoFactor : billBase;
+    }
+    const cancelled = parseReceiptCancellationMetadata(row.notes).isCancelled;
+    const receiptNumber = row.receiptNumber ?? '';
+    const receivedSlices = received.get(row.lpoId) ?? [];
+    receivedSlices.push({ materialId: row.materialId, quantity, receiptNumber, cancelled });
+    received.set(row.lpoId, receivedSlices);
+    const billedSlices = billed.get(row.lpoId) ?? [];
+    billedSlices.push({ materialId: row.materialId, quantity: billedQty, receiptNumber, cancelled });
+    billed.set(row.lpoId, billedSlices);
+  }
+  return { received, billed };
+}
+
+function activeReceived(slices: LpoReceivedSlice[] | undefined) {
+  return (slices ?? []).some((slice) => !slice.cancelled && slice.quantity > 0);
+}
+
+const detailInclude = {
+  supplier: { select: { id: true, name: true } },
+  company: { select: { name: true, address: true, phone: true, email: true, letterheadUrl: true } },
+  lines: {
+    orderBy: { lineNo: 'asc' as const },
+    include: {
+      material: { select: { id: true, name: true, unit: true } },
+      quantityUom: { select: { unit: { select: { name: true } } } },
+      warehouse: { select: { id: true, name: true } },
+    },
+  },
+} satisfies Prisma.LocalPurchaseOrderInclude;
+
+type DetailRecord = Prisma.LocalPurchaseOrderGetPayload<{ include: typeof detailInclude }>;
+
+function billedQtyFor(slices: LpoReceivedSlice[] | undefined, materialId: string, excludeReceiptNumber?: string | null) {
+  const skip = excludeReceiptNumber?.trim() || '';
+  return (slices ?? []).reduce((sum, slice) => {
+    if (slice.cancelled || slice.materialId !== materialId) return sum;
+    if (skip && slice.receiptNumber === skip) return sum;
+    return sum + slice.quantity;
+  }, 0);
+}
+
+function present(
+  record: DetailRecord,
+  slices: LpoReceivedSlice[],
+  billedSlices: LpoReceivedSlice[] = [],
+  excludeReceiptNumber?: string | null,
+) {
+  const summary = summarizeLpoLines(
+    record.lines.map((line) => ({
+      materialId: line.materialId,
+      orderedQty: decimalToNumberOrZero(line.quantity),
+    })),
+    slices,
+    excludeReceiptNumber,
+  );
+  const balanceByMaterial = new Map(summary.lines.map((line) => [line.materialId, line]));
+  const subtotal = record.lines.reduce(
+    (sum, line) => sum + decimalToNumberOrZero(line.quantity) * decimalToNumberOrZero(line.unitCost),
+    0,
+  );
+  const tax = record.includeTax ? decimalToNumberOrZero(record.taxAmount) : 0;
+  const receivedAgainstOrder = (slices ?? []).some((slice) => !slice.cancelled);
+  return {
+    id: record.id,
+    lpoNumber: record.lpoNumber,
+    supplierId: record.supplierId,
+    supplierName: record.supplier.name,
+    orderDate: record.orderDate.toISOString(),
+    expectedDate: record.expectedDate?.toISOString() ?? null,
+    notes: record.notes,
+    includeTax: record.includeTax,
+    taxAmount: record.taxAmount == null ? null : decimalToNumberOrZero(record.taxAmount),
+    subtotal,
+    total: subtotal + tax,
+    lineCount: record.lines.length,
+    filled: summary.filled,
+    partReceived: !summary.filled && summary.lines.some((line) => line.receivedQty > 0),
+    editable: !receivedAgainstOrder,
+    company: record.company,
+    lines: record.lines.map((line) => {
+      const balance = balanceByMaterial.get(line.materialId);
+      return {
+        id: line.id,
+        lineNo: line.lineNo,
+        materialId: line.materialId,
+        materialName: line.material.name,
+        unit: line.quantityUom?.unit.name || line.material.unit,
+        quantity: decimalToNumberOrZero(line.quantity),
+        quantityUomId: line.quantityUomId,
+        unitCost: decimalToNumberOrZero(line.unitCost),
+        warehouseId: line.warehouseId,
+        warehouseName: line.warehouse.name,
+        orderedQty: balance?.orderedQty ?? decimalToNumberOrZero(line.quantity),
+        receivedQty: balance?.receivedQty ?? 0,
+        billedQty: billedQtyFor(billedSlices, line.materialId, excludeReceiptNumber),
+        openQty: balance?.openQty ?? decimalToNumberOrZero(line.quantity),
+      };
+    }),
+  };
+}
+
+async function loadDetail(companyId: string, id: string, excludeReceiptNumber?: string | null) {
+  const record = await prisma.localPurchaseOrder.findFirst({
+    where: { id, companyId },
+    include: detailInclude,
+  });
+  if (!record) throw new LpoError('Local purchase order not found', 404);
+  const grouped = await slicesInLpoUom(companyId, id);
+  return present(record, grouped.received.get(id) ?? [], grouped.billed.get(id) ?? [], excludeReceiptNumber);
+}
+
+export async function listOpenLocalPurchaseOrders(companyId: string, search?: string) {
+  const query = cleanText(search);
+  const records = await prisma.localPurchaseOrder.findMany({
+    where: {
+      companyId,
+      ...(query
+        ? {
+            OR: [
+              { lpoNumber: { contains: query, mode: 'insensitive' } },
+              { supplier: { name: { contains: query, mode: 'insensitive' } } },
+            ],
+          }
+        : {}),
+    },
+    include: detailInclude,
+    orderBy: [{ orderDate: 'desc' }, { lpoNumber: 'desc' }],
+  });
+  const grouped = await slicesInLpoUom(companyId);
+  return records
+    .map((record) => present(record, grouped.received.get(record.id) ?? [], grouped.billed.get(record.id) ?? []))
+    .filter((row) => !row.filled);
+}
+
+export async function getLocalPurchaseOrder(companyId: string, id: string, excludeReceiptNumber?: string | null) {
+  return loadDetail(companyId, id, excludeReceiptNumber);
+}
+
+async function writeLines(db: Db, companyId: string, localPurchaseOrderId: string, lines: ReturnType<typeof validateLines>) {
+  await db.localPurchaseOrderLine.createMany({
+    data: lines.map((line) => ({
+      companyId,
+      localPurchaseOrderId,
+      lineNo: line.lineNo,
+      materialId: line.materialId,
+      quantity: line.quantity,
+      quantityUomId: line.quantityUomId,
+      unitCost: line.unitCost,
+      warehouseId: line.warehouseId,
+    })),
+  });
+}
+
+export async function createLocalPurchaseOrder(companyId: string, input: LpoWriteInput) {
+  const lines = validateLines(input.lines);
+  const supplier = await prisma.supplier.findFirst({
+    where: { id: input.supplierId, companyId },
+    select: { id: true },
+  });
+  if (!supplier) throw new LpoError('Supplier is required');
+  const lpoNumber = cleanText(input.lpoNumber) ?? (await assignNextLpoNumber(companyId));
+  await assertNumberFree(companyId, lpoNumber);
+  const created = await prisma.$transaction(async (tx) => {
+    const header = await tx.localPurchaseOrder.create({
+      data: {
+        companyId,
+        lpoNumber,
+        supplierId: supplier.id,
+        orderDate: parseDay(input.orderDate, 'Order date'),
+        expectedDate: cleanText(input.expectedDate) ? parseDay(input.expectedDate as string, 'Expected date') : null,
+        notes: cleanText(input.notes),
+        includeTax: Boolean(input.includeTax),
+        taxAmount: input.includeTax && input.taxAmount != null ? input.taxAmount : null,
+      },
+    });
+    await writeLines(tx, companyId, header.id, lines);
+    return header;
+  });
+  return loadDetail(companyId, created.id);
+}
+
+export async function updateLocalPurchaseOrder(companyId: string, id: string, input: LpoWriteInput) {
+  const current = await prisma.localPurchaseOrder.findFirst({ where: { id, companyId }, select: { id: true } });
+  if (!current) throw new LpoError('Local purchase order not found', 404);
+  const grouped = await slicesInLpoUom(companyId, id);
+  if (activeReceived(grouped.received.get(id))) {
+    throw new LpoError('This LPO has already been received and can no longer be edited', 409);
+  }
+  const lines = validateLines(input.lines);
+  const supplier = await prisma.supplier.findFirst({
+    where: { id: input.supplierId, companyId },
+    select: { id: true },
+  });
+  if (!supplier) throw new LpoError('Supplier is required');
+  const lpoNumber = cleanText(input.lpoNumber);
+  if (!lpoNumber) throw new LpoError('LPO number is required');
+  await assertNumberFree(companyId, lpoNumber, id);
+  await prisma.$transaction(async (tx) => {
+    await tx.localPurchaseOrder.update({
+      where: { id },
+      data: {
+        lpoNumber,
+        supplierId: supplier.id,
+        orderDate: parseDay(input.orderDate, 'Order date'),
+        expectedDate: cleanText(input.expectedDate) ? parseDay(input.expectedDate as string, 'Expected date') : null,
+        notes: cleanText(input.notes),
+        includeTax: Boolean(input.includeTax),
+        taxAmount: input.includeTax && input.taxAmount != null ? input.taxAmount : null,
+      },
+    });
+    await tx.localPurchaseOrderLine.deleteMany({ where: { localPurchaseOrderId: id, companyId } });
+    await writeLines(tx, companyId, id, lines);
+  });
+  return loadDetail(companyId, id);
+}
+
+export async function deleteLocalPurchaseOrder(companyId: string, id: string) {
+  const current = await prisma.localPurchaseOrder.findFirst({ where: { id, companyId }, select: { id: true } });
+  if (!current) throw new LpoError('Local purchase order not found', 404);
+  const grouped = await slicesInLpoUom(companyId, id);
+  if ((grouped.received.get(id) ?? []).some((slice) => !slice.cancelled)) {
+    throw new LpoError('This LPO cannot be deleted while a goods receipt still uses it', 409);
+  }
+  await prisma.localPurchaseOrder.delete({ where: { id } });
+  return { deleted: true };
+}

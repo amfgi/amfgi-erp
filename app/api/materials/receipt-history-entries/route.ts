@@ -60,7 +60,7 @@ export async function GET(req: Request) {
           select: { id: true, name: true },
         },
       },
-      orderBy: { receivedDate: 'desc' },
+      orderBy: [{ receivedDate: 'desc' }, { createdAt: 'desc' }],
     });
 
     // Group by receiptNumber
@@ -128,9 +128,11 @@ export async function GET(req: Request) {
         receivedDate: firstLine!.receivedDate,
         supplier: firstLine!.supplier || undefined,
         lpoNumber: headerMetadata.lpoNumber || undefined,
+        localPurchaseOrderId: headerMetadata.localPurchaseOrderId || undefined,
         supplierInvoiceNumber: headerMetadata.supplierInvoiceNumber || undefined,
         notes: stripReceiptCancellationMarkers(firstLine!.notes) || undefined,
         status: cancellationMetadata.isCancelled ? 'cancelled' : 'active',
+        postedAt: Math.max(...lines.map((line) => line.createdAt.getTime())),
         cancelledAt: cancellationMetadata.cancelledAt,
         cancellationReason: cancellationMetadata.cancellationReason,
         adjustedAt: adjustmentMetadata.adjustedAt,
@@ -154,7 +156,7 @@ export async function GET(req: Request) {
       (entry) => !deliveryNoteTransferReceipts.has(entry.receiptNumber)
     );
 
-    const filteredEntries = search
+    const filteredEntries = (search
       ? purchaseReceiptEntries.filter((entry) => {
           const haystack = [
             entry.receiptNumber,
@@ -168,7 +170,15 @@ export async function GET(req: Request) {
             .toLowerCase();
           return haystack.includes(search);
         })
-      : purchaseReceiptEntries;
+      : purchaseReceiptEntries
+    )
+      .slice()
+      .sort((left, right) => {
+        const byDate = new Date(right.receivedDate).getTime() - new Date(left.receivedDate).getTime();
+        if (byDate !== 0) return byDate;
+        return right.postedAt - left.postedAt;
+      })
+      .map(({ postedAt: _postedAt, ...entry }) => entry);
 
     const dateRange = {
       startDate,

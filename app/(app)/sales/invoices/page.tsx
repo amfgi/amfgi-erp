@@ -3,5 +3,5 @@
 import InvoicesPage from '@/components/sales/InvoicesPage';
 
 export default function SalesInvoicesPage() {
-  return <InvoicesPage />;
+  return <InvoicesPage scope="invoice" />;
 }

@@ -22,7 +22,7 @@ import { formatDocumentNumber, salesYearCode } from '@/lib/sales/format';
 import { readApiJson } from '@/lib/utils/readApiResponse';
 
 type SerialItem = {
-  kind: 'QR' | 'Q' | 'PO' | 'J';
+  kind: 'QR' | 'Q' | 'PO' | 'J' | 'LPO';
   key: DocumentSerialKey;
   label: string;
   prefix: string;
@@ -49,6 +49,7 @@ const emptyDraft = (): Record<DocumentSerialKey, string> => ({
   quotation: '1',
   purchaseOrder: '1',
   job: '1',
+  localPurchaseOrder: '1',
 });
 
 export default function SettingsSerialNumberPage() {
@@ -112,6 +113,7 @@ export default function SettingsSerialNumberPage() {
       quotation: 0,
       purchaseOrder: 0,
       job: 0,
+      localPurchaseOrder: 0,
     };
     const prefixPayload = { ...prefixes };
     for (const control of DOCUMENT_SERIAL_CONTROLS) {
@@ -185,7 +187,7 @@ export default function SettingsSerialNumberPage() {
         <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Settings</p>
         <h1 className="text-xl font-semibold tracking-tight text-foreground">Serial Number</h1>
         <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
-          Choose the starting tag and the serial for Queries, Quotations, Purchase Orders, and Jobs.
+          Choose the starting tag and the serial for Queries, Quotations, Purchase Orders, Jobs, and Local purchase orders.
           A new number looks like {prefixes.job}{year}-1234. When the year changes, new numbers use the new year
           and start again from the serial you set. Numbers already issued keep their tag and year.
           Journal entry numbers have no year. The next entry uses the serial you set, or the next number after the last one already issued.

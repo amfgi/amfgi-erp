@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { assertReceiptHasNoActivePayment } from '@/lib/accounting/supplierPayables';
 import { prisma } from '@/lib/db/prisma';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
@@ -66,6 +67,8 @@ export async function POST(
       if (batches.some((batch) => parseReceiptCancellationMetadata(batch.notes).isCancelled)) {
         throw new Error('Cancelled receipts cannot be adjusted');
       }
+
+      await assertReceiptHasNoActivePayment(tx, companyId, receiptNumber);
 
       if (batches.some((batch) => parseReceiptAdjustmentMetadata(batch.notes).isAdjusted)) {
         throw new Error('Receipt adjustment has already been posted');

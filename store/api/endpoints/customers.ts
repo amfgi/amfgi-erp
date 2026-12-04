@@ -22,6 +22,37 @@ export type CustomersListResponse = {
 
 export type PartyRecordSource = 'LOCAL' | 'PARTY_API_SYNC';
 
+export type ReceivablePerson = { id: string; name: string };
+
+export type CustomerReceivableLink = {
+  mode: 'own' | 'existing' | 'none';
+  accountId: string | null;
+  accountName: string | null;
+  inactive: boolean;
+  sharedWith: ReceivablePerson[];
+  dedicated: {
+    accountId: string;
+    accountName: string;
+    inactive: boolean;
+    sharedWith: ReceivablePerson[];
+  } | null;
+};
+
+export type ReceivableLedgerOption = {
+  id: string;
+  name: string;
+  code: string | null;
+  sharedWith: ReceivablePerson[];
+};
+
+export type ReceivableLedgerBody =
+  | { mode: 'own' }
+  | { mode: 'existing'; accountId: string };
+
+export type CustomerWrite = Partial<Omit<Customer, 'receivableLedger'>> & {
+  receivableLedger?: ReceivableLedgerBody;
+};
+
 export interface Customer {
   id: string;
   companyId: string;
@@ -39,6 +70,7 @@ export interface Customer {
   tradeLicenseExpiry?: string | Date | null;
   trnNumber?: string | null;
   trnExpiry?: string | Date | null;
+  receivableLedger?: CustomerReceivableLink;
   contactsJson?: unknown;
   createdAt?: string | Date;
   updatedAt?: string | Date;
@@ -86,17 +118,31 @@ export const customersApi = appApi.injectEndpoints({
       transformResponse: (r: { data: Customer[] }) => r.data,
     }),
 
-    createCustomer: builder.mutation<Customer, Partial<Customer>>({
+    getReceivableLedgers: builder.query<ReceivableLedgerOption[], string | void>({
+      query: (customerId) => {
+        const params = new URLSearchParams();
+        if (customerId) params.set('customerId', customerId);
+        const query = params.toString();
+        return `/customers/receivable-ledgers${query ? `?${query}` : ''}`;
+      },
+      transformResponse: (r: { data: { items: ReceivableLedgerOption[] } }) => r.data.items,
+      providesTags: [{ type: 'Customer', id: 'RECEIVABLE_LEDGERS' }],
+    }),
+
+    createCustomer: builder.mutation<Customer, CustomerWrite>({
       query: (body) => ({
         url: '/customers',
         method: 'POST',
         body,
       }),
       transformResponse: (r: { data: Customer }) => r.data,
-      invalidatesTags: [{ type: 'Customer', id: 'LIST' }],
+      invalidatesTags: [
+        { type: 'Customer', id: 'LIST' },
+        { type: 'Customer', id: 'RECEIVABLE_LEDGERS' },
+      ],
     }),
 
-    updateCustomer: builder.mutation<Customer, { id: string; data: Partial<Customer> }>({
+    updateCustomer: builder.mutation<Customer, { id: string; data: CustomerWrite }>({
       query: ({ id, data }) => ({
         url: `/customers/${id}`,
         method: 'PUT',
@@ -106,6 +152,7 @@ export const customersApi = appApi.injectEndpoints({
       invalidatesTags: (result, error, { id }) => [
         { type: 'Customer', id },
         { type: 'Customer', id: 'LIST' },
+        { type: 'Customer', id: 'RECEIVABLE_LEDGERS' },
       ],
     }),
 
@@ -153,6 +200,7 @@ export const customersApi = appApi.injectEndpoints({
 });
 
 export const {
+  useGetReceivableLedgersQuery,
   useGetCustomersQuery,
   useGetCustomersPageQuery,
   useLazyGetCustomersForExportQuery,

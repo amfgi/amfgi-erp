@@ -1,0 +1,126 @@
+import { appApi } from '../appApi';
+
+export type LocalPurchaseOrderLine = {
+  id: string;
+  lineNo: number;
+  materialId: string;
+  materialName: string;
+  unit: string;
+  quantity: number;
+  quantityUomId: string | null;
+  unitCost: number;
+  warehouseId: string;
+  warehouseName: string;
+  orderedQty: number;
+  receivedQty: number;
+  billedQty: number;
+  openQty: number;
+};
+
+export type LocalPurchaseOrderDetail = {
+  id: string;
+  lpoNumber: string;
+  supplierId: string;
+  supplierName: string;
+  orderDate: string;
+  expectedDate: string | null;
+  notes: string | null;
+  includeTax: boolean;
+  taxAmount: number | null;
+  subtotal: number;
+  total: number;
+  lineCount: number;
+  filled: boolean;
+  partReceived: boolean;
+  editable: boolean;
+  company: {
+    name: string;
+    address: string | null;
+    phone: string | null;
+    email: string | null;
+    letterheadUrl: string | null;
+  };
+  lines: LocalPurchaseOrderLine[];
+};
+
+export type LocalPurchaseOrderWrite = {
+  lpoNumber?: string;
+  supplierId: string;
+  orderDate: string;
+  expectedDate?: string;
+  notes?: string;
+  includeTax?: boolean;
+  taxAmount?: number | null;
+  lines: Array<{
+    materialId: string;
+    quantity: number;
+    quantityUomId?: string;
+    unitCost: number;
+    warehouseId: string;
+  }>;
+};
+
+const listTag = { type: 'LocalPurchaseOrder' as const, id: 'LIST' };
+
+export const localPurchaseOrdersApi = appApi.injectEndpoints({
+  endpoints: (builder) => ({
+    getOpenLocalPurchaseOrders: builder.query<LocalPurchaseOrderDetail[], string | void>({
+      query: (search) => {
+        const params = new URLSearchParams();
+        if (search?.trim()) params.set('search', search.trim());
+        const query = params.toString();
+        return `/stock/local-purchase-orders${query ? `?${query}` : ''}`;
+      },
+      transformResponse: (response: { data: { items: LocalPurchaseOrderDetail[] } }) => response.data.items,
+      providesTags: [listTag],
+    }),
+    getNextLocalPurchaseOrderNumber: builder.query<{
+      lpoNumber: string;
+      company: LocalPurchaseOrderDetail['company'];
+    }, void>({
+      query: () => '/stock/local-purchase-orders/next-number',
+      transformResponse: (response: { data: { lpoNumber: string; company: LocalPurchaseOrderDetail['company'] } }) => response.data,
+    }),
+    getLocalPurchaseOrder: builder.query<LocalPurchaseOrderDetail, { id: string; excludeReceipt?: string }>({
+      query: ({ id, excludeReceipt }) => {
+        const params = new URLSearchParams();
+        if (excludeReceipt) params.set('excludeReceipt', excludeReceipt);
+        const query = params.toString();
+        return `/stock/local-purchase-orders/${encodeURIComponent(id)}${query ? `?${query}` : ''}`;
+      },
+      transformResponse: (response: { data: LocalPurchaseOrderDetail }) => response.data,
+      providesTags: (result, error, arg) => [{ type: 'LocalPurchaseOrder', id: arg.id }, listTag],
+    }),
+    createLocalPurchaseOrder: builder.mutation<LocalPurchaseOrderDetail, LocalPurchaseOrderWrite>({
+      query: (body) => ({ url: '/stock/local-purchase-orders', method: 'POST', body }),
+      transformResponse: (response: { data: LocalPurchaseOrderDetail }) => response.data,
+      invalidatesTags: [listTag],
+    }),
+    updateLocalPurchaseOrder: builder.mutation<LocalPurchaseOrderDetail, { id: string; body: LocalPurchaseOrderWrite }>({
+      query: ({ id, body }) => ({
+        url: `/stock/local-purchase-orders/${encodeURIComponent(id)}`,
+        method: 'PATCH',
+        body,
+      }),
+      transformResponse: (response: { data: LocalPurchaseOrderDetail }) => response.data,
+      invalidatesTags: (result, error, arg) => [{ type: 'LocalPurchaseOrder', id: arg.id }, listTag],
+    }),
+    deleteLocalPurchaseOrder: builder.mutation<{ deleted: boolean }, string>({
+      query: (id) => ({
+        url: `/stock/local-purchase-orders/${encodeURIComponent(id)}`,
+        method: 'DELETE',
+      }),
+      transformResponse: (response: { data: { deleted: boolean } }) => response.data,
+      invalidatesTags: [listTag],
+    }),
+  }),
+});
+
+export const {
+  useGetOpenLocalPurchaseOrdersQuery,
+  useGetNextLocalPurchaseOrderNumberQuery,
+  useGetLocalPurchaseOrderQuery,
+  useCreateLocalPurchaseOrderMutation,
+  useUpdateLocalPurchaseOrderMutation,
+  useDeleteLocalPurchaseOrderMutation,
+} = localPurchaseOrdersApi;
