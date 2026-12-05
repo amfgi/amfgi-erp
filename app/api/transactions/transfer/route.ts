@@ -13,6 +13,7 @@ import { createBatchData } from '@/lib/utils/stockBatchManagement';
 import { ensureCategoryRef, ensureWarehouseRef } from '@/lib/materialMasterData';
 import { applyMaterialWarehouseDelta, resolveEffectiveWarehouse } from '@/lib/warehouses/stockWarehouses';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
+import { attachMaterialLedgerChoices } from '@/lib/accounting/materialLedgers';
 import { z } from 'zod';
 
 const TransferSchema = z.object({
@@ -132,6 +133,7 @@ export async function POST(req: Request) {
 
   try {
     const actorFields = buildTransactionActorFields(session.user);
+    let createdDestinationMaterial: { id: string; name: string } | null = null;
     const result = await prisma.$transaction(async (tx) => {
       const srcCompany = await tx.company.findUnique({ where: { id: srcCompanyId } });
       if (!srcCompany) throw new Error('Source company not found');
@@ -287,6 +289,7 @@ export async function POST(req: Request) {
             isActive: true,
           },
         });
+        createdDestinationMaterial = { id: destMaterial.id, name: destMaterial.name };
       } else {
         destMaterial = await tx.material.update({
           where: { id: destMaterial.id },
@@ -475,8 +478,19 @@ export async function POST(req: Request) {
         sourceCompany: srcCompany.slug,
         destinationCompany: destCompany.slug,
         destMaterialId: destMaterial.id,
+        createdDestinationMaterial,
       };
     });
+
+    if (result.createdDestinationMaterial) {
+      await attachMaterialLedgerChoices(prisma, {
+        companyId: destinationCompanyId,
+        materialId: result.createdDestinationMaterial.id,
+        materialName: result.createdDestinationMaterial.name,
+        incomeAccountId: null,
+        cogsAccountId: null,
+      });
+    }
 
     publishLiveUpdate({
       companyId: srcCompanyId,
@@ -491,7 +505,13 @@ export async function POST(req: Request) {
       action: 'created',
     });
 
-    return successResponse(result, 201);
+    return successResponse({
+      transferredQty: result.transferredQty,
+      materialName: result.materialName,
+      sourceCompany: result.sourceCompany,
+      destinationCompany: result.destinationCompany,
+      destMaterialId: result.destMaterialId,
+    }, 201);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Transfer failed';
     return errorResponse(message, 400);

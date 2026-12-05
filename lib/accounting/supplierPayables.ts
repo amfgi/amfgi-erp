@@ -2,10 +2,17 @@ import { randomUUID } from 'crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 
 import { insertSavedJournalTx, insertSavedReversalTx, AccountingError } from '@/lib/accounting/service';
-import { filsToDecimalString, parseMoney } from '@/lib/accounting/rules';
-import { GOODS_BILLED_NOT_RECEIVED_NAME, GOODS_RECEIVED_NOT_BILLED_NAME } from '@/lib/accounting/defaults';
+import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
+import {
+  cashAccountProblem,
+  chartAccountName,
+  chequeBankProblem,
+  filsToDecimalString,
+  parseMoney,
+  type CashAccountFacts,
+  type ChartAccountKey,
+} from '@/lib/accounting/rules';
 import { recomputeReceiptSettlement } from '@/lib/stock/lpoBillState';
-import { INVENTORY_ACCOUNT_NAME } from '@/lib/sales/invoicePosting';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { parseReceiptCancellationMetadata } from '@/lib/utils/receiptCancellation';
 import {
@@ -18,19 +25,9 @@ import { parseReceiptLineMetadata } from '@/lib/utils/receiptLineMetadata';
 type Tx = Prisma.TransactionClient;
 type Reader = Tx | PrismaClient;
 
-export const ACCOUNTS_PAYABLE_NAME = 'Accounts Payable';
-export const CHEQUES_PAYABLE_NAME = 'Cheques payable';
-export const VAT_ACCOUNT_NAME = 'VAT';
-
-const BLOCKED_CASH_NAMES = [
-  INVENTORY_ACCOUNT_NAME,
-  VAT_ACCOUNT_NAME,
-  ACCOUNTS_PAYABLE_NAME,
-  CHEQUES_PAYABLE_NAME,
-  'Accounts Receivable',
-  GOODS_BILLED_NOT_RECEIVED_NAME,
-  GOODS_RECEIVED_NOT_BILLED_NAME,
-];
+export const ACCOUNTS_PAYABLE_NAME = chartAccountName('accounts_payable');
+export const CHEQUES_PAYABLE_NAME = chartAccountName('cheques_payable');
+export const VAT_ACCOUNT_NAME = chartAccountName('vat');
 
 type ReceiptBatch = {
   supplierId: string | null;
@@ -90,44 +87,17 @@ function dateKey(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-async function ensureNamedAccount(
-  tx: Tx,
-  companyId: string,
-  name: string,
-  typeName: string,
-): Promise<{ id: string; accountTypeId: string; parentId: string | null }> {
-  const existing = await tx.ledgerAccount.findFirst({
-    where: { companyId, name: { equals: name, mode: 'insensitive' } },
-    select: { id: true, accountTypeId: true, parentId: true },
-    orderBy: { createdAt: 'asc' },
-  });
-  if (existing) return existing;
-  const type = await tx.ledgerAccountType.findFirst({
-    where: { companyId, name: typeName },
-    select: { id: true },
-  });
-  if (!type) throw new AccountingError(`${name} is missing. Add that account before posting.`);
-  const created = await tx.ledgerAccount.create({
-    data: {
-      id: randomUUID(),
-      companyId,
-      accountTypeId: type.id,
-      name,
-      isActive: true,
-    },
+async function accountByKey(tx: Tx, companyId: string, key: ChartAccountKey) {
+  const row = await tx.ledgerAccount.findFirst({
+    where: { companyId, systemKey: key },
     select: { id: true, accountTypeId: true, parentId: true },
   });
-  return created;
+  if (!row) throw new AccountingError(`${chartAccountName(key)} is missing. Add that account before posting.`);
+  return row;
 }
 
 async function payableControl(tx: Tx, companyId: string) {
-  const rows = await tx.ledgerAccount.findMany({
-    where: { companyId, name: { equals: ACCOUNTS_PAYABLE_NAME, mode: 'insensitive' } },
-    select: { id: true, accountTypeId: true, parentId: true },
-  });
-  const root = rows.find((row) => !row.parentId) ?? rows[0];
-  if (root) return root;
-  return ensureNamedAccount(tx, companyId, ACCOUNTS_PAYABLE_NAME, ACCOUNTS_PAYABLE_NAME);
+  return accountByKey(tx, companyId, 'accounts_payable');
 }
 
 async function ensureSupplierLedger(tx: Tx, companyId: string, supplierId: string): Promise<{ id: string; name: string }> {
@@ -327,21 +297,22 @@ async function postBillFromFigures(
     || figures.unbilledDebitFils > 0
     || figures.unbilledCreditFils > 0;
   if (!hasMovement) return;
+  await ensureAccountingDefaults(tx, input.companyId);
   const existing = await activeBill(tx, input.companyId, input.receiptNumber);
   if (existing) throw new AccountingError('This receipt already has a vendor bill.');
 
   const ledger = await ensureSupplierLedger(tx, input.companyId, figures.supplierId);
   const inventory = figures.inventoryFils > 0
-    ? await ensureNamedAccount(tx, input.companyId, INVENTORY_ACCOUNT_NAME, 'Other Current Asset')
+    ? await accountByKey(tx, input.companyId, 'inventory')
     : null;
   const taxAccount = figures.taxFils > 0
-    ? await ensureNamedAccount(tx, input.companyId, VAT_ACCOUNT_NAME, 'Other Current Liability')
+    ? await accountByKey(tx, input.companyId, 'vat')
     : null;
   const billedNotReceived = figures.prepaidDebitFils > 0 || figures.prepaidCreditFils > 0
-    ? await ensureNamedAccount(tx, input.companyId, GOODS_BILLED_NOT_RECEIVED_NAME, 'Other Current Asset')
+    ? await accountByKey(tx, input.companyId, 'goods_billed_not_received')
     : null;
   const receivedNotBilled = figures.unbilledDebitFils > 0 || figures.unbilledCreditFils > 0
-    ? await ensureNamedAccount(tx, input.companyId, GOODS_RECEIVED_NOT_BILLED_NAME, 'Other Current Liability')
+    ? await accountByKey(tx, input.companyId, 'goods_received_not_billed')
     : null;
   const memo = [input.receiptNumber, figures.invoiceNumber].filter(Boolean).join(' · ');
   const partyName = ledger.name;
@@ -487,6 +458,27 @@ async function openFilsOf(tx: Tx, billId: string): Promise<{ totalFils: number; 
   };
 }
 
+function cashFacts(account: {
+  isActive: boolean;
+  systemKey: string | null;
+  accountType: {
+    systemKey: string | null;
+    increaseSide: CashAccountFacts['increaseSide'];
+    statementGroup: { reportsOn: CashAccountFacts['reportsOn']; normalSide: CashAccountFacts['normalSide'] };
+  };
+  _count: { children: number };
+}): CashAccountFacts {
+  return {
+    isActive: account.isActive,
+    childCount: account._count.children,
+    typeKey: account.accountType.systemKey,
+    accountKey: account.systemKey,
+    reportsOn: account.accountType.statementGroup.reportsOn,
+    normalSide: account.accountType.statementGroup.normalSide,
+    increaseSide: account.accountType.increaseSide,
+  };
+}
+
 async function assertCashAccount(tx: Tx, companyId: string, accountId: string, payableAccountId: string) {
   const account = await tx.ledgerAccount.findFirst({
     where: { id: accountId, companyId },
@@ -495,34 +487,24 @@ async function assertCashAccount(tx: Tx, companyId: string, accountId: string, p
       _count: { select: { children: true } },
     },
   });
-  if (!account || !account.isActive) throw new AccountingError('Choose the account the money leaves.');
-  if (account._count.children > 0) throw new AccountingError(`${account.name} has subaccounts. Post to a subaccount.`);
-  if (account.accountType.statementGroup.name !== 'Asset') {
-    throw new AccountingError('Cash comes from an asset account.');
-  }
+  if (!account) throw new AccountingError('Choose the account the money leaves.');
+  const problem = cashAccountProblem(cashFacts(account), account.name);
+  if (problem) throw new AccountingError(problem);
   if (account.id === payableAccountId) throw new AccountingError('Choose a different account from the supplier ledger.');
-  const typeName = account.accountType.name.toLowerCase();
-  const accountName = account.name.toLowerCase();
-  if (typeName === 'accounts receivable' || accountName === 'accounts receivable') {
-    throw new AccountingError('Accounts Receivable is what customers owe. Pay from petty cash or a bank account.');
-  }
-  if (typeName !== 'bank' && typeName !== 'other current asset') {
-    throw new AccountingError('Pay from petty cash or a bank account.');
-  }
-  if (BLOCKED_CASH_NAMES.some((name) => name.toLowerCase() === accountName)) {
-    throw new AccountingError(`${account.name} cannot be the account the money leaves.`);
-  }
   return account;
 }
 
 async function assertBankAccount(tx: Tx, companyId: string, accountId: string) {
   const account = await tx.ledgerAccount.findFirst({
     where: { id: accountId, companyId },
-    include: { accountType: true, _count: { select: { children: true } } },
+    include: {
+      accountType: { include: { statementGroup: true } },
+      _count: { select: { children: true } },
+    },
   });
-  if (!account || !account.isActive) throw new AccountingError('Choose a bank account.');
-  if (account._count.children > 0) throw new AccountingError(`${account.name} has subaccounts. Post to a subaccount.`);
-  if (account.accountType.name !== 'Bank') throw new AccountingError('Choose a bank account.');
+  if (!account) throw new AccountingError('Choose a bank account.');
+  const problem = chequeBankProblem(cashFacts(account), account.name);
+  if (problem) throw new AccountingError(problem);
   return account;
 }
 
@@ -543,6 +525,7 @@ export async function paySupplierBill(
   const amount = parseMoney(input.amount);
   if (!amount.ok) throw new AccountingError(amount.error);
   if (amount.fils <= 0) throw new AccountingError('Enter an amount greater than zero.');
+  await ensureAccountingDefaults(tx, input.companyId);
   const paymentDate = parseIsoDate(input.paymentDate);
 
   let bill = await activeBill(tx, input.companyId, input.receiptNumber);
@@ -593,7 +576,7 @@ export async function paySupplierBill(
       select: { id: true },
     });
     if (duplicate) throw new AccountingError('That cheque number is already pending or cleared.');
-    const clearing = await ensureNamedAccount(tx, input.companyId, CHEQUES_PAYABLE_NAME, 'Other Current Liability');
+    const clearing = await accountByKey(tx, input.companyId, 'cheques_payable');
     creditAccountId = clearing.id;
   }
 
@@ -682,7 +665,8 @@ export async function clearSupplierCheque(
   if (cheque.status !== 'PENDING') throw new AccountingError('Only a pending cheque can be marked cleared.');
   const clearedOn = parseIsoDate(input.clearedOn);
   if (clearedOn < cheque.chequeDate) throw new AccountingError('The statement date cannot be before the cheque date.');
-  const clearing = await ensureNamedAccount(tx, input.companyId, CHEQUES_PAYABLE_NAME, 'Other Current Liability');
+  await ensureAccountingDefaults(tx, input.companyId);
+  const clearing = await accountByKey(tx, input.companyId, 'cheques_payable');
   const memo = `Cheque ${cheque.chequeNumber} · ${cheque.payment.bill.receiptNumber}`;
   const journalId = await insertSavedJournalTx(tx, {
     companyId: input.companyId,
@@ -948,18 +932,12 @@ export async function listPaymentAccounts(db: Reader, companyId: string) {
     orderBy: { name: 'asc' },
   });
   const leaves = accounts.filter((account) => account._count.children === 0);
-  const blocked = new Set(BLOCKED_CASH_NAMES.map((name) => name.toLowerCase()));
   return {
     cashAccounts: leaves
-      .filter((account) => {
-        const typeName = account.accountType.name.toLowerCase();
-        const accountName = account.name.toLowerCase();
-        if (blocked.has(accountName) || typeName === 'accounts receivable' || accountName === 'accounts receivable') return false;
-        return typeName === 'bank' || typeName === 'other current asset';
-      })
+      .filter((account) => cashAccountProblem(cashFacts(account), account.name) == null)
       .map((account) => ({ id: account.id, label: account.name, searchText: account.name })),
     bankAccounts: leaves
-      .filter((account) => account.accountType.name === 'Bank')
+      .filter((account) => chequeBankProblem(cashFacts(account), account.name) == null)
       .map((account) => ({ id: account.id, label: account.name, searchText: account.name })),
   };
 }

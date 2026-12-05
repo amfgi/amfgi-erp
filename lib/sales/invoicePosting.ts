@@ -1,13 +1,13 @@
-import { filsToDecimalString } from '@/lib/accounting/rules';
+import { chartAccountName, filsToDecimalString, salesPostingProblem, vatPostingProblem, type PostingSideFacts } from '@/lib/accounting/rules';
 import type { JournalLineInput } from '@/lib/accounting/posting';
 
 export const INVOICE_ACCOUNT_NAMES = {
-  receivable: 'Accounts Receivable',
-  sales: 'Sales',
-  vat: 'VAT',
+  receivable: chartAccountName('accounts_receivable'),
+  sales: chartAccountName('sales'),
+  vat: chartAccountName('vat'),
 } as const;
 
-export const INVENTORY_ACCOUNT_NAME = 'Inventory';
+export const INVENTORY_ACCOUNT_NAME = chartAccountName('inventory');
 export const SALES_ACCOUNT_TYPE = 'Income';
 export const VAT_ACCOUNT_TYPE = 'Other Current Liability';
 
@@ -75,17 +75,12 @@ export function invoiceListLabel(input: {
   return 'Invoice';
 }
 
-export function salesAccountProblem(found: { exists: boolean; income: boolean }): string | null {
-  if (!found.exists) return 'The Sales account is missing on the chart. Add it before converting this invoice.';
-  if (!found.income) return 'Sales has to be an Income account before this invoice can be posted.';
-  return null;
+export function salesAccountProblem(found: PostingSideFacts | null): string | null {
+  return salesPostingProblem(found);
 }
 
-export function vatAccountProblem(needed: boolean, found: { exists: boolean; liability: boolean }): string | null {
-  if (!needed) return null;
-  if (!found.exists) return 'The VAT account is missing on the chart. Add it before converting this invoice.';
-  if (!found.liability) return 'VAT has to be an Other Current Liability account before this invoice can be posted.';
-  return null;
+export function vatAccountProblem(needed: boolean, found: PostingSideFacts | null): string | null {
+  return vatPostingProblem(needed, found);
 }
 
 /** A customer ledger is a leaf under Accounts Receivable. The parent control account is never a journal line. */

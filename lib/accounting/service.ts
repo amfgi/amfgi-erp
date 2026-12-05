@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Prisma, type AccountNormalSide, type FinancialStatementSection } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
-import { filsToDecimalString, isContraType, parseMoney } from '@/lib/accounting/rules';
+import { filsToDecimalString, isContraType, isCostOfGoodsStructureKey, isPostingTypeKey, isProtectedAccountKey, parseMoney } from '@/lib/accounting/rules';
 import { prepareJournalLines, type JournalLineInput } from '@/lib/accounting/posting';
 import { nextSerialFromHighest, normalizeDocumentSerialSettings } from '@/lib/sales/documentSerialSettings';
 import { highestIssuedJournalNumber } from '@/lib/sales/nextDocumentSerial';
@@ -123,6 +123,9 @@ export async function deleteStatementGroup(companyId: string, id: string) {
     include: { _count: { select: { accountTypes: true } } },
   });
   if (!current) throw new AccountingError('Statement group not found.', 404);
+  if (isCostOfGoodsStructureKey(current.systemKey)) {
+    throw new AccountingError('This statement group is used by material cost accounts. Rename it instead of deleting it.');
+  }
   if (current._count.accountTypes > 0) {
     throw new AccountingError('This group still has account types. Move those types first.');
   }
@@ -164,6 +167,7 @@ export async function createAccountType(input: {
   name: string;
   statementGroupId: string;
   increaseSide: string;
+  isActive?: boolean;
   confirmContra?: boolean;
 }) {
   const name = input.name.trim();
@@ -190,6 +194,7 @@ export async function createAccountType(input: {
       name,
       statementGroupId: statementGroup.id,
       increaseSide,
+      isActive: input.isActive !== false,
       sortOrder: (last?.sortOrder ?? 0) + 10,
     },
     include: typeInclude,
@@ -248,6 +253,12 @@ export async function deleteAccountType(companyId: string, id: string) {
     include: { _count: { select: { accounts: true } } },
   });
   if (!current) throw new AccountingError('Account type not found.', 404);
+  if (isPostingTypeKey(current.systemKey)) {
+    throw new AccountingError('This account type is used by invoices and bills. Rename it instead of deleting it.');
+  }
+  if (isCostOfGoodsStructureKey(current.systemKey)) {
+    throw new AccountingError('This account type is used by material cost accounts. Rename it instead of deleting it.');
+  }
   if (current._count.accounts > 0) {
     throw new AccountingError('This type still has accounts. Move or delete those accounts first.');
   }
@@ -446,6 +457,9 @@ export async function updateAccount(input: {
     include: { children: { select: { id: true } } },
   });
   if (!current) throw new AccountingError('Account not found.', 404);
+  if (input.isActive === false && isProtectedAccountKey(current.systemKey)) {
+    throw new AccountingError('This account is used by invoices and bills. Leave it active.');
+  }
   const name = input.name.trim();
   if (!name) throw new AccountingError('Enter an account name.');
   const accountType = await prisma.ledgerAccountType.findFirst({
@@ -522,13 +536,32 @@ export async function deleteAccount(companyId: string, id: string) {
     include: { _count: { select: { children: true, journalLines: true } } },
   });
   if (!current) throw new AccountingError('Account not found.', 404);
+  if (isProtectedAccountKey(current.systemKey)) {
+    throw new AccountingError('This account is used by invoices and bills. Rename it instead of deleting it.');
+  }
   if (current._count.children > 0) {
     throw new AccountingError('This account has subaccounts. Move or delete them first.');
   }
   if (current._count.journalLines > 0) {
     throw new AccountingError('This account is used on a journal. Deactivate it instead of deleting it.');
   }
-  await prisma.ledgerAccount.delete({ where: { id: current.id } });
+  const usedByMaterial = await prisma.material.count({
+    where: {
+      companyId,
+      OR: [{ incomeAccountId: current.id }, { cogsAccountId: current.id }],
+    },
+  });
+  if (usedByMaterial > 0) {
+    throw new AccountingError('Change the material that uses this account before deleting it.');
+  }
+  try {
+    await prisma.ledgerAccount.delete({ where: { id: current.id } });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+      throw new AccountingError('Change the material that uses this account before deleting it.');
+    }
+    throw error;
+  }
 }
 
 function todayDateUtc(): Date {

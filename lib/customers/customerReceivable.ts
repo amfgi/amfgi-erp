@@ -1,7 +1,8 @@
 import { randomUUID } from 'crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 
-import { CUSTOMER_LEDGER_CHOICE, INVOICE_ACCOUNT_NAMES, customerLedgerNameClash } from '@/lib/sales/invoicePosting';
+import { receivableControlProblem, type PostingSideFacts } from '@/lib/accounting/rules';
+import { CUSTOMER_LEDGER_CHOICE, customerLedgerNameClash } from '@/lib/sales/invoicePosting';
 
 type Db = Prisma.TransactionClient | PrismaClient;
 
@@ -39,12 +40,9 @@ export type ReceivableLedgerChoice = {
   sharedWith: ReceivablePerson[];
 };
 
-type ControlFacts = {
+type ControlFacts = PostingSideFacts & {
   id: string;
   accountTypeId: string;
-  typeName: string;
-  increaseSide: 'DEBIT' | 'CREDIT';
-  statementGroupName: string;
 };
 
 type LeafFacts = {
@@ -59,7 +57,6 @@ type LeafFacts = {
 };
 
 const MISSING_CONTROL = 'The Accounts Receivable account is missing on the chart. Add it before using a customer ledger.';
-const WRONG_CONTROL = 'Accounts Receivable has to stay an asset account that increases on debit.';
 const NOT_A_LEAF = 'Choose a receivable ledger. Accounts Receivable itself cannot be the customer ledger.';
 const INACTIVE_LEAF = 'This receivable ledger is inactive. Choose an active one.';
 const BLANK_CHOICE = 'Choose a receivable ledger.';
@@ -77,12 +74,8 @@ export function emptyReceivableLink(): CustomerReceivableLink {
   };
 }
 
-export function controlFactsProblem(control: Omit<ControlFacts, 'id' | 'accountTypeId'> | null): string | null {
-  if (!control) return MISSING_CONTROL;
-  if (control.typeName !== INVOICE_ACCOUNT_NAMES.receivable || control.increaseSide !== 'DEBIT' || control.statementGroupName !== 'Asset') {
-    return WRONG_CONTROL;
-  }
-  return null;
+export function controlFactsProblem(control: PostingSideFacts | null): string | null {
+  return receivableControlProblem(control);
 }
 
 export function leafFactsProblem(leaf: Omit<LeafFacts, 'name' | 'code' | 'customerId'> | null, controlId: string, controlTypeId: string): string | null {
@@ -142,12 +135,13 @@ function nameClashMessage(name: string): string {
 
 const controlSelect = {
   id: true,
+  isActive: true,
+  parentId: true,
   accountTypeId: true,
   accountType: {
     select: {
-      name: true,
       increaseSide: true,
-      statementGroup: { select: { name: true } },
+      statementGroup: { select: { normalSide: true, reportsOn: true } },
     },
   },
 } satisfies Prisma.LedgerAccountSelect;
@@ -165,16 +159,23 @@ const leafSelect = {
 
 function controlFrom(row: {
   id: string;
+  isActive: boolean;
+  parentId: string | null;
   accountTypeId: string;
-  accountType: { name: string; increaseSide: 'DEBIT' | 'CREDIT'; statementGroup: { name: string } };
+  accountType: {
+    increaseSide: PostingSideFacts['increaseSide'];
+    statementGroup: { normalSide: PostingSideFacts['normalSide']; reportsOn: PostingSideFacts['reportsOn'] };
+  };
 } | null): ControlFacts | null {
   if (!row) return null;
   return {
     id: row.id,
     accountTypeId: row.accountTypeId,
-    typeName: row.accountType.name,
+    isActive: row.isActive,
+    isRoot: row.parentId == null,
     increaseSide: row.accountType.increaseSide,
-    statementGroupName: row.accountType.statementGroup.name,
+    reportsOn: row.accountType.statementGroup.reportsOn,
+    normalSide: row.accountType.statementGroup.normalSide,
   };
 }
 
@@ -202,16 +203,11 @@ function leafFrom(row: {
 }
 
 async function findControl(db: Db, companyId: string): Promise<ControlFacts | null> {
-  const rows = await db.ledgerAccount.findMany({
-    where: {
-      companyId,
-      isActive: true,
-      parentId: null,
-      name: { equals: INVOICE_ACCOUNT_NAMES.receivable, mode: 'insensitive' },
-    },
+  const row = await db.ledgerAccount.findFirst({
+    where: { companyId, systemKey: 'accounts_receivable' },
     select: controlSelect,
   });
-  return controlFrom(rows[0] ?? null);
+  return controlFrom(row);
 }
 
 async function findLeaf(db: Db, companyId: string, accountId: string): Promise<LeafFacts | null> {

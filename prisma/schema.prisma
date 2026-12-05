@@ -37,6 +37,8 @@ model Company {
   foundationChecklist      Json?
   operationalSettings      Json?
   settingsVersion          Int                         @default(1)
+  /// 0 until the default chart keys have been applied once. Later visits only fill protected keys.
+  accountingDefaultsVersion Int                      @default(0)
   categories               Category[]
   customers                Customer[]
   customerContacts         CustomerContact[]
@@ -561,9 +563,13 @@ model Material {
   assemblyOverheadPercent  Decimal                  @default(0) @db.Decimal(8, 3)
   assemblyUseDynamicCost   Boolean                  @default(true)
   isActive                 Boolean                  @default(true)
+  incomeAccountId          String?
+  cogsAccountId            String?
   createdAt                DateTime                 @default(now())
   updatedAt                DateTime                 @updatedAt
   company                  Company                  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  incomeAccount            LedgerAccount?           @relation("MaterialIncomeAccount", fields: [incomeAccountId], references: [id], onDelete: SetNull)
+  cogsAccount              LedgerAccount?           @relation("MaterialCogsAccount", fields: [cogsAccountId], references: [id], onDelete: SetNull)
   categoryRef              Category?                @relation(fields: [companyId, categoryId], references: [companyId, id], onDelete: Restrict)
   stockBatches             StockBatch[]
   transactions             Transaction[]
@@ -583,6 +589,8 @@ model Material {
   @@index([companyId, isActive])
   @@index([companyId, categoryId])
   @@index([companyId, warehouseId])
+  @@index([incomeAccountId])
+  @@index([cogsAccountId])
 }
 
 model MaterialAssemblyComponent {
@@ -2967,6 +2975,7 @@ model LedgerStatementGroup {
   normalSide AccountNormalSide
   reportsOn  FinancialStatementSection
   sortOrder  Int                       @default(0)
+  systemKey  String?
   createdAt  DateTime                  @default(now())
   updatedAt  DateTime                  @updatedAt
 
@@ -2974,6 +2983,7 @@ model LedgerStatementGroup {
   accountTypes LedgerAccountType[]
 
   @@unique([companyId, name])
+  @@unique([companyId, systemKey])
   @@index([companyId, sortOrder])
 }
 
@@ -2986,6 +2996,7 @@ model LedgerAccountType {
   increaseSide     AccountNormalSide
   isActive         Boolean           @default(true)
   sortOrder        Int               @default(0)
+  systemKey        String?
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
 
@@ -2994,6 +3005,7 @@ model LedgerAccountType {
   accounts       LedgerAccount[]
 
   @@unique([companyId, name])
+  @@unique([companyId, systemKey])
   @@index([companyId, sortOrder])
   @@index([statementGroupId])
 }
@@ -3010,6 +3022,7 @@ model LedgerAccount {
   description   String?
   note          String?  @db.Text
   isActive      Boolean  @default(true)
+  systemKey     String?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -3026,9 +3039,12 @@ model LedgerAccount {
   supplierBills SupplierBill[]   @relation("SupplierBillPayable")
   cashPayments  SupplierPayment[] @relation("SupplierPaymentCash")
   chequeBanks   SupplierCheque[]  @relation("SupplierChequeBank")
+  incomeMaterials Material[] @relation("MaterialIncomeAccount")
+  cogsMaterials   Material[] @relation("MaterialCogsAccount")
 
   @@unique([companyId, supplierId])
   @@unique([companyId, customerId])
+  @@unique([companyId, systemKey])
   @@index([companyId, accountTypeId])
   @@index([companyId, parentId])
   @@index([companyId, isActive])

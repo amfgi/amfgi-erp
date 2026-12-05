@@ -19,10 +19,11 @@ type Account = {
   accountTypeId: string;
   customerId: string | null;
   childCount: number;
+  systemKey: string | null;
   accountType?: {
     name: string;
     increaseSide: 'DEBIT' | 'CREDIT';
-    statementGroup: { name: string };
+    statementGroup: { name: string; normalSide: 'DEBIT' | 'CREDIT'; reportsOn: 'BALANCE_SHEET' | 'PROFIT_AND_LOSS' };
   };
 };
 
@@ -36,7 +37,7 @@ type Customer = {
 const controlType = {
   name: 'Accounts Receivable',
   increaseSide: 'DEBIT' as const,
-  statementGroup: { name: 'Asset' },
+  statementGroup: { name: 'Asset', normalSide: 'DEBIT' as const, reportsOn: 'BALANCE_SHEET' as const },
 };
 
 function memory() {
@@ -61,6 +62,7 @@ function memory() {
     }
     if ('parentId' in where && account.parentId !== where.parentId) return false;
     if ('isActive' in where && account.isActive !== where.isActive) return false;
+    if (typeof where.systemKey === 'string' && account.systemKey !== where.systemKey) return false;
     if (where.name && !nameMatches(where.name as { equals?: string }, account.name)) return false;
     return true;
   }
@@ -103,6 +105,7 @@ function memory() {
           ...data,
           code: null,
           childCount: 0,
+          systemKey: null,
           accountType: controlType,
         });
         return { id: data.id };
@@ -130,6 +133,7 @@ function memory() {
         accountTypeId: patch.accountTypeId ?? 'ar-type',
         customerId: patch.customerId ?? null,
         childCount: patch.childCount ?? 0,
+        systemKey: patch.systemKey ?? null,
         accountType: patch.accountType ?? controlType,
       };
       accounts.push(account);
@@ -140,15 +144,32 @@ function memory() {
 
 function withControl() {
   const db = memory();
-  const control = db.addAccount({ id: 'ar', name: 'Accounts Receivable', accountTypeId: 'ar-type' });
+  const control = db.addAccount({
+    id: 'ar',
+    name: 'Accounts Receivable',
+    accountTypeId: 'ar-type',
+    systemKey: 'accounts_receivable',
+  });
   return { db, control };
 }
 
 describe('customer receivable decisions', () => {
   it('rejects a missing or mistyped control and a non-leaf', () => {
     expect(controlFactsProblem(null)).toMatch(/missing/);
-    expect(controlFactsProblem({ typeName: 'Bank', increaseSide: 'DEBIT', statementGroupName: 'Asset' })).toMatch(/asset account/);
-    expect(controlFactsProblem({ typeName: 'Accounts Receivable', increaseSide: 'DEBIT', statementGroupName: 'Asset' })).toBeNull();
+    expect(controlFactsProblem({
+      isActive: true,
+      isRoot: true,
+      increaseSide: 'CREDIT',
+      reportsOn: 'BALANCE_SHEET',
+      normalSide: 'DEBIT',
+    })).toMatch(/debit on the balance sheet/);
+    expect(controlFactsProblem({
+      isActive: true,
+      isRoot: true,
+      increaseSide: 'DEBIT',
+      reportsOn: 'BALANCE_SHEET',
+      normalSide: 'DEBIT',
+    })).toBeNull();
     expect(leafFactsProblem(null, 'ar', 'ar-type')).toMatch(/cannot be the customer ledger/);
     expect(leafFactsProblem({ id: 'ar', isActive: true, parentId: null, accountTypeId: 'ar-type', childCount: 0 }, 'ar', 'ar-type')).toMatch(/cannot be the customer ledger/);
     expect(leafFactsProblem({ id: 'parent', isActive: true, parentId: 'ar', accountTypeId: 'ar-type', childCount: 2 }, 'ar', 'ar-type')).toMatch(/cannot be the customer ledger/);

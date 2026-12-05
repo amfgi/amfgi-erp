@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { removePrivateMaterialLeaf } from '@/lib/accounting/materialLedgers';
 
 type Tx = Prisma.TransactionClient;
 
@@ -43,5 +44,12 @@ export async function permanentlyDeleteMaterial(
   });
   await tx.materialLog.deleteMany({ where: { companyId, materialId } });
   await tx.priceLog.deleteMany({ where: { companyId, materialId } });
+  const material = await tx.material.findFirst({
+    where: { id: materialId, companyId },
+    select: { name: true, incomeAccountId: true, cogsAccountId: true },
+  });
   await tx.material.delete({ where: { id: materialId } });
+  if (!material) return;
+  await removePrivateMaterialLeaf(tx, companyId, material.incomeAccountId, material.name);
+  await removePrivateMaterialLeaf(tx, companyId, material.cogsAccountId, material.name);
 }

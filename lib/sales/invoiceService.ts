@@ -3,14 +3,12 @@ import { Prisma } from '@prisma/client';
 
 import { AccountingError, insertSavedJournalTx, insertSavedReversalTx } from '@/lib/accounting/service';
 import { convertChoiceProblem, receivableLinksForCustomers, resolveReceivableForPosting } from '@/lib/customers/customerReceivable';
-import { filsToDecimalString } from '@/lib/accounting/rules';
+import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
+import { filsToDecimalString, type PostingSideFacts } from '@/lib/accounting/rules';
 import { listPaymentAccounts } from '@/lib/accounting/supplierPayables';
 import { prisma } from '@/lib/db/prisma';
 import { formatDocumentNumber, queryNumberKey, salesYearCode } from '@/lib/sales/format';
 import {
-  INVOICE_ACCOUNT_NAMES,
-  SALES_ACCOUNT_TYPE,
-  VAT_ACCOUNT_TYPE,
   assertReceiptOnOrAfterInvoice,
   assertVoidAllowed,
   decimalToFils,
@@ -287,6 +285,7 @@ export function getInvoice(companyId: string, id: string) {
 }
 
 export async function invoiceFormOptions(companyId: string) {
+  await ensureAccountingDefaults(prisma, companyId);
   const [customers, payments, parent] = await Promise.all([
     prisma.customer.findMany({
       where: { companyId, isActive: true },
@@ -295,12 +294,7 @@ export async function invoiceFormOptions(companyId: string) {
     }),
     listPaymentAccounts(prisma, companyId),
     prisma.ledgerAccount.findFirst({
-      where: {
-        companyId,
-        isActive: true,
-        parentId: null,
-        name: { equals: INVOICE_ACCOUNT_NAMES.receivable, mode: 'insensitive' },
-      },
+      where: { companyId, systemKey: 'accounts_receivable' },
       select: { id: true },
     }),
   ]);
@@ -444,10 +438,25 @@ export async function deleteProforma(companyId: string, id: string) {
   }
 }
 
-async function namedAccount(tx: Tx, companyId: string, name: string) {
-  return tx.ledgerAccount.findMany({
-    where: { companyId, isActive: true, name: { equals: name, mode: 'insensitive' } },
-    include: { accountType: true, _count: { select: { children: true } } },
+function postingFacts(row: {
+  isActive: boolean;
+  parentId: string | null;
+  accountType: { increaseSide: PostingSideFacts['increaseSide']; statementGroup: { reportsOn: PostingSideFacts['reportsOn']; normalSide: PostingSideFacts['normalSide'] } };
+} | null): PostingSideFacts | null {
+  if (!row) return null;
+  return {
+    isActive: row.isActive,
+    isRoot: row.parentId == null,
+    increaseSide: row.accountType.increaseSide,
+    reportsOn: row.accountType.statementGroup.reportsOn,
+    normalSide: row.accountType.statementGroup.normalSide,
+  };
+}
+
+async function accountForPosting(tx: Tx, companyId: string, systemKey: 'sales' | 'vat') {
+  return tx.ledgerAccount.findFirst({
+    where: { companyId, systemKey },
+    include: { accountType: { include: { statementGroup: true } } },
   });
 }
 
@@ -459,20 +468,18 @@ async function chosenReceivable(tx: Tx, companyId: string, customerId: string, r
 }
 
 async function requireSalesAccount(tx: Tx, companyId: string) {
-  const rows = await namedAccount(tx, companyId, INVOICE_ACCOUNT_NAMES.sales);
-  const income = rows.find((row) => row.accountType.name === SALES_ACCOUNT_TYPE);
-  const problem = salesAccountProblem({ exists: rows.length > 0, income: Boolean(income) });
-  if (problem || !income) throw new SalesError(problem ?? 'The Sales account is missing on the chart. Add it before converting this invoice.');
-  return income.id;
+  const row = await accountForPosting(tx, companyId, 'sales');
+  const problem = salesAccountProblem(postingFacts(row));
+  if (problem || !row) throw new SalesError(problem ?? 'The Sales account is missing on the chart. Add it before converting this invoice.');
+  return row.id;
 }
 
 async function requireVatAccount(tx: Tx, companyId: string, vatFils: number) {
   if (vatFils <= 0) return null;
-  const rows = await namedAccount(tx, companyId, INVOICE_ACCOUNT_NAMES.vat);
-  const liability = rows.find((row) => row.accountType.name === VAT_ACCOUNT_TYPE);
-  const problem = vatAccountProblem(true, { exists: rows.length > 0, liability: Boolean(liability) });
-  if (problem || !liability) throw new SalesError(problem ?? 'The VAT account is missing on the chart. Add it before converting this invoice.');
-  return liability.id;
+  const row = await accountForPosting(tx, companyId, 'vat');
+  const problem = vatAccountProblem(true, postingFacts(row));
+  if (problem || !row) throw new SalesError(problem ?? 'The VAT account is missing on the chart. Add it before converting this invoice.');
+  return row.id;
 }
 
 async function assertCashAccount(tx: Tx, companyId: string, paymentAccountId: string) {
@@ -517,6 +524,7 @@ type IssueBooksInput = {
 
 async function postInvoiceBooks(tx: Tx, input: IssueBooksInput) {
   if (input.subtotalFils <= 0) throw new SalesError('The invoice total must be greater than zero.');
+  await ensureAccountingDefaults(tx, input.companyId);
   const salesAccountId = await requireSalesAccount(tx, input.companyId);
   const vatAccountId = await requireVatAccount(tx, input.companyId, input.vatFils);
   const receivableAccountId = await chosenReceivable(

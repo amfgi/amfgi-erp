@@ -53,6 +53,7 @@ export {
   useGetStockDashboardStatsQuery,
   MATERIAL_PAGE_SIZE_OPTIONS,
   useGetMaterialByIdQuery,
+  useGetMaterialLedgerChoicesQuery,
   useLazyGetMaterialByIdQuery,
   useCreateMaterialMutation,
   useUpdateMaterialMutation,

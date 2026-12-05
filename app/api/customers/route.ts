@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
 import { prisma } from '@/lib/db/prisma';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 import { serializeCustomerWithContacts, syncCustomerContacts } from '@/lib/partyContacts';
@@ -180,6 +181,7 @@ export async function POST(req: Request) {
     const contactPersonFallback = p.contactPerson?.trim() || null;
     const phoneFallback = p.phone?.trim() || null;
     const customer = await prisma.$transaction(async (tx) => {
+      await ensureAccountingDefaults(tx, companyId);
       const created = await tx.customer.create({
         data: {
           companyId,

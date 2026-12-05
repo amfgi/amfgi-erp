@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { decimalToNumber, decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { applyMaterialWarehouseDelta } from '@/lib/warehouses/stockWarehouses';
 import type { BulkImportResult } from '@/lib/import-export/types';
+import { fillMaterialLedgersUntilDone } from '@/lib/accounting/materialLedgers';
 
 export const MATERIAL_BULK_IMPORT_MAX_ROWS = 50;
 
@@ -332,6 +333,7 @@ export async function runMaterialBulkImport(
         await createMaterialRow(tx, ctx, companyId, row);
       }
     });
+    await fillMaterialLedgersUntilDone(companyId);
     created = newRows.length;
   }
 

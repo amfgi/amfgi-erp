@@ -65,6 +65,12 @@ export interface Material {
   assemblyOverheadPercent?: number;
   assemblyUseDynamicCost?: boolean;
   isActive: boolean;
+  incomeAccountId?: string | null;
+  cogsAccountId?: string | null;
+  incomeAccountName?: string | null;
+  cogsAccountName?: string | null;
+  incomeAccountProblem?: string | null;
+  cogsAccountProblem?: string | null;
   createdAt?: string | Date;
   updatedAt?: string | Date;
   materialUoms?: MaterialUomDto[];
@@ -188,6 +194,11 @@ export const materialsApi = appApi.injectEndpoints({
       query: (id) => `/materials/${id}`,
       transformResponse: (r: { data: Material }) => normalizeMaterial(r.data),
       providesTags: (result, error, id) => [{ type: 'Material', id }],
+    }),
+
+    getMaterialLedgerChoices: builder.query<{ income: Array<{ id: string; label: string }>; cost: Array<{ id: string; label: string }> }, void>({
+      query: () => '/materials/ledger-accounts',
+      transformResponse: (r: { data: { income: Array<{ id: string; label: string }>; cost: Array<{ id: string; label: string }> } }) => r.data,
     }),
 
     createMaterial: builder.mutation<Material, Partial<Material>>({
@@ -453,6 +464,7 @@ export const {
   useGetMaterialsForExportQuery,
   useGetStockDashboardStatsQuery,
   useGetMaterialByIdQuery,
+  useGetMaterialLedgerChoicesQuery,
   useLazyGetMaterialByIdQuery,
   useCreateMaterialMutation,
   useUpdateMaterialMutation,

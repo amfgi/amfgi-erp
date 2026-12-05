@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
 import { prisma } from '@/lib/db/prisma';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 import { applyPartialPartyFieldsToUpdate, partyListPartyFieldsSchema } from '@/lib/partyListRecordPayload';
@@ -92,6 +93,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     if (!existing) return errorResponse('Customer not found', 404);
 
     const updated = await prisma.$transaction(async (tx) => {
+      await ensureAccountingDefaults(tx, companyId);
       const customer = await tx.customer.update({
         where: { id },
         data: updateData,

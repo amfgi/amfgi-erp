@@ -1,203 +1,208 @@
-import type { AccountNormalSide, FinancialStatementSection, Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import { randomUUID } from 'crypto';
-import { INVENTORY_ACCOUNT_NAME, shouldInsertInventoryAccount } from '@/lib/sales/invoicePosting';
+import {
+  planChartSeed,
+  POSTING_TYPE_KEYS,
+  PROTECTED_ACCOUNT_KEYS,
+  type ChartGroupKey,
+  type ChartTypeKey,
+  type SeedAction,
+} from '@/lib/accounting/rules';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
-export const DEFAULT_STATEMENT_GROUPS: Array<{
-  name: string;
-  normalSide: AccountNormalSide;
-  reportsOn: FinancialStatementSection;
-  sortOrder: number;
-}> = [
-  { name: 'Asset', normalSide: 'DEBIT', reportsOn: 'BALANCE_SHEET', sortOrder: 10 },
-  { name: 'Liability', normalSide: 'CREDIT', reportsOn: 'BALANCE_SHEET', sortOrder: 20 },
-  { name: 'Equity', normalSide: 'CREDIT', reportsOn: 'BALANCE_SHEET', sortOrder: 30 },
-  { name: 'Income', normalSide: 'CREDIT', reportsOn: 'PROFIT_AND_LOSS', sortOrder: 40 },
-  { name: 'Cost of Goods Sold', normalSide: 'DEBIT', reportsOn: 'PROFIT_AND_LOSS', sortOrder: 50 },
-  { name: 'Expense', normalSide: 'DEBIT', reportsOn: 'PROFIT_AND_LOSS', sortOrder: 60 },
-];
+function isRootClient(db: Db): db is PrismaClient {
+  return typeof (db as PrismaClient).$transaction === 'function';
+}
 
-export const DEFAULT_ACCOUNT_TYPES: Array<{
-  name: string;
-  statementGroupName: string;
-  increaseSide: AccountNormalSide;
-  sortOrder: number;
-}> = [
-  { name: 'Bank', statementGroupName: 'Asset', increaseSide: 'DEBIT', sortOrder: 10 },
-  { name: 'Accounts Receivable', statementGroupName: 'Asset', increaseSide: 'DEBIT', sortOrder: 20 },
-  { name: 'Other Current Asset', statementGroupName: 'Asset', increaseSide: 'DEBIT', sortOrder: 30 },
-  { name: 'Fixed Asset', statementGroupName: 'Asset', increaseSide: 'DEBIT', sortOrder: 40 },
-  { name: 'Other Asset', statementGroupName: 'Asset', increaseSide: 'DEBIT', sortOrder: 50 },
-  { name: 'Accounts Payable', statementGroupName: 'Liability', increaseSide: 'CREDIT', sortOrder: 60 },
-  { name: 'Credit Card', statementGroupName: 'Liability', increaseSide: 'CREDIT', sortOrder: 70 },
-  { name: 'Other Current Liability', statementGroupName: 'Liability', increaseSide: 'CREDIT', sortOrder: 80 },
-  { name: 'Long Term Liability', statementGroupName: 'Liability', increaseSide: 'CREDIT', sortOrder: 90 },
-  { name: 'Loan', statementGroupName: 'Liability', increaseSide: 'CREDIT', sortOrder: 100 },
-  { name: 'Equity', statementGroupName: 'Equity', increaseSide: 'CREDIT', sortOrder: 110 },
-  { name: 'Income', statementGroupName: 'Income', increaseSide: 'CREDIT', sortOrder: 120 },
-  { name: 'Other Income', statementGroupName: 'Income', increaseSide: 'CREDIT', sortOrder: 130 },
-  { name: 'Cost of Goods Sold', statementGroupName: 'Cost of Goods Sold', increaseSide: 'DEBIT', sortOrder: 140 },
-  { name: 'Expense', statementGroupName: 'Expense', increaseSide: 'DEBIT', sortOrder: 150 },
-  { name: 'Other Expense', statementGroupName: 'Expense', increaseSide: 'DEBIT', sortOrder: 160 },
-];
+function isUniqueConflict(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+}
 
-const STARTER_ACCOUNTS: Array<{ typeName: string; accountName: string }> = [
-  { typeName: 'Bank', accountName: 'Bank' },
-  { typeName: 'Accounts Receivable', accountName: 'Accounts Receivable' },
-  { typeName: 'Accounts Payable', accountName: 'Accounts Payable' },
-  { typeName: 'Other Current Liability', accountName: 'VAT' },
-  { typeName: 'Equity', accountName: "Owner's capital" },
-  { typeName: 'Income', accountName: 'Sales' },
-  { typeName: 'Cost of Goods Sold', accountName: 'Cost of Goods Sold' },
-  { typeName: 'Expense', accountName: 'Salaries' },
-];
+async function versionOf(db: Db, companyId: string): Promise<number> {
+  const company = await db.company.findUnique({
+    where: { id: companyId },
+    select: { accountingDefaultsVersion: true },
+  });
+  return company?.accountingDefaultsVersion ?? 0;
+}
 
-/** Inserts editable starter groups, types, and chart only when that company list is still empty. */
-export async function ensureAccountingDefaults(db: Db, companyId: string): Promise<void> {
-  const groupCount = await db.ledgerStatementGroup.count({ where: { companyId } });
-  if (groupCount === 0) {
-    await db.ledgerStatementGroup.createMany({
-      data: DEFAULT_STATEMENT_GROUPS.map((row) => ({
-        id: randomUUID(),
-        companyId,
-        name: row.name,
-        normalSide: row.normalSide,
-        reportsOn: row.reportsOn,
-        sortOrder: row.sortOrder,
-      })),
+async function protectedChartReady(db: Db, companyId: string): Promise<boolean> {
+  const [types, accounts] = await Promise.all([
+    db.ledgerAccountType.findMany({
+      where: { companyId, systemKey: { in: [...POSTING_TYPE_KEYS] } },
+      select: { systemKey: true },
+    }),
+    db.ledgerAccount.findMany({
+      where: { companyId, systemKey: { in: [...PROTECTED_ACCOUNT_KEYS] } },
+      select: { systemKey: true },
+    }),
+  ]);
+  const typeKeys = new Set(types.map((row) => row.systemKey));
+  const accountKeys = new Set(accounts.map((row) => row.systemKey));
+  return POSTING_TYPE_KEYS.every((key) => typeKeys.has(key))
+    && PROTECTED_ACCOUNT_KEYS.every((key) => accountKeys.has(key));
+}
+
+async function applySeed(db: Prisma.TransactionClient, companyId: string, actions: SeedAction[]): Promise<void> {
+  const groupIds = new Map<ChartGroupKey, string>();
+  const typeIds = new Map<ChartTypeKey, string>();
+  const [groups, types] = await Promise.all([
+    db.ledgerStatementGroup.findMany({ where: { companyId }, select: { id: true, systemKey: true } }),
+    db.ledgerAccountType.findMany({ where: { companyId }, select: { id: true, systemKey: true } }),
+  ]);
+  for (const row of groups) {
+    if (row.systemKey) groupIds.set(row.systemKey as ChartGroupKey, row.id);
+  }
+  for (const row of types) {
+    if (row.systemKey) typeIds.set(row.systemKey as ChartTypeKey, row.id);
+  }
+
+  for (const action of actions) {
+    try {
+      if (action.kind === 'attach-group') {
+        await db.ledgerStatementGroup.update({
+          where: { id: action.id },
+          data: { systemKey: action.systemKey },
+        });
+        groupIds.set(action.systemKey, action.id);
+      } else if (action.kind === 'insert-group') {
+        const id = randomUUID();
+        await db.ledgerStatementGroup.create({
+          data: {
+            id,
+            companyId,
+            name: action.name,
+            normalSide: action.normalSide,
+            reportsOn: action.reportsOn,
+            sortOrder: action.sortOrder,
+            systemKey: action.systemKey,
+          },
+        });
+        groupIds.set(action.systemKey, id);
+      } else if (action.kind === 'attach-type') {
+        await db.ledgerAccountType.update({
+          where: { id: action.id },
+          data: { systemKey: action.systemKey },
+        });
+        typeIds.set(action.systemKey, action.id);
+      } else if (action.kind === 'insert-type') {
+        const statementGroupId = groupIds.get(action.groupKey);
+        if (!statementGroupId) continue;
+        const id = randomUUID();
+        await db.ledgerAccountType.create({
+          data: {
+            id,
+            companyId,
+            statementGroupId,
+            name: action.name,
+            increaseSide: action.increaseSide,
+            sortOrder: action.sortOrder,
+            isActive: true,
+            systemKey: action.systemKey,
+          },
+        });
+        typeIds.set(action.systemKey, id);
+      } else if (action.kind === 'attach-account') {
+        await db.ledgerAccount.update({
+          where: { id: action.id },
+          data: { systemKey: action.systemKey },
+        });
+      } else if (action.kind === 'insert-account') {
+        const accountTypeId = typeIds.get(action.typeKey);
+        if (!accountTypeId) continue;
+        await db.ledgerAccount.create({
+          data: {
+            id: randomUUID(),
+            companyId,
+            accountTypeId,
+            name: action.name,
+            isActive: true,
+            systemKey: action.systemKey,
+          },
+        });
+      }
+    } catch (error) {
+      if (!isUniqueConflict(error)) throw error;
+      await rememberKey(db, companyId, action, groupIds, typeIds);
+    }
+  }
+}
+
+async function rememberKey(
+  db: Prisma.TransactionClient,
+  companyId: string,
+  action: SeedAction,
+  groupIds: Map<ChartGroupKey, string>,
+  typeIds: Map<ChartTypeKey, string>,
+): Promise<void> {
+  if (action.kind === 'attach-group' || action.kind === 'insert-group') {
+    const row = await db.ledgerStatementGroup.findFirst({
+      where: { companyId, systemKey: action.systemKey },
+      select: { id: true },
+    });
+    if (row) groupIds.set(action.systemKey, row.id);
+  } else if (action.kind === 'attach-type' || action.kind === 'insert-type') {
+    const row = await db.ledgerAccountType.findFirst({
+      where: { companyId, systemKey: action.systemKey },
+      select: { id: true },
+    });
+    if (row) typeIds.set(action.systemKey, row.id);
+  }
+}
+
+async function seedAccountingChart(db: Prisma.TransactionClient, companyId: string): Promise<void> {
+  const version = await versionOf(db, companyId);
+  if (version >= 1 && await protectedChartReady(db, companyId)) return;
+  await db.$queryRaw`SELECT id FROM "Company" WHERE id = ${companyId} FOR UPDATE`;
+  const lockedVersion = await versionOf(db, companyId);
+  if (lockedVersion >= 1 && await protectedChartReady(db, companyId)) return;
+
+  const [groups, types, accounts] = await Promise.all([
+    db.ledgerStatementGroup.findMany({
+      where: { companyId },
+      select: { id: true, name: true, systemKey: true },
+    }),
+    db.ledgerAccountType.findMany({
+      where: { companyId },
+      select: { id: true, name: true, systemKey: true, statementGroupId: true },
+    }),
+    db.ledgerAccount.findMany({
+      where: { companyId },
+      select: {
+        id: true,
+        name: true,
+        systemKey: true,
+        parentId: true,
+        accountTypeId: true,
+        customerId: true,
+        supplierId: true,
+        isActive: true,
+      },
+    }),
+  ]);
+  const actions = planChartSeed({
+    groups,
+    types,
+    accounts,
+    scope: lockedVersion >= 1 ? 'protected' : 'all',
+  });
+  await applySeed(db, companyId, actions);
+  if (lockedVersion < 1) {
+    await db.company.update({
+      where: { id: companyId },
+      data: { accountingDefaultsVersion: 1 },
     });
   }
+}
 
-  const typeCount = await db.ledgerAccountType.count({ where: { companyId } });
-  if (typeCount > 0) {
-    await ensureInventoryAccount(db, companyId);
-    await ensurePettyCashAccount(db, companyId);
-    await ensureNamedAccount(db, companyId, GOODS_BILLED_NOT_RECEIVED_NAME, INVENTORY_TYPE_NAME);
-    await ensureNamedAccount(db, companyId, GOODS_RECEIVED_NOT_BILLED_NAME, OTHER_CURRENT_LIABILITY_TYPE_NAME);
+/** Fills the default chart once. Later calls only restore protected keys and never rewrite existing rows. */
+export async function ensureAccountingDefaults(db: Db, companyId: string): Promise<void> {
+  const version = await versionOf(db, companyId);
+  if (version >= 1 && await protectedChartReady(db, companyId)) return;
+  if (isRootClient(db)) {
+    await db.$transaction((tx) => seedAccountingChart(tx, companyId));
     return;
   }
-
-  const groups = await db.ledgerStatementGroup.findMany({
-    where: { companyId },
-    select: { id: true, name: true },
-  });
-  const groupIdByName = new Map(groups.map((row) => [row.name, row.id]));
-
-  await db.ledgerAccountType.createMany({
-    data: DEFAULT_ACCOUNT_TYPES.flatMap((row) => {
-      const statementGroupId = groupIdByName.get(row.statementGroupName);
-      if (!statementGroupId) return [];
-      return [{
-        id: randomUUID(),
-        companyId,
-        statementGroupId,
-        name: row.name,
-        increaseSide: row.increaseSide,
-        sortOrder: row.sortOrder,
-        isActive: true,
-      }];
-    }),
-  });
-
-  const types = await db.ledgerAccountType.findMany({
-    where: { companyId },
-    select: { id: true, name: true },
-  });
-  const typeIdByName = new Map(types.map((row) => [row.name, row.id]));
-
-  await db.ledgerAccount.createMany({
-    data: STARTER_ACCOUNTS.flatMap((row) => {
-      const accountTypeId = typeIdByName.get(row.typeName);
-      if (!accountTypeId) return [];
-      return [{
-        id: randomUUID(),
-        companyId,
-        accountTypeId,
-        name: row.accountName,
-        isActive: true,
-      }];
-    }),
-  });
-  await ensureInventoryAccount(db, companyId);
-  await ensurePettyCashAccount(db, companyId);
-  await ensureNamedAccount(db, companyId, GOODS_BILLED_NOT_RECEIVED_NAME, INVENTORY_TYPE_NAME);
-  await ensureNamedAccount(db, companyId, GOODS_RECEIVED_NOT_BILLED_NAME, OTHER_CURRENT_LIABILITY_TYPE_NAME);
-}
-
-const INVENTORY_TYPE_NAME = 'Other Current Asset';
-const OTHER_CURRENT_LIABILITY_TYPE_NAME = 'Other Current Liability';
-const PETTY_CASH_ACCOUNT_NAME = 'Petty cash';
-export const GOODS_BILLED_NOT_RECEIVED_NAME = 'Goods billed not received';
-export const GOODS_RECEIVED_NOT_BILLED_NAME = 'Goods received not billed';
-
-/** Adds Inventory under Other Current Asset when that name is missing. Does not change any other account. */
-export async function ensureInventoryAccount(db: Db, companyId: string): Promise<void> {
-  const existing = await db.ledgerAccount.findFirst({
-    where: { companyId, name: { equals: INVENTORY_ACCOUNT_NAME, mode: 'insensitive' } },
-    select: { name: true },
-  });
-  if (!shouldInsertInventoryAccount(existing ? [existing.name] : [])) return;
-
-  const type = await db.ledgerAccountType.findFirst({
-    where: { companyId, name: INVENTORY_TYPE_NAME },
-    select: { id: true },
-  });
-  if (!type) return;
-
-  await db.ledgerAccount.create({
-    data: {
-      id: randomUUID(),
-      companyId,
-      accountTypeId: type.id,
-      name: INVENTORY_ACCOUNT_NAME,
-      isActive: true,
-    },
-  });
-}
-
-/** Adds one named account when that name is missing. Does not change any other account. */
-async function ensureNamedAccount(db: Db, companyId: string, name: string, typeName: string): Promise<void> {
-  const existing = await db.ledgerAccount.findFirst({
-    where: { companyId, name: { equals: name, mode: 'insensitive' } },
-    select: { id: true },
-  });
-  if (existing) return;
-  const type = await db.ledgerAccountType.findFirst({
-    where: { companyId, name: typeName },
-    select: { id: true },
-  });
-  if (!type) return;
-  await db.ledgerAccount.create({
-    data: {
-      id: randomUUID(),
-      companyId,
-      accountTypeId: type.id,
-      name,
-      isActive: true,
-    },
-  });
-}
-
-/** Adds Petty cash under Other Current Asset when that name is missing. Does not change any other account. */
-export async function ensurePettyCashAccount(db: Db, companyId: string): Promise<void> {
-  const existing = await db.ledgerAccount.findFirst({
-    where: { companyId, name: { equals: PETTY_CASH_ACCOUNT_NAME, mode: 'insensitive' } },
-    select: { id: true },
-  });
-  if (existing) return;
-  const type = await db.ledgerAccountType.findFirst({
-    where: { companyId, name: INVENTORY_TYPE_NAME },
-    select: { id: true },
-  });
-  if (!type) return;
-  await db.ledgerAccount.create({
-    data: {
-      id: randomUUID(),
-      companyId,
-      accountTypeId: type.id,
-      name: PETTY_CASH_ACCOUNT_NAME,
-      isActive: true,
-    },
-  });
+  await seedAccountingChart(db, companyId);
 }

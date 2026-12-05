@@ -20,6 +20,7 @@ export async function POST(req: Request) {
       name: String(body.name ?? ''),
       statementGroupId: String(body.statementGroupId ?? ''),
       increaseSide: String(body.increaseSide ?? ''),
+      isActive: typeof body.isActive === 'boolean' ? body.isActive : true,
       confirmContra: body.confirmContra === true,
     });
     return successResponse(created, 201);

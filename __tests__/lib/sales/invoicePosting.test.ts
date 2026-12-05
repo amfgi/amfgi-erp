@@ -184,11 +184,18 @@ describe('sales invoice journals', () => {
     expect(customerLedgerNameClash(null, 'customer-1')).toBe(true);
     expect(customerLedgerNameClash('other', 'customer-1')).toBe(true);
     expect(customerLedgerNameClash('customer-1', 'customer-1')).toBe(false);
-    expect(salesAccountProblem({ exists: false, income: false })).toMatch(/Sales account is missing/);
-    expect(salesAccountProblem({ exists: true, income: false })).toMatch(/Income account/);
-    expect(salesAccountProblem({ exists: true, income: true })).toBeNull();
-    expect(vatAccountProblem(false, { exists: false, liability: false })).toBeNull();
-    expect(vatAccountProblem(true, { exists: false, liability: false })).toMatch(/VAT account is missing/);
+    const creditIncome = {
+      isActive: true,
+      isRoot: true,
+      increaseSide: 'CREDIT' as const,
+      reportsOn: 'PROFIT_AND_LOSS' as const,
+      normalSide: 'CREDIT' as const,
+    };
+    expect(salesAccountProblem(null)).toMatch(/Sales account is missing/);
+    expect(salesAccountProblem({ ...creditIncome, increaseSide: 'DEBIT' })).toMatch(/increase on credit/);
+    expect(salesAccountProblem(creditIncome)).toBeNull();
+    expect(vatAccountProblem(false, null)).toBeNull();
+    expect(vatAccountProblem(true, null)).toMatch(/VAT account is missing/);
     expect(() => assertReceiptOnOrAfterInvoice('2026-12-03', '2026-12-02')).toThrow(/cannot be earlier/);
     expect(() => assertReceiptOnOrAfterInvoice('2026-12-03', '2026-12-03')).not.toThrow();
     expect(CUSTOMER_LEDGER_CHOICE).toBe('customer');
