@@ -16,7 +16,10 @@ import {
   filterCompanyHolidaysForEmployee,
   type EmployeeHolidayProfile,
 } from '@/lib/hr/payroll/holidayEmployeeEligibility';
-import { resolveHolidayOtSettingsForEmployee } from '@/lib/hr/payroll/holidayPayTypeLinks';
+import {
+  employeeReceivesCompanyHoliday,
+  resolveHolidayOtSettingsForEmployee,
+} from '@/lib/hr/payroll/holidayPayTypeLinks';
 import { resolveHolidayPayTypeConfigForEmployee } from '@/lib/hr/payroll/resolveHolidayPayStructure';
 import { isAnnualLeaveCode } from '@/lib/hr/leaveTypes';
 import { resolveLeavePayPercentForDay } from '@/lib/hr/payroll/resolveLeavePayForDay';
@@ -265,7 +268,10 @@ async function buildMergedPayLinesForEmployee(
   lines = mergeApprovedLeaveIntoPayLines(lines, approvedLeaveDays, defaultBasicHours);
 
   const companyHolidays = await fetchCompanyHolidaysForPayroll(prisma, companyId, month);
-  const eligibleHolidays = filterCompanyHolidaysForEmployee(companyHolidays, employeeHolidayProfile);
+  const eligibleHolidays = filterCompanyHolidaysForEmployee(
+    companyHolidays,
+    employeeHolidayProfile
+  ).filter((holiday) => employeeReceivesCompanyHoliday(holiday.payTypeIds, employeePayTypeId));
   lines = mergeCompanyHolidaysIntoPayLines(lines, eligibleHolidays, defaultBasicHours);
 
   const holidayPayTypeIds = [

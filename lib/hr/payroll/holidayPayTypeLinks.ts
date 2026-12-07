@@ -10,6 +10,18 @@ export type HolidayPayTypeLinkInput = {
   holidayOtPercent?: number | null;
 };
 
+/** True when this employee should receive the holiday.
+ * An empty pay-type list means every structure. A non-empty list is an allow-list.
+ */
+export function employeeReceivesCompanyHoliday(
+  payTypeIds: string[],
+  employeePayTypeId: string | null
+): boolean {
+  if (payTypeIds.length === 0) return true;
+  if (!employeePayTypeId) return false;
+  return payTypeIds.includes(employeePayTypeId);
+}
+
 export function normalizeHolidayPayTypeLinkInput(
   link: HolidayPayTypeLinkInput
 ): HolidayPayTypeLink {
