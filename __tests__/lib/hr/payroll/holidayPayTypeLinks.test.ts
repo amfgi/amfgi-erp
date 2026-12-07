@@ -1,7 +1,25 @@
 import {
+  employeeReceivesCompanyHoliday,
   normalizeHolidayPayTypeLinkInput,
   resolveHolidayOtSettingsForEmployee,
 } from '@/lib/hr/payroll/holidayPayTypeLinks';
+
+describe('employeeReceivesCompanyHoliday', () => {
+  it('includes every structure when no salary structures are checked', () => {
+    expect(employeeReceivesCompanyHoliday([], 'pt-daily')).toBe(true);
+    expect(employeeReceivesCompanyHoliday([], 'pt-office')).toBe(true);
+  });
+
+  it('includes only the checked salary structure', () => {
+    expect(employeeReceivesCompanyHoliday(['pt-office'], 'pt-office')).toBe(true);
+    expect(employeeReceivesCompanyHoliday(['pt-office'], 'pt-daily')).toBe(false);
+  });
+
+  it('excludes an employee with no pay type when structures are checked', () => {
+    expect(employeeReceivesCompanyHoliday(['pt-office'], null)).toBe(false);
+    expect(employeeReceivesCompanyHoliday([], null)).toBe(true);
+  });
+});
 
 describe('holidayPayTypeLinks', () => {
   const links = [

@@ -290,14 +290,15 @@ function HolidayFormModal({
             <h3 className="text-sm font-semibold text-foreground">Salary structure rules</h3>
             <span className="text-xs text-muted-foreground">
               {selectedCount === 0
-                ? 'No overrides — employees use their default structure'
+                ? 'None checked — every structure uses its own holiday defaults'
                 : `${selectedCount} structure(s) selected`}
             </span>
           </div>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Select which salary structures receive this holiday&apos;s pay rules. For each selected
-            structure, choose whether worked hours earn OT on top of holiday pay and set an optional
-            holiday OT percentage.
+            Check the salary structures that are paid for this holiday. If none are checked, every
+            structure uses its own holiday defaults. If any are checked, only those structures are
+            paid for the holiday. For each selected structure, choose whether worked hours earn OT
+            on top of holiday pay and set an optional holiday OT percentage.
           </p>
           {payTypes.length === 0 ? (
             <p className="text-xs text-muted-foreground">No salary structures available.</p>
