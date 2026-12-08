@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
+import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
 
 export type VisaRow = {
   id: string;
@@ -124,14 +125,7 @@ export function monthBounds(month: string) {
 
 export function formatDate(value: string | null | undefined) {
   if (!value) return '-';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '-';
-  return date.toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'Asia/Dubai',
-  });
+  return formatCalendarDate(value) || '-';
 }
 
 export function daysUntilExpiry(iso: string | null | undefined): number | null {

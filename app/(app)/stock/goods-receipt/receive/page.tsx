@@ -31,6 +31,7 @@ import {
   defaultDisplayUnitCost,
 } from '@/lib/stock/uomLineDisplay';
 import { cn } from '@/lib/utils';
+import { formatDate } from '@/lib/utils/formatters';
 
 interface LineItem {
   id: string;
@@ -50,11 +51,10 @@ const MIN_VISIBLE_ROWS = 5;
 const MIN_EMPTY_ROWS = 3;
 
 function formatReceiptDate(value: Date | string | null | undefined) {
-  if (!value) return '';
-  return new Date(value).toLocaleDateString();
+  return formatDate(value);
 }
 
-function CancelledReceiptView({ entry }: { entry: ReceiptEntry }) {
+function ReceiptReadOnlyView({ entry, showCancelled }: { entry: ReceiptEntry; showCancelled: boolean }) {
   const billAmount = entry.billAmount ?? entry.totalValue;
 
   return (
@@ -73,14 +73,16 @@ function CancelledReceiptView({ entry }: { entry: ReceiptEntry }) {
         </Link>
       </header>
 
-      <Alert>
-        <AlertTitle>Receipt cancelled</AlertTitle>
-        <AlertDescription>
-          This receipt was cancelled
-          {entry.cancelledAt ? ` on ${formatReceiptDate(entry.cancelledAt)}` : ''} and can no longer be edited.
-          {entry.cancellationReason ? ` Reason: ${entry.cancellationReason}` : ''}
-        </AlertDescription>
-      </Alert>
+      {showCancelled ? (
+        <Alert>
+          <AlertTitle>Receipt cancelled</AlertTitle>
+          <AlertDescription>
+            This receipt was cancelled
+            {entry.cancelledAt ? ` on ${formatReceiptDate(entry.cancelledAt)}` : ''} and can no longer be edited.
+            {entry.cancellationReason ? ` Reason: ${entry.cancellationReason}` : ''}
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
       <div className="grid gap-3 text-sm sm:grid-cols-3">
         <div className="rounded-xl border border-border bg-muted/40 px-4 py-3">
@@ -121,9 +123,11 @@ function CancelledReceiptView({ entry }: { entry: ReceiptEntry }) {
               </div>
               <div className="text-left sm:text-right">
                 <p className="font-mono text-sm font-semibold text-foreground">
-                  {material.quantityReceived} {material.unit}
+                  {material.displayQuantity ?? material.quantityReceived} {material.displayUnit || material.unit}
                 </p>
-                <p className="mt-1 text-xs text-muted-foreground">AED {material.unitCost.toFixed(2)} / unit</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  AED {(material.displayUnitCost ?? material.unitCost).toFixed(2)} / {material.displayUnit || material.unit}
+                </p>
               </div>
             </div>
             <div className="mt-3 flex items-center justify-between border-t border-border pt-3 text-xs">
@@ -827,10 +831,13 @@ function ReceiptEditor({
 export default function ReceiveStockPage() {
   const searchParams = useSearchParams();
 
-  const editReceiptNumber = searchParams.get('edit');
+  const viewReceiptNumber = searchParams.get('view')?.trim() || '';
+  const editReceiptNumber = viewReceiptNumber ? '' : searchParams.get('edit')?.trim() || '';
+  const loadedReceiptNumber = viewReceiptNumber || editReceiptNumber;
+  const isViewMode = Boolean(viewReceiptNumber);
   const isEditMode = Boolean(editReceiptNumber);
-  const { data: receiptEntry, isLoading } = useGetReceiptEntryQuery(editReceiptNumber ?? '', {
-    skip: !isEditMode || !editReceiptNumber,
+  const { data: receiptEntry, isLoading } = useGetReceiptEntryQuery(loadedReceiptNumber, {
+    skip: !loadedReceiptNumber,
   });
 
   const initialLines = useMemo<LineItem[]>(() => {
@@ -853,7 +860,7 @@ export default function ReceiveStockPage() {
     });
   }, [receiptEntry]);
 
-  if (isEditMode && isLoading) {
+  if ((isViewMode || isEditMode) && isLoading) {
     return (
       <div className="flex w-full min-w-0 flex-col gap-5">
         <p className="text-sm text-muted-foreground">Loading receipt…</p>
@@ -861,7 +868,7 @@ export default function ReceiveStockPage() {
     );
   }
 
-  if (isEditMode && editReceiptNumber && !receiptEntry) {
+  if ((isViewMode || isEditMode) && loadedReceiptNumber && !receiptEntry) {
     return (
       <div className="flex w-full min-w-0 flex-col gap-5">
         <Alert variant="destructive">
@@ -874,8 +881,12 @@ export default function ReceiveStockPage() {
     );
   }
 
+  if (isViewMode && receiptEntry) {
+    return <ReceiptReadOnlyView entry={receiptEntry} showCancelled={receiptEntry.status === 'cancelled'} />;
+  }
+
   if (isEditMode && receiptEntry?.status === 'cancelled') {
-    return <CancelledReceiptView entry={receiptEntry} />;
+    return <ReceiptReadOnlyView entry={receiptEntry} showCancelled />;
   }
 
   const hasConsumedLines =

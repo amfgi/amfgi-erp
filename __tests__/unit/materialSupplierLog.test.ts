@@ -171,6 +171,22 @@ describe('buildMaterialSupplierLog', () => {
     expect(older?.supplies.map((supply) => supply.receiptNumber)).toEqual(['GR-EARLY']);
   });
 
+  it('shows the typed purchase price and its unit when the receipt stored them', () => {
+    const [supplier] = buildMaterialSupplierLog([
+      batch({
+        id: 'drum',
+        receiptNumber: 'GR-DRUM',
+        unitCost: 6 / 190,
+        displayUnitCost: 6,
+        displayUnit: 'drum',
+      }),
+    ]);
+
+    expect(supplier.lastPrice).toBe(6);
+    expect(supplier.lastUnit).toBe('drum');
+    expect(supplier.supplies[0].unit).toBe('drum');
+  });
+
   it('keeps adjusted receipts and orders suppliers by the latest receipt date', () => {
     const suppliers = buildMaterialSupplierLog([
       batch({

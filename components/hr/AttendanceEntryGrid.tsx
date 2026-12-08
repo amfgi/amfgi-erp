@@ -11,6 +11,7 @@ import {
   useLineGridKeyboardNav,
 } from '@/lib/stock/lineGridKeyboardNav';
 import { Badge } from '@/components/ui/shadcn/badge';
+import { formatWeekdayDate } from '@/lib/utils/formatters';
 import {
   defaultUnpaidLeaveTypeId,
   isDraftNonWorking,
@@ -156,15 +157,7 @@ export const ATTENDANCE_DAY_SHEET_GRID_PREFERENCE_KEY = 'hr-attendance-create-li
 export const ATTENDANCE_EMPLOYEE_MONTH_GRID_PREFERENCE_KEY = 'hr-attendance-employee-month-line-grid';
 
 function formatDateCellLabel(ymd: string): string {
-  try {
-    return new Date(`${ymd}T12:00:00`).toLocaleDateString('en-GB', {
-      weekday: 'short',
-      day: '2-digit',
-      month: 'short',
-    });
-  } catch {
-    return ymd;
-  }
+  return formatWeekdayDate(ymd) || ymd;
 }
 
 function resolveDraftRowKey(

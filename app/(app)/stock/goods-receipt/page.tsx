@@ -13,6 +13,7 @@ import { Badge } from '@/components/ui/Badge';
 import toast from 'react-hot-toast';
 import { DEFAULT_LIST_PAGE_SIZE } from '@/lib/pagination/serverList';
 import { cn } from '@/lib/utils';
+import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
 import type { Column } from '@/components/ui/DataTable';
 import type { ContextMenuOption } from '@/components/ui/ContextMenu';
 import { useGlobalContextMenu } from '@/providers/ContextMenuProvider';
@@ -37,7 +38,7 @@ function formatMoney(value: number, currencyCode: string) {
 }
 
 function formatDate(value: Date | string) {
-  return new Date(value).toLocaleDateString();
+  return formatCalendarDate(value);
 }
 
 function extractErrorMessage(error: unknown, fallback: string) {

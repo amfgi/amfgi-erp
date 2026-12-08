@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/shadcn/input';
 import Modal from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/skeleton/TableSkeleton';
 import { resolveDefaultHrCompanyId, writeHrPreferredCompanyId } from '@/lib/hr/hrCompanyPreference';
+import { formatWeekdayDate } from '@/lib/utils/formatters';
 import { cn } from '@/lib/utils';
 import { useGetHrSchedulesForMonthQuery } from '@/store/api/endpoints/hr';
 
@@ -75,16 +76,7 @@ function scheduleListHref(input: { month?: string; companyId: string; workDate?:
 }
 
 function formatDateLabel(ymd: string) {
-  try {
-    return new Date(`${ymd.slice(0, 10)}T00:00:00`).toLocaleDateString('en-GB', {
-      weekday: 'short',
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-    });
-  } catch {
-    return ymd;
-  }
+  return formatWeekdayDate(ymd.slice(0, 10)) || ymd;
 }
 
 function formatMonthLabel(monthYmd: string) {

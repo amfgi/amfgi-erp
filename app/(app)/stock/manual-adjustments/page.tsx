@@ -4,6 +4,7 @@ import * as XLSX from 'xlsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
+import { formatDateTime as formatCalendarDateTime } from '@/lib/utils/formatters';
 import { Badge } from '@/components/ui/Badge';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Button } from '@/components/ui/shadcn/button';
@@ -46,7 +47,7 @@ function createLine(): AdjustmentLineDraft {
 }
 
 function formatDateTime(value: string) {
-  return new Date(value).toLocaleString();
+  return formatCalendarDateTime(value);
 }
 
 function formatEvidenceType(value: string | null | undefined) {

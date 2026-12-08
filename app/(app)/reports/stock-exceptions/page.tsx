@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
+import { formatDateTime as formatCalendarDateTime } from '@/lib/utils/formatters';
 
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Badge } from '@/components/ui/shadcn/badge';
@@ -20,7 +21,7 @@ import {
 } from '@/store/hooks';
 
 function formatDateTime(value: string) {
-  return new Date(value).toLocaleString();
+  return formatCalendarDateTime(value);
 }
 
 function formatApprovalType(value: 'DISPATCH_OVERRIDE' | 'RECEIPT_ADJUSTMENT' | 'RECEIPT_CANCELLATION' | 'RECEIPT_LINE_CORRECTION' | 'MANUAL_STOCK_ADJUSTMENT') {

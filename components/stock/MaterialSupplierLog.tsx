@@ -11,12 +11,13 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/shadcn/table';
+import { formatDate } from '@/lib/utils/formatters';
 import { useGetMaterialSupplierLogQuery, type SupplierLogSupplier } from '@/store/hooks';
 
 const VISIBLE_SUPPLIER_COUNT = 5;
 
 function formatSupplyDate(value: string) {
-  return new Date(value).toLocaleDateString();
+  return formatDate(value);
 }
 
 function formatSupplyPrice(currencyCode: string, price: number, unit: string) {
@@ -79,7 +80,7 @@ export function MaterialSupplierLog({
               <span className="text-sm font-medium text-foreground">{supplier.supplierName}</span>
               <span className="text-xs text-muted-foreground sm:text-sm">{formatSupplyDate(supplier.lastSuppliedAt)}</span>
               <span className="text-sm text-foreground">
-                {formatSupplyPrice(currencyCode, supplier.lastPrice, unit)}
+                {formatSupplyPrice(currencyCode, supplier.lastPrice, supplier.lastUnit || unit)}
               </span>
             </button>
           ))}
@@ -124,11 +125,11 @@ export function MaterialSupplierLog({
                         {formatSupplyDate(supply.receivedDate)}
                       </TableCell>
                       <TableCell className="whitespace-nowrap tabular-nums">
-                        {formatSupplyPrice(currencyCode, supply.price, unit)}
+                        {formatSupplyPrice(currencyCode, supply.price, supply.unit || unit)}
                       </TableCell>
                       <TableCell>
                         <Link
-                          href={`/stock/goods-receipt/receive?edit=${encodeURIComponent(supply.receiptNumber)}`}
+                          href={`/stock/goods-receipt/receive?view=${encodeURIComponent(supply.receiptNumber)}`}
                           className="font-medium text-primary underline underline-offset-2"
                         >
                           {supply.receiptNumber}

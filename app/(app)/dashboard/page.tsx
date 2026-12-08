@@ -23,6 +23,7 @@ import { Skeleton } from '@/components/ui/shadcn/skeleton';
 import { StatCardSkeleton } from '@/components/ui/skeleton/StatCardSkeleton';
 import { EMPLOYEE_PORTAL_HOME, isEmployeeSelfServiceUser } from '@/lib/auth/selfService';
 import { cn } from '@/lib/utils';
+import { formatDate } from '@/lib/utils/formatters';
 import {
   useGetHrAttendanceOverviewQuery,
   useGetHrEmployeesPageQuery,
@@ -76,27 +77,13 @@ function toDateYmd(value: string | Date) {
 }
 
 function formatShortDay(value: string | Date) {
-  const ymd = toDateYmd(value);
-  try {
-    return new Date(`${ymd}T00:00:00`).toLocaleDateString('en-GB', {
-      day: 'numeric',
-      month: 'short',
-    });
-  } catch {
-    return ymd;
-  }
+  if (value instanceof Date) return formatDate(value) || toDateYmd(value);
+  const ymd = String(value).slice(0, 10);
+  return formatDate(ymd) || ymd;
 }
 
 function formatDateLabel(ymd: string) {
-  try {
-    return new Date(`${ymd}T00:00:00`).toLocaleDateString('en-GB', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-    });
-  } catch {
-    return ymd;
-  }
+  return formatDate(ymd) || ymd;
 }
 
 function employeeDisplayName(fullName: string, preferredName: string | null) {
@@ -392,7 +379,7 @@ function DashboardContent({
           primary: row.referenceNumber || row.referenceId,
           secondary: row.reason,
           meta: row.decidedAt
-            ? `Approved ${new Date(row.decidedAt).toLocaleDateString()} by ${row.decidedByName || 'Unknown'}`
+            ? `Approved ${formatDate(row.decidedAt)} by ${row.decidedByName || 'Unknown'}`
             : `Approved by ${row.decidedByName || 'Unknown'}`,
           href: row.referenceNumber
             ? `/stock/goods-receipt/receive?edit=${encodeURIComponent(row.referenceNumber)}`

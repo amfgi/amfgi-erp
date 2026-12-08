@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
+import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
 
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Badge } from '@/components/ui/shadcn/badge';
@@ -63,9 +64,7 @@ function compactNumber(value: number) {
 
 function formatDate(value?: string | Date | null) {
   if (!value) return 'Not set';
-  const parsed = typeof value === 'string' ? new Date(value) : value;
-  if (Number.isNaN(parsed.getTime())) return 'Not set';
-  return parsed.toLocaleDateString();
+  return formatCalendarDate(value) || 'Not set';
 }
 
 function InfoField({ label, value, className }: { label: string; value: string; className?: string }) {

@@ -1568,6 +1568,8 @@ model PriceLog {
   billId        String?
   notes         String?     @db.Text
   timestamp     DateTime    @default(now())
+  enteredPrice  Decimal?    @db.Decimal(18, 4)
+  enteredUnit   String?
 
   @@index([companyId, materialId, timestamp])
 }

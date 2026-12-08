@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { ArrowRight, BookmarkPlus, Check, ChevronDown, Download, FilePenLine, Files, PackageCheck, Save, ScrollText, X } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { formatDateTime } from '@/lib/utils/formatters';
 
 import FileInput from '@/components/ui/FileInput';
 import { Button } from '@/components/ui/shadcn/button';
@@ -152,7 +153,7 @@ function SalesWorkLogDialog({ id, onClose }: { id: string; onClose: () => void }
             <li key={entry.id} className="border-b border-border pb-3 text-sm last:border-0">
               <p className="font-medium text-foreground">{entry.label}</p>
               <p className="text-muted-foreground">
-                {entry.actor.name} · {new Date(entry.createdAt).toLocaleString()}
+                {entry.actor.name} · {formatDateTime(entry.createdAt)}
               </p>
               {entry.detail ? <p className="text-muted-foreground">{entry.detail}</p> : null}
             </li>

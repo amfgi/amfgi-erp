@@ -12,6 +12,7 @@ import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
 import Spinner from '@/components/ui/Spinner';
 import { DEFAULT_LIST_PAGE_SIZE, LIST_PAGE_SIZE_OPTIONS } from '@/lib/pagination/serverList';
 import { cn } from '@/lib/utils';
+import { formatDate } from '@/lib/utils/formatters';
 import { useGlobalContextMenu } from '@/providers/ContextMenuProvider';
 import { useGetJobsPageQuery } from '@/store/hooks';
 import type { Job } from '@/store/api/endpoints/jobs';
@@ -275,7 +276,7 @@ export default function StockJobBudgetPage() {
                                 </span>
                               </div>
                               <span className="text-xs text-muted-foreground">
-                                {new Date(snapshot.postingDate).toLocaleDateString()}
+                                {formatDate(snapshot.postingDate)}
                               </span>
                             </div>
                           ) : (

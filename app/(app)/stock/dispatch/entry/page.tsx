@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/shadcn/badge';
 import SearchSelect from '@/components/ui/SearchSelect';
 import DispatchLineGrid from '@/components/stock/DispatchLineGrid';
 import { cn } from '@/lib/utils';
+import { formatDateTime } from '@/lib/utils/formatters';
 import toast from 'react-hot-toast';
 import {
   useGetMaterialsQuery,
@@ -211,7 +212,7 @@ function stripOverrideReason(notesText: string) {
 
 function formatDispatchRevisionTime(iso: string) {
   try {
-    return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    return formatDateTime(iso);
   } catch {
     return iso;
   }
