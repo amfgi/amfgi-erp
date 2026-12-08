@@ -8,6 +8,7 @@ import toast from 'react-hot-toast';
 
 import HrCompanySearchSelect, { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
 import { resolveDefaultHrCompanyId, writeHrPreferredCompanyId } from '@/lib/hr/hrCompanyPreference';
+import { formatWeekdayDate } from '@/lib/utils/formatters';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Badge } from '@/components/ui/shadcn/badge';
 import { Button } from '@/components/ui/shadcn/button';
@@ -43,17 +44,9 @@ function toDateYmd(value: string | Date) {
 }
 
 function formatDateLabel(value: string | Date) {
-  const ymd = toDateYmd(value);
-  try {
-    return new Date(`${ymd}T00:00:00`).toLocaleDateString('en-GB', {
-      weekday: 'short',
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-    });
-  } catch {
-    return ymd;
-  }
+  if (value instanceof Date) return formatWeekdayDate(value) || toDateYmd(value);
+  const ymd = String(value).slice(0, 10);
+  return formatWeekdayDate(ymd) || ymd;
 }
 
 function scheduleListHref(workDateYmd: string, companyId: string) {

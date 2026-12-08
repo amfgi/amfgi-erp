@@ -7,6 +7,7 @@ import toast from 'react-hot-toast';
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
 import { formatExtraFileSize } from '@/lib/hr/employeeExtraFiles';
+import { formatDate } from '@/lib/utils/formatters';
 import { readApiJson } from '@/lib/utils/readApiResponse';
 
 type ExtraFileRow = {
@@ -171,7 +172,7 @@ export default function EmployeeExtraFiles({ employeeId, canView, canCreate, can
                     {file.extension}
                   </td>
                   <td className="border-t border-white/5 px-4 py-3 text-xs text-slate-400">
-                    {new Date(file.createdAt).toLocaleDateString()}
+                    {formatDate(file.createdAt)}
                   </td>
                   <td className="border-t border-white/5 px-4 py-3">
                     <div className="flex flex-wrap gap-2">

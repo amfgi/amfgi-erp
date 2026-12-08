@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/shadcn/button';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
 import { Select } from '@/components/ui/shadcn/select';
+import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
 import { useGetSupplierTraceabilityQuery } from '@/store/hooks';
 import { cn } from '@/lib/utils';
 
@@ -28,8 +29,7 @@ function formatMoney(value: number) {
 
 function formatDate(value: string | null) {
   if (!value) return '-';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '-' : date.toLocaleDateString('en-GB');
+  return formatCalendarDate(value) || '-';
 }
 
 function SummaryTile({

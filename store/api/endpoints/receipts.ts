@@ -22,6 +22,8 @@ export interface ReceiptMaterial {
   displayQuantity?: number;
   /** Unit cost as entered on the receipt form (per purchase UOM). */
   displayUnitCost?: number;
+  /** Purchase unit name typed on the receipt. */
+  displayUnit?: string;
 }
 
 export interface ReceiptEntry {

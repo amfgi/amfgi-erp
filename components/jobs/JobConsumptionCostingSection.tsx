@@ -6,6 +6,7 @@ import { useSingleFlight } from '@/hooks/useSingleFlight';
 import { Button } from '@/components/ui/shadcn/button';
 import Spinner from '@/components/ui/Spinner';
 import toast from 'react-hot-toast';
+import { formatDate, formatDateTime } from '@/lib/utils/formatters';
 import { useCalculateJobCostEngineMutation, useGetJobsQuery } from '@/store/hooks';
 
 interface ConsumptionTxn {
@@ -97,12 +98,7 @@ function dispatchDateKey(value: string) {
 }
 
 function formatDispatchDate(key: string) {
-  const [year, month, day] = key.split('-').map(Number);
-  return new Date(year, (month || 1) - 1, day || 1).toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: '2-digit',
-  });
+  return formatDate(key) || key;
 }
 
 function dateColumnHeading(key: string) {
@@ -370,7 +366,7 @@ export default function JobConsumptionCostingSection({
     const sheetRows: Array<Array<string | number>> = [
       ['Budget vs Consumption Report'],
       ['Job Number', data.job.jobNumber, 'Customer', data.job.customer ?? '', 'Method', costingMethod],
-      ['Description', data.job.description, 'Generated', new Date().toLocaleString()],
+      ['Description', data.job.description, 'Generated', formatDateTime(new Date())],
       [],
       headers,
       ...body,
@@ -689,7 +685,7 @@ export default function JobConsumptionCostingSection({
             <p className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">No budget or consumption recorded yet.</p>
           )}
 
-          <p className="mt-6 text-center text-[11px] text-slate-400 dark:text-slate-600">Generated on {new Date().toLocaleString()}</p>
+          <p className="mt-6 text-center text-[11px] text-slate-400 dark:text-slate-600">Generated on {formatDateTime(new Date())}</p>
         </div>
       ) : null}
 

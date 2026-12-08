@@ -1,5 +1,9 @@
 import { Prisma } from '@prisma/client';
-import { decimalToNumberOrZero } from '@/lib/utils/decimal';
+import { decimalEqualsNullable, decimalToNumberOrZero } from '@/lib/utils/decimal';
+import { inventoryPriceFromReceiptLine } from '@/lib/stock/receiptInventoryPrice';
+import { resolveFactorToBase } from '@/lib/utils/materialUomDb';
+import { recalculateAssemblyAncestorsTx } from '@/lib/utils/materialAssembly';
+import { buildReceiptPriceLogNote, receiptNumberFromPriceLogNote } from '@/lib/utils/priceLogNotes';
 import {
   buildReceiptCorrectionNotes,
   buildReceiptCorrectionTransactionNote,
@@ -411,7 +415,43 @@ export async function applyReceiptLineCorrections(args: {
 
   const batches = await loadReceiptBatches(tx, companyId, receiptNumber, uniqueBatchIds);
   const batchById = new Map(batches.map((batch) => [batch.id, batch]));
-  const linePlans = lines.map((line) => {
+  const enteredByBatch = new Map<string, { enteredPrice: number | null; enteredUnit: string | null }>();
+  const pricedLines: ReceiptLineCorrectionInput[] = [];
+  for (const line of lines) {
+    const batch = batchById.get(line.batchId);
+    if (!batch) throw new Error('Receipt line not found');
+    const typedCost = line.displayUnitCost ?? line.unitCost;
+    if (typedCost == null || !Number.isFinite(typedCost)) {
+      pricedLines.push(line);
+      continue;
+    }
+    const lineMeta = parseReceiptLineMetadata(batch.meta);
+    const factor = await resolveFactorToBase(tx, batch.materialId, lineMeta.quantityUomId);
+    const priced = inventoryPriceFromReceiptLine({
+      unitCost: typedCost,
+      factorToBase: factor,
+    });
+    let enteredUnit: string | null = null;
+    if (priced?.enteredPrice != null && lineMeta.quantityUomId) {
+      const purchaseUom = await tx.materialUom.findUnique({
+        where: { id: lineMeta.quantityUomId },
+        select: { unit: { select: { name: true } } },
+      });
+      enteredUnit = purchaseUom?.unit.name ?? null;
+    }
+    enteredByBatch.set(line.batchId, {
+      enteredPrice: priced?.enteredPrice ?? null,
+      enteredUnit,
+    });
+    const previousBase = decimalToNumberOrZero(batch.unitCost);
+    const nextBase = priced?.currentPrice ?? typedCost;
+    pricedLines.push({
+      ...line,
+      unitCost: Math.abs(nextBase - previousBase) <= CORRECTION_TOLERANCE ? previousBase : nextBase,
+      displayUnitCost: typedCost,
+    });
+  }
+  const linePlans = pricedLines.map((line) => {
     const batch = batchById.get(line.batchId);
     if (!batch) throw new Error('Receipt line not found');
     return buildLinePlan(batch, line, receiptNumber);
@@ -542,6 +582,55 @@ export async function applyReceiptLineCorrections(args: {
         plan.stockDelta
       );
     }
+  }
+
+  const priceByMaterial = new Map<
+    string,
+    { nextBase: number; enteredPrice: number | null; enteredUnit: string | null }
+  >();
+  for (const plan of linePlans) {
+    if (Math.abs(plan.before.unitCost - plan.after.unitCost) <= CORRECTION_TOLERANCE) continue;
+    const entered = enteredByBatch.get(plan.batchId);
+    priceByMaterial.set(plan.materialId, {
+      nextBase: plan.after.unitCost,
+      enteredPrice: entered?.enteredPrice ?? null,
+      enteredUnit: entered?.enteredUnit ?? null,
+    });
+  }
+  const changedBy = decidedBy?.name || actor?.name || 'System';
+  for (const [materialId, change] of priceByMaterial) {
+    const latest = await tx.priceLog.findFirst({
+      where: { companyId, materialId },
+      orderBy: [{ timestamp: 'desc' }, { id: 'desc' }],
+      select: { notes: true },
+    });
+    if (receiptNumberFromPriceLogNote(latest?.notes) !== receiptNumber) continue;
+    const material = await tx.material.findUnique({
+      where: { id: materialId },
+      select: { unitCost: true },
+    });
+    if (!material) continue;
+    const previousPrice = decimalToNumberOrZero(material.unitCost);
+    if (decimalEqualsNullable(previousPrice, change.nextBase)) continue;
+    await tx.priceLog.create({
+      data: {
+        companyId,
+        materialId,
+        previousPrice,
+        currentPrice: change.nextBase,
+        source: 'bill',
+        changedBy,
+        notes: buildReceiptPriceLogNote(receiptNumber),
+        timestamp: new Date(),
+        enteredPrice: change.enteredPrice,
+        enteredUnit: change.enteredUnit,
+      },
+    });
+    await tx.material.update({
+      where: { id: materialId },
+      data: { unitCost: change.nextBase },
+    });
+    await recalculateAssemblyAncestorsTx(tx, companyId, materialId, changedBy);
   }
 
   if (approvalId) {

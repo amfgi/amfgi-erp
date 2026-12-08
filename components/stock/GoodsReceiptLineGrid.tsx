@@ -766,6 +766,11 @@ export default function GoodsReceiptLineGrid({
                                 className: 'h-full w-full [appearance:textfield] border-0 bg-transparent px-2 py-1.5 text-right text-sm text-foreground focus:outline-none focus:ring-0 disabled:cursor-not-allowed disabled:opacity-50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none',
                               }, { blockWheel: true })}
                             />
+                            {perBase ? (
+                              <span className="block px-2 pb-1 text-right text-[10px] text-muted-foreground">
+                                Base {perBase.toFixed(4)}
+                              </span>
+                            ) : null}
                           </div>
                         );
                       case 'total':
@@ -774,11 +779,6 @@ export default function GoodsReceiptLineGrid({
                             <span className="block font-mono text-sm font-medium text-foreground">
                               {total > 0 ? total.toFixed(2) : '—'}
                             </span>
-                            {perBase ? (
-                              <span className="mt-0.5 block text-[10px] text-muted-foreground">
-                                Base {perBase.toFixed(2)}
-                              </span>
-                            ) : null}
                           </div>
                         );
                       default:

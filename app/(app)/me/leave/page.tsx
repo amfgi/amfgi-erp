@@ -10,6 +10,7 @@ import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
 import { readApiJson } from '@/lib/utils/readApiResponse';
 import { cn } from '@/lib/utils';
+import { formatDate } from '@/lib/utils/formatters';
 
 type LeaveTypeOption = { id: string; name: string; code: string; isActive?: boolean };
 
@@ -360,7 +361,7 @@ export default function MeLeavePage() {
                 <p className="mt-2 rounded-lg bg-muted/50 p-2 text-muted-foreground">
                   HR response: {row.reviewNote}
                   {row.reviewedBy?.name ? ` · ${row.reviewedBy.name}` : ''}
-                  {row.reviewedAt ? ` · ${new Date(row.reviewedAt).toLocaleDateString()}` : ''}
+                  {row.reviewedAt ? ` · ${formatDate(row.reviewedAt)}` : ''}
                 </p>
               ) : null}
               {row.status === 'PENDING' ? (

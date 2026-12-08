@@ -6,6 +6,7 @@ import { useBreadcrumbLabel } from '@/components/layout/BreadcrumbLabel';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
+import { formatDateTime } from '@/lib/utils/formatters';
 import { useSingleFlight } from '@/hooks/useSingleFlight';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/shadcn/alert';
@@ -3030,7 +3031,7 @@ export function FormulaBuilderEditor({ formulaId }: { formulaId?: string }) {
                           v{version.versionNumber}
                         </span>
                         <span className="text-xs text-slate-500 dark:text-slate-400">
-                          {version.createdAt ? new Date(version.createdAt).toLocaleString() : 'Unknown time'}
+                          {version.createdAt ? formatDateTime(version.createdAt) : 'Unknown time'}
                         </span>
                       </div>
                       <p className="mt-2 text-sm font-semibold text-slate-900 dark:text-slate-100">{version.name}</p>

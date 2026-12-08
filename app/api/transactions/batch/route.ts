@@ -16,6 +16,7 @@ import {
   type TransactionBatchLinkInput,
 } from '@/lib/utils/transactionBatchLinks';
 import { resolveQuantityToBase, resolveFactorToBase } from '@/lib/utils/materialUomDb';
+import { inventoryPriceFromReceiptLine, type ReceiptInventoryPrice } from '@/lib/stock/receiptInventoryPrice';
 import { buildReceiptPriceLogNote } from '@/lib/utils/receiptPriceLogs';
 import {
   buildStockBatchReceiptHeaderMeta,
@@ -339,7 +340,7 @@ export async function POST(req: Request) {
     includeTax,
     taxAmount,
     warehouseId,
-    materialUpdates,
+    materialUpdates: _materialUpdates,
   } = parsed.data;
 
   // Permission check
@@ -382,7 +383,7 @@ export async function POST(req: Request) {
 
     const result = await prisma.$transaction(async (tx) => {
       const created: string[] = [];
-      const materialCostById = new Map<string, number>();
+      const materialCostById = new Map<string, ReceiptInventoryPrice>();
       let preservedSignedCopy:
         | {
             signedCopyUrl: string | null;
@@ -1086,9 +1087,18 @@ export async function POST(req: Request) {
         } else {
           // STOCK_IN: create batch and transaction (unitCost on line = per line UOM when quantityUomId set)
           let unitCostPerBase = decimalToNumber(line.unitCost) ?? decimalToNumberOrZero(mat.unitCost);
+          let purchaseFactor = 1;
+          let purchaseUnitName: string | null = null;
           if (line.quantityUomId && line.unitCost != null && line.unitCost > 0) {
-            const factor = await resolveFactorToBase(tx, line.materialId, line.quantityUomId);
-            unitCostPerBase = line.unitCost / factor;
+            purchaseFactor = await resolveFactorToBase(tx, line.materialId, line.quantityUomId);
+            unitCostPerBase = line.unitCost / purchaseFactor;
+            if (Math.abs(purchaseFactor - 1) > 1e-9) {
+              const purchaseUom = await tx.materialUom.findUnique({
+                where: { id: line.quantityUomId },
+                select: { unit: { select: { name: true } } },
+              });
+              purchaseUnitName = purchaseUom?.unit.name ?? null;
+            }
           }
           const batchData = createBatchData({
             materialId: line.materialId,
@@ -1142,8 +1152,13 @@ export async function POST(req: Request) {
           );
 
           // Capture unit cost updates (stored per base UOM) and apply once with price logging later.
-          if (line.unitCost !== undefined) {
-            materialCostById.set(line.materialId, unitCostPerBase);
+          const linePrice = inventoryPriceFromReceiptLine({
+            unitCost: decimalToNumber(line.unitCost),
+            factorToBase: purchaseFactor,
+            purchaseUnitName,
+          });
+          if (linePrice) {
+            materialCostById.set(line.materialId, linePrice);
           }
 
           // Create STOCK_IN transaction
@@ -1164,27 +1179,10 @@ export async function POST(req: Request) {
         }
       }
 
-      // Update material unit costs and create price logs.
-      // Priority: explicit materialUpdates payload. Fallback: unitCost provided on STOCK_IN lines.
-      const requestedMaterialCostUpdates = new Map<string, number>();
-      if (materialUpdates && materialUpdates.length > 0) {
-        for (const update of materialUpdates) {
-          let currentPrice = decimalToNumber(update.unitCost) ?? 0;
-          if (update.quantityUomId) {
-            const factor = await resolveFactorToBase(tx, update.materialId, update.quantityUomId);
-            currentPrice = update.unitCost / factor;
-          }
-          requestedMaterialCostUpdates.set(update.materialId, currentPrice);
-        }
-      }
-      for (const [materialId, currentPrice] of materialCostById) {
-        if (!requestedMaterialCostUpdates.has(materialId)) {
-          requestedMaterialCostUpdates.set(materialId, currentPrice);
-        }
-      }
-
-      if (requestedMaterialCostUpdates.size > 0) {
-        for (const [materialId, currentPrice] of requestedMaterialCostUpdates) {
+      // The receipt line unit cost is the only price source. materialUpdates cannot replace it.
+      if (materialCostById.size > 0) {
+        for (const [materialId, linePrice] of materialCostById) {
+          const currentPrice = linePrice.currentPrice;
           const material = await tx.material.findUnique({
             where: { id: materialId },
           });
@@ -1204,6 +1202,8 @@ export async function POST(req: Request) {
                   changedBy: session.user.name || session.user.email || session.user.id,
                   notes: buildReceiptPriceLogNote(receiptNumber || 'N/A'),
                   timestamp: new Date(),
+                  enteredPrice: linePrice.enteredPrice,
+                  enteredUnit: linePrice.enteredUnit,
                 },
               });
             }

@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 import FileInput from '@/components/ui/FileInput';
 import Modal from '@/components/ui/Modal';
 import SearchSelect from '@/components/ui/SearchSelect';
+import { formatDate, formatDateTime } from '@/lib/utils/formatters';
 import { receiptNumberFromPriceLogNote } from '@/lib/utils/priceLogNotes';
 import { MaterialSupplierLog } from '@/components/stock/MaterialSupplierLog';
 import toast from 'react-hot-toast';
@@ -130,6 +131,12 @@ function byNewestApplied<T extends { id: string; timestamp: string | Date }>(row
   });
 }
 
+function formatInventoryCost(currencyCode: string, unit: string, amount: number | string) {
+  const money = `${currencyCode} ${Number(amount).toFixed(4)}`;
+  const baseUnit = unit.trim();
+  return baseUnit ? `${money} / ${baseUnit}` : money;
+}
+
 function PriceHistoryNote({ notes }: { notes?: string | null }) {
   if (!notes) return null;
   const receiptNumber = receiptNumberFromPriceLogNote(notes);
@@ -140,7 +147,7 @@ function PriceHistoryNote({ notes }: { notes?: string | null }) {
     <p className="mt-2 text-xs italic text-muted-foreground">
       Updated via goods receipt:{' '}
       <Link
-        href={`/stock/goods-receipt/receive?edit=${encodeURIComponent(receiptNumber)}`}
+        href={`/stock/goods-receipt/receive?view=${encodeURIComponent(receiptNumber)}`}
         className="font-medium text-primary underline underline-offset-2"
       >
         {receiptNumber}
@@ -809,12 +816,12 @@ function MaterialEditor({
             label: 'Unit cost',
             value:
               resolvedUnitCostValue > 0 || unitCost || material?.unitCost !== undefined
-                ? `${currencyCode} ${resolvedUnitCostValue.toFixed(2)}`
+                ? `${currencyCode} ${resolvedUnitCostValue.toFixed(4)}`
                 : '-',
             note: useAssemblyDynamicCost
               ? 'Calculated from assembly components'
               : latestPriceLog
-                ? `Latest change ${new Date(latestPriceLog.timestamp).toLocaleDateString()}`
+                ? `Latest change ${formatDate(latestPriceLog.timestamp)}`
                 : 'Manual cost baseline',
           },
           {
@@ -1565,7 +1572,7 @@ function MaterialEditor({
                             <span className="text-sm font-medium text-emerald-700 dark:text-emerald-300">
                               {log.action === 'created' ? 'Created' : 'Updated'}
                             </span>
-                            <span className="text-xs text-muted-foreground">{new Date(log.timestamp).toLocaleString()}</span>
+                            <span className="text-xs text-muted-foreground">{formatDateTime(log.timestamp)}</span>
                           </div>
                           <p className="mt-1 text-xs text-muted-foreground">
                             Changed by <span className="text-foreground">{log.changedBy || 'System'}</span>
@@ -1598,11 +1605,17 @@ function MaterialEditor({
                             <span className="font-medium text-foreground">
                               {log.source === 'manual' ? 'Manual update' : 'Bill-linked'}
                             </span>
-                            <span className={log.currentPrice > log.previousPrice ? 'text-red-600 dark:text-red-300' : 'text-emerald-700 dark:text-emerald-300'}>
-                              {currencyCode} {log.previousPrice} → {currencyCode} {log.currentPrice}
+                            <span className={Number(log.currentPrice) > Number(log.previousPrice) ? 'text-red-600 dark:text-red-300' : 'text-emerald-700 dark:text-emerald-300'}>
+                              {formatInventoryCost(currencyCode, material?.unit || unit, log.previousPrice)} → {formatInventoryCost(currencyCode, material?.unit || unit, log.currentPrice)}
                             </span>
                           </div>
-                          <p className="mt-2 text-xs text-muted-foreground">{new Date(log.timestamp).toLocaleString()}</p>
+                          {log.enteredPrice != null && log.enteredPrice !== '' ? (
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              Entered {currencyCode} {Number(log.enteredPrice).toFixed(2)}
+                              {log.enteredUnit ? ` / ${log.enteredUnit}` : ''}
+                            </p>
+                          ) : null}
+                          <p className="mt-2 text-xs text-muted-foreground">{formatDateTime(log.timestamp)}</p>
                           <p className="mt-1 text-xs text-muted-foreground">
                             Changed by <span className="text-foreground">{log.changedBy || 'System'}</span>
                           </p>
@@ -1635,7 +1648,7 @@ function MaterialEditor({
                   label: 'Unit cost',
                   value:
                     resolvedUnitCostValue > 0 || unitCost || material?.unitCost !== undefined
-                      ? `${currencyCode} ${resolvedUnitCostValue.toFixed(2)}`
+                      ? `${currencyCode} ${resolvedUnitCostValue.toFixed(4)}`
                       : '-',
                 },
                 { label: 'Warehouse', value: warehouse || material?.warehouse || '-' },

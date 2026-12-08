@@ -12,6 +12,7 @@ import { canChangeJobSerial } from '@/lib/jobs/jobSerial';
 import { StatusBadge } from '@/components/ui/Badge';
 import Spinner from '@/components/ui/Spinner';
 import { cn } from '@/lib/utils';
+import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
 import QuotationDocumentLinks from '@/components/sales/QuotationDocumentLinks';
 import JobConsumptionCostingSection from '@/components/jobs/JobConsumptionCostingSection';
 import JobScopeFilter, { type JobScopeOption } from '@/components/jobs/JobScopeFilter';
@@ -65,9 +66,7 @@ type Customer = {
 
 function formatDate(value?: string | Date | null) {
   if (!value) return '-';
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return '-';
-  return parsed.toLocaleDateString('en-AE');
+  return formatCalendarDate(value) || '-';
 }
 
 function formatMoney(value?: number | string | null) {

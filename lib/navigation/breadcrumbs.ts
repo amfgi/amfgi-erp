@@ -1,3 +1,5 @@
+import { formatDate } from '@/lib/utils/formatters';
+
 export type BreadcrumbCrumb = {
   href: string;
   label: string;
@@ -136,9 +138,7 @@ const ROUTES: RouteDef[] = [
 const DATE_PARAMS = new Set(['workDate']);
 
 function formatDay(value: string) {
-  const date = new Date(`${value}T00:00:00`);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  return formatDate(value) || value;
 }
 
 function patternToRegExp(pattern: string) {
@@ -190,7 +190,7 @@ function labelFor(route: RouteDef, params: Record<string, string>, search: URLSe
   if (route.pattern.endsWith('/form')) {
     return search.get('id') ? 'Edit' : route.label;
   }
-  if (route.pattern === '/stock/goods-receipt/receive' && search.get('edit')) return 'Edit';
+  if (route.pattern === '/stock/goods-receipt/receive' && search.get('edit') && !search.get('view')) return 'Edit';
   for (const key of DATE_PARAMS) {
     if (params[key] && /^\d{4}-\d{2}-\d{2}$/.test(params[key])) return formatDay(params[key]);
   }

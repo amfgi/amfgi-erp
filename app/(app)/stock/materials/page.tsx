@@ -12,6 +12,7 @@ import BulkImportModal from '@/components/materials/BulkImportModal';
 import MaterialColumnUpdateModal from '@/components/materials/MaterialColumnUpdateModal';
 import MaterialQuickReportModal from '@/components/materials/MaterialQuickReportModal';
 import toast from 'react-hot-toast';
+import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
 import type { Column } from '@/components/ui/DataTable';
 import type { ContextMenuOption } from '@/components/ui/ContextMenu';
 import { useGlobalContextMenu } from '@/providers/ContextMenuProvider';
@@ -76,12 +77,8 @@ function formatCount(value: number) {
 }
 
 function formatDate(value?: string | Date) {
-  if (!value) {
-    return '-';
-  }
-
-  const date = value instanceof Date ? value : new Date(value);
-  return Number.isNaN(date.getTime()) ? '-' : date.toLocaleDateString();
+  if (!value) return '-';
+  return formatCalendarDate(value) || '-';
 }
 
 function formatBoolean(value: boolean) {
@@ -708,7 +705,7 @@ export default function MaterialsPage() {
                       </p>
                       <p>
                         <span className="text-muted-foreground">Date</span>{' '}
-                        {new Date(tx.date).toLocaleDateString()}
+                        {formatCalendarDate(tx.date)}
                       </p>
                     </div>
                   ))}

@@ -19,6 +19,8 @@ export interface PriceLog {
   billId?: string;
   notes?: string;
   timestamp: Date;
+  enteredPrice?: number | string | null;
+  enteredUnit?: string | null;
 }
 
 export interface SupplierLogSupply {
@@ -26,6 +28,7 @@ export interface SupplierLogSupply {
   warehouseName: string | null;
   receivedDate: string;
   price: number;
+  unit: string | null;
 }
 
 export interface SupplierLogSupplier {
@@ -33,6 +36,7 @@ export interface SupplierLogSupplier {
   supplierName: string;
   lastSuppliedAt: string;
   lastPrice: number;
+  lastUnit: string | null;
   supplies: SupplierLogSupply[];
 }
 

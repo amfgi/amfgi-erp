@@ -10,6 +10,8 @@ export type SupplierLogBatchInput = {
   warehouseId: string | null;
   warehouseName: string | null;
   unitCost: number;
+  displayUnitCost?: number | null;
+  displayUnit?: string | null;
   supplier: string | null;
   supplierId: string | null;
   supplierRefName: string | null;
@@ -23,6 +25,7 @@ export type SupplierLogSupply = {
   warehouseName: string | null;
   receivedDate: string;
   price: number;
+  unit: string | null;
 };
 
 export type SupplierLogSupplier = {
@@ -30,6 +33,7 @@ export type SupplierLogSupplier = {
   supplierName: string;
   lastSuppliedAt: string;
   lastPrice: number;
+  lastUnit: string | null;
   supplies: SupplierLogSupply[];
 };
 
@@ -39,6 +43,7 @@ type SupplyLine = {
   warehouseId: string | null;
   warehouseName: string | null;
   price: number;
+  unit: string | null;
   supplier: string | null;
   supplierId: string | null;
   supplierRefName: string | null;
@@ -90,7 +95,11 @@ function toLine(batch: SupplierLogBatchInput): SupplyLine | null {
     receiptNumber,
     warehouseId: blankToNull(batch.warehouseId),
     warehouseName: blankToNull(batch.warehouseName),
-    price: batch.unitCost,
+    price:
+      batch.displayUnitCost != null && Number.isFinite(batch.displayUnitCost)
+        ? batch.displayUnitCost
+        : batch.unitCost,
+    unit: blankToNull(batch.displayUnit),
     supplier,
     supplierId,
     supplierRefName: blankToNull(batch.supplierRefName),
@@ -144,6 +153,7 @@ function latestReceiptSupplies(lines: SupplyLine[]): SupplierLogSupply[] {
       warehouseName: line.warehouseName,
       receivedDate: line.receivedDate.toISOString(),
       price: line.price,
+      unit: line.unit,
     }));
 }
 
@@ -204,6 +214,7 @@ export function buildMaterialSupplierLog(
         supplierName: displayName(group),
         lastSuppliedAt: latest.receivedDate.toISOString(),
         lastPrice: latest.price,
+        lastUnit: latest.unit,
         supplies: latestReceiptSupplies(group.lines),
         sortLine: latest,
       };

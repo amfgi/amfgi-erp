@@ -4,6 +4,7 @@ import { parseBreakWindow } from '@/lib/hr/attendanceSheetModel';
 import { employeeSortLabel, sortEmployeesByName } from '@/lib/hr/employeeListQuery';
 import { dateFromYmd } from '@/lib/hr/workDate';
 import { formatScheduleTimeForPrint } from '@/lib/hr/scheduleTimeDisplay';
+import { formatDate } from '@/lib/utils/formatters';
 
 export type SignatureSheetLocationLabel = '' | 'WORK AT SITE' | 'ABSENT';
 
@@ -88,9 +89,7 @@ function employeeDisplayName(employee: EmployeeRow): string {
 }
 
 export function formatSignatureSheetDateLabel(workDateYmd: string): string {
-  const date = new Date(`${workDateYmd}T12:00:00`);
-  if (Number.isNaN(date.getTime())) return workDateYmd;
-  return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  return formatDate(workDateYmd) || workDateYmd;
 }
 
 function breakTimesForDisplay(breakWindow: string | null | undefined): { breakOut: string; breakIn: string } {

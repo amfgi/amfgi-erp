@@ -9,6 +9,7 @@ import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/sh
 import DataTable from '@/components/ui/DataTable';
 import type { Column } from '@/components/ui/DataTable';
 import { cn } from '@/lib/utils';
+import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
 import { DEFAULT_LIST_PAGE_SIZE } from '@/lib/pagination/serverList';
 import { useGetStockBatchesPageQuery, STOCK_BATCH_PAGE_SIZE_OPTIONS } from '@/store/hooks';
 import type { StockBatch } from '@/store/api/endpoints/stockBatches';
@@ -29,7 +30,7 @@ function formatQty(value: number) {
 
 function formatDate(value: string | null) {
   if (!value) return '-';
-  return new Date(value).toLocaleDateString();
+  return formatCalendarDate(value) || '-';
 }
 
 function ratio(value: number, total: number) {

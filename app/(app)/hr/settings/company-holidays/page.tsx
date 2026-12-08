@@ -10,6 +10,7 @@ import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/sh
 import { Input } from '@/components/ui/shadcn/input';
 import Modal from '@/components/ui/Modal';
 import { cn } from '@/lib/utils';
+import { formatWeekdayDate } from '@/lib/utils/formatters';
 import { formatHolidayCriteriaSummary } from '@/lib/hr/payroll/holidayEmployeeEligibility';
 import type { HolidayPayTypeLink } from '@/lib/hr/payroll/holidayPayTypeLinks';
 import {
@@ -68,16 +69,7 @@ const sectionClass = 'rounded-lg border border-border bg-muted/20 p-4 space-y-3'
 
 function formatHolidayDate(value: string): string {
   const ymd = value.slice(0, 10);
-  try {
-    return new Date(`${ymd}T00:00:00`).toLocaleDateString('en-GB', {
-      weekday: 'short',
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-    });
-  } catch {
-    return ymd;
-  }
+  return formatWeekdayDate(ymd) || ymd;
 }
 
 function buildPayTypeLinkForm(
