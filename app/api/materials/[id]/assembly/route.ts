@@ -1,7 +1,8 @@
 import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
-import { recalculateAssemblyUnitCostTx } from '@/lib/utils/materialAssembly';
+import { recalculateAssemblyAncestorsTx, recalculateAssemblyUnitCostTx } from '@/lib/utils/materialAssembly';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
+import { publishLiveUpdate } from '@/lib/live-updates/server';
 import { z } from 'zod';
 
 const UpdateAssemblySchema = z.object({
@@ -154,11 +155,19 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
 
       if (assembly.assemblyUseDynamicCost !== false) {
         await recalculateAssemblyUnitCostTx(tx, companyId, id, changedBy);
+        await recalculateAssemblyAncestorsTx(tx, companyId, id, changedBy);
       }
     });
   } catch (error: unknown) {
     return errorResponse(error instanceof Error ? error.message : 'Failed to save assembly components', 400);
   }
+
+  publishLiveUpdate({
+    companyId,
+    channel: 'stock',
+    entity: 'material',
+    action: 'updated',
+  });
 
   return successResponse({ saved: true });
 }

@@ -3,14 +3,14 @@ import { prisma } from '@/lib/db/prisma';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 import { serializeMaterialUoms } from '@/lib/utils/materialUom';
 import type { MaterialUomWithUnit } from '@/lib/utils/materialUom';
-import { decimalToNumber } from '@/lib/utils/decimal';
+import { decimalEqualsNullable, decimalToNumber, decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { resolveCategoryRef, resolveWarehouseRef } from '@/lib/materialMasterData';
 import {
   countMaterialBlockingLinks,
   permanentlyDeleteMaterial,
 } from '@/lib/materials/permanentlyDeleteMaterial';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
-import { recalculateAssemblyAncestorsTx } from '@/lib/utils/materialAssembly';
+import { isDynamicStockAssembly, recalculateAssemblyAncestorsTx } from '@/lib/utils/materialAssembly';
 import { z }                 from 'zod';
 
 const UpdateSchema = z.object({
@@ -143,6 +143,16 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   }
 
   const companyId = session.user.activeCompanyId;
+  const changedBy = session.user.name || session.user.email || session.user.id;
+  const nextStockType = parsed.data.stockType ?? existing.stockType;
+  const nextDynamicCost =
+    parsed.data.assemblyUseDynamicCost !== undefined
+      ? parsed.data.assemblyUseDynamicCost
+      : existing.assemblyUseDynamicCost;
+  const dynamicAssembly = isDynamicStockAssembly(nextStockType, nextDynamicCost);
+  const previousUnitCost = decimalToNumberOrZero(existing.unitCost);
+  const nextUnitCost =
+    parsed.data.unitCost !== undefined ? (decimalToNumber(parsed.data.unitCost) ?? null) : undefined;
 
   try {
     await prisma.$transaction(async (tx) => {
@@ -169,7 +179,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
           categoryId: categoryRef ? categoryRef.categoryId : undefined,
           warehouse: warehouseRef ? warehouseRef.warehouseName : undefined,
           warehouseId: warehouseRef ? warehouseRef.warehouseId : undefined,
-          unitCost: parsed.data.unitCost !== undefined ? decimalToNumber(parsed.data.unitCost) ?? null : undefined,
+          unitCost: dynamicAssembly ? undefined : nextUnitCost,
           reorderLevel: parsed.data.reorderLevel !== undefined ? decimalToNumber(parsed.data.reorderLevel) ?? null : undefined,
           netWeight:
             parsed.data.netWeight !== undefined ? decimalToNumber(parsed.data.netWeight) ?? null : undefined,
@@ -189,8 +199,25 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
         },
       });
 
-      if (parsed.data.unitCost !== undefined || parsed.data.assemblyOverheadPercent !== undefined) {
-        const changedBy = session.user.name || session.user.email || session.user.id;
+      if (
+        !dynamicAssembly &&
+        nextUnitCost !== undefined &&
+        nextUnitCost !== null &&
+        !decimalEqualsNullable(previousUnitCost, nextUnitCost)
+      ) {
+        await tx.priceLog.create({
+          data: {
+            companyId,
+            materialId: id,
+            previousPrice: previousUnitCost,
+            currentPrice: nextUnitCost,
+            source: 'manual',
+            changedBy,
+          },
+        });
+      }
+
+      if (!dynamicAssembly && (parsed.data.unitCost !== undefined || parsed.data.assemblyOverheadPercent !== undefined)) {
         await recalculateAssemblyAncestorsTx(tx, companyId, id, changedBy);
       }
 
@@ -246,12 +273,14 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   });
   if (!out) return errorResponse('Material not found', 404);
   const { materialUoms, ...rest } = out;
-  publishLiveUpdate({
-    companyId,
-    channel: 'stock',
-    entity: 'material',
-    action: 'updated',
-  });
+  if (!dynamicAssembly) {
+    publishLiveUpdate({
+      companyId,
+      channel: 'stock',
+      entity: 'material',
+      action: 'updated',
+    });
+  }
   return successResponse({
     ...rest,
     materialUoms: serializeMaterialUoms(materialUoms as MaterialUomWithUnit[]),

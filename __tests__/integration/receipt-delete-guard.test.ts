@@ -299,4 +299,104 @@ describe('Receipt delete guard', () => {
     });
     expect(Number(updatedMaterial.unitCost)).toBe(20);
   });
+
+  it('keeps the receipt price log when a newer change lands back on that price', async () => {
+    const warehouse = await prisma.warehouse.create({
+      data: {
+        companyId: ctx.amfgiCompany.id,
+        name: `REC-PRICE-KEEP-WH-${Date.now().toString(36).toUpperCase()}`,
+        isActive: true,
+      },
+    });
+
+    const material = await prisma.material.create({
+      data: {
+        companyId: ctx.amfgiCompany.id,
+        name: `Receipt Price Keep ${Date.now().toString(36)}`,
+        unit: 'pcs',
+        category: 'Test',
+        warehouse: warehouse.name,
+        warehouseId: warehouse.id,
+        stockType: 'Raw Material',
+        externalItemName: `REC-PRICE-KEEP-${Date.now().toString(36)}`,
+        currentStock: 4,
+        unitCost: 25,
+      },
+    });
+
+    await prisma.materialWarehouseStock.create({
+      data: {
+        companyId: ctx.amfgiCompany.id,
+        materialId: material.id,
+        warehouseId: warehouse.id,
+        currentStock: 4,
+      },
+    });
+
+    await prisma.stockBatch.create({
+      data: {
+        companyId: ctx.amfgiCompany.id,
+        materialId: material.id,
+        warehouseId: warehouse.id,
+        batchNumber: `REC-PRICE-KEEP-BATCH-${Date.now().toString(36).toUpperCase()}`,
+        receiptNumber: 'RCPT-PRICE-KEEP',
+        quantityReceived: 4,
+        quantityAvailable: 4,
+        unitCost: 25,
+        totalCost: 100,
+        supplier: 'Receipt Price Supplier',
+        receivedDate: new Date('2026-04-12T00:00:00.000Z'),
+      },
+    });
+
+    await prisma.priceLog.create({
+      data: {
+        companyId: ctx.amfgiCompany.id,
+        materialId: material.id,
+        previousPrice: 20,
+        currentPrice: 25,
+        source: 'bill',
+        changedBy: ctx.admin.email,
+        notes: 'Updated via goods receipt: RCPT-PRICE-KEEP',
+        timestamp: new Date('2026-04-12T08:00:00.000Z'),
+      },
+    });
+
+    await prisma.priceLog.create({
+      data: {
+        companyId: ctx.amfgiCompany.id,
+        materialId: material.id,
+        previousPrice: 30,
+        currentPrice: 25,
+        source: 'manual',
+        changedBy: ctx.admin.email,
+        notes: 'Later manual price',
+        timestamp: new Date('2026-04-13T08:00:00.000Z'),
+      },
+    });
+
+    const response = await deleteReceiptEntry(
+      new Request('http://localhost/api/materials/receipt-history-entries/RCPT-PRICE-KEEP', {
+        method: 'DELETE',
+      }),
+      { params: Promise.resolve({ receiptNumber: 'RCPT-PRICE-KEEP' }) }
+    );
+
+    expect(response.status).toBe(200);
+
+    const receiptLog = await prisma.priceLog.findFirst({
+      where: {
+        companyId: ctx.amfgiCompany.id,
+        materialId: material.id,
+        notes: 'Updated via goods receipt: RCPT-PRICE-KEEP',
+      },
+    });
+    expect(receiptLog).not.toBeNull();
+
+    const updatedMaterial = await prisma.material.findUniqueOrThrow({
+      where: { id: material.id },
+      select: { unitCost: true },
+    });
+    expect(Number(updatedMaterial.unitCost)).toBe(25);
+  });
 });
