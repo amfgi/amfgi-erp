@@ -11,6 +11,7 @@ const PaySchema = z.object({
   cashAccountId: z.string().optional(),
   bankAccountId: z.string().optional(),
   chequeNumber: z.string().optional(),
+  chequeDate: z.string().optional(),
 });
 
 export async function GET(
@@ -48,7 +49,8 @@ export async function POST(
       amount: parsed.data.amount,
       cashAccountId: parsed.data.cashAccountId,
       bankAccountId: parsed.data.bankAccountId,
-      chequeNumber: parsed.data.chequeNumber,
+      chequeNumber: parsed.data.method === 'CHEQUE' ? parsed.data.chequeNumber : undefined,
+      chequeDate: parsed.data.method === 'CHEQUE' ? parsed.data.chequeDate : undefined,
     }));
     return successResponse(result, 201);
   } catch (error) {

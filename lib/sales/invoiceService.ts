@@ -2,11 +2,14 @@ import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 
 import { AccountingError, insertSavedJournalTx, insertSavedReversalTx } from '@/lib/accounting/service';
+import { insertCustomerCheque, prepareCustomerCheque } from '@/lib/accounting/customerCheques';
 import { convertChoiceProblem, receivableLinksForCustomers, resolveReceivableForPosting } from '@/lib/customers/customerReceivable';
 import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
 import { filsToDecimalString, type PostingSideFacts } from '@/lib/accounting/rules';
 import { listPaymentAccounts } from '@/lib/accounting/supplierPayables';
 import { prisma } from '@/lib/db/prisma';
+import { documentDateProblem, EARLIER_OR_TODAY_MESSAGE } from '@/lib/documents/documentDateLimit';
+import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
 import { formatDocumentNumber, queryNumberKey, salesYearCode } from '@/lib/sales/format';
 import {
   assertReceiptOnOrAfterInvoice,
@@ -108,6 +111,12 @@ function dateInput(value: Date): string {
   const month = String(value.getUTCMonth() + 1).padStart(2, '0');
   const day = String(value.getUTCDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+function assertNotAfterToday(value: string) {
+  if (documentDateProblem(value, dubaiTodayYmd(), EARLIER_OR_TODAY_MESSAGE)) {
+    throw new SalesError(EARLIER_OR_TODAY_MESSAGE);
+  }
 }
 
 function parseUtcDate(value: string): Date {
@@ -318,6 +327,7 @@ export async function invoiceFormOptions(companyId: string) {
       };
     }),
     cashAccounts: payments.cashAccounts.map((account) => ({ id: account.id, label: account.label })),
+    bankAccounts: payments.bankAccounts.map((account) => ({ id: account.id, label: account.label })),
     receivableLedgers: children
       .filter((row) => isCustomerLedgerAccount({
         accountId: row.id,
@@ -334,6 +344,7 @@ export async function createProforma(input: ProformaInput) {
   if (notes.length > 4000) throw new SalesError('Notes are too long.');
   if (!input.customerId.trim()) throw new SalesError('Choose a customer.');
   const invoiceDate = parseUtcDate(input.invoiceDate);
+  assertNotAfterToday(input.invoiceDate);
   const { cleaned, subtotalFils, vatFils } = totalsFor(input.lines, input.includeVat);
   const customer = await prisma.customer.findFirst({
     where: { id: input.customerId, companyId: input.companyId },
@@ -376,6 +387,7 @@ export async function updateProforma(input: ProformaInput & { id: string }) {
   if (notes.length > 4000) throw new SalesError('Notes are too long.');
   if (!input.customerId.trim()) throw new SalesError('Choose a customer.');
   const invoiceDate = parseUtcDate(input.invoiceDate);
+  assertNotAfterToday(input.invoiceDate);
   const { cleaned, subtotalFils, vatFils } = totalsFor(input.lines, input.includeVat);
   const customer = await prisma.customer.findFirst({
     where: { id: input.customerId, companyId: input.companyId },
@@ -520,6 +532,10 @@ type IssueBooksInput = {
   entryDate: Date;
   receivableAccountId: string;
   paymentAccountId: string | null;
+  method: 'CASH' | 'CHEQUE';
+  bankAccountId: string | null;
+  chequeNumber: string | null;
+  chequeDate: string | null;
 };
 
 async function postInvoiceBooks(tx: Tx, input: IssueBooksInput) {
@@ -533,9 +549,19 @@ async function postInvoiceBooks(tx: Tx, input: IssueBooksInput) {
     input.customerId,
     input.receivableAccountId,
   );
-  const paymentAccountId = input.timing === 'now'
+  const paymentAccountId = input.timing === 'now' && input.method !== 'CHEQUE'
     ? await assertCashAccount(tx, input.companyId, input.paymentAccountId ?? '')
     : null;
+  const cheque = input.timing === 'now' && input.method === 'CHEQUE'
+    ? await prepareCustomerCheque(tx, {
+      companyId: input.companyId,
+      invoiceId: input.invoiceId,
+      bankAccountId: input.bankAccountId,
+      chequeNumber: input.chequeNumber,
+      chequeDate: input.chequeDate,
+    })
+    : null;
+  const receiptAccountId = cheque?.clearingAccountId ?? paymentAccountId;
   const number = await allocateInvoiceNumber(tx, input.companyId);
   const memo = `Invoice ${number.invoiceNumber}`;
   const journalEntryId = await insertSavedJournalTx(tx, {
@@ -554,15 +580,15 @@ async function postInvoiceBooks(tx: Tx, input: IssueBooksInput) {
     }),
   });
   let paymentJournalEntryId: string | null = null;
-  if (paymentAccountId) {
+  if (receiptAccountId) {
     paymentJournalEntryId = await insertSavedJournalTx(tx, {
       companyId: input.companyId,
       userId: input.userId,
       entryDate: input.entryDate,
-      idempotencyKey: invoiceReceiptKey(input.invoiceId),
+      idempotencyKey: cheque ? `sales-invoice-receipt:${cheque.id}` : invoiceReceiptKey(input.invoiceId),
       lines: receiptJournalLines({
         totalFils: input.subtotalFils + input.vatFils,
-        paymentAccountId,
+        paymentAccountId: receiptAccountId,
         receivableAccountId,
         memo,
         partyName: input.customerName,
@@ -573,7 +599,14 @@ async function postInvoiceBooks(tx: Tx, input: IssueBooksInput) {
     journalEntryId,
     paymentJournalEntryId ?? '',
   ]);
-  return { number, receivableAccountId, paymentAccountId, journalEntryId, paymentJournalEntryId };
+  return {
+    number,
+    receivableAccountId,
+    paymentAccountId: receiptAccountId,
+    journalEntryId,
+    paymentJournalEntryId,
+    cheque,
+  };
 }
 
 function readTiming(timing: string): 'later' | 'now' {
@@ -589,9 +622,14 @@ export async function convertProforma(input: {
   date: string;
   receivableAccountId: string;
   paymentAccountId: string | null;
+  method?: 'CASH' | 'CHEQUE' | null;
+  bankAccountId?: string | null;
+  chequeNumber?: string | null;
+  chequeDate?: string | null;
 }) {
   const timing = readTiming(input.timing);
   const entryDate = parseUtcDate(input.date);
+  assertNotAfterToday(input.date);
   try {
     await prisma.$transaction(async (tx) => {
       await lockInvoice(tx, input.companyId, input.id);
@@ -616,7 +654,11 @@ export async function convertProforma(input: {
         timing,
         entryDate,
         receivableAccountId: input.receivableAccountId,
-        paymentAccountId: input.paymentAccountId,
+        paymentAccountId: input.method === 'CHEQUE' ? null : input.paymentAccountId,
+        method: input.method === 'CHEQUE' ? 'CHEQUE' : 'CASH',
+        bankAccountId: input.method === 'CHEQUE' ? input.bankAccountId ?? null : null,
+        chequeNumber: input.method === 'CHEQUE' ? input.chequeNumber ?? null : null,
+        chequeDate: input.method === 'CHEQUE' ? input.chequeDate ?? null : null,
       });
       await tx.salesInvoice.update({
         where: { id: invoice.id },
@@ -633,6 +675,14 @@ export async function convertProforma(input: {
           issuedAt: new Date(),
         },
       });
+      if (posted.cheque) {
+        await insertCustomerCheque(tx, {
+          ...posted.cheque,
+          companyId: input.companyId,
+          invoiceId: invoice.id,
+          amountFils: decimalToFils(invoice.subtotal) + decimalToFils(invoice.vatAmount),
+        });
+      }
     });
   } catch (error) {
     asSalesError(error);
@@ -645,12 +695,17 @@ export async function issueInvoice(input: ProformaInput & {
   date: string;
   receivableAccountId: string;
   paymentAccountId: string | null;
+  method?: 'CASH' | 'CHEQUE' | null;
+  bankAccountId?: string | null;
+  chequeNumber?: string | null;
+  chequeDate?: string | null;
 }) {
   const timing = readTiming(input.timing);
   const notes = input.notes.trim();
   if (notes.length > 4000) throw new SalesError('Notes are too long.');
   if (!input.customerId.trim()) throw new SalesError('Choose a customer.');
   const entryDate = parseUtcDate(input.date);
+  assertNotAfterToday(input.date);
   const { cleaned, subtotalFils, vatFils } = totalsFor(input.lines, input.includeVat);
   const customer = await prisma.customer.findFirst({
     where: { id: input.customerId, companyId: input.companyId },
@@ -673,7 +728,11 @@ export async function issueInvoice(input: ProformaInput & {
         timing,
         entryDate,
         receivableAccountId: input.receivableAccountId,
-        paymentAccountId: input.paymentAccountId,
+        paymentAccountId: input.method === 'CHEQUE' ? null : input.paymentAccountId,
+        method: input.method === 'CHEQUE' ? 'CHEQUE' : 'CASH',
+        bankAccountId: input.method === 'CHEQUE' ? input.bankAccountId ?? null : null,
+        chequeNumber: input.method === 'CHEQUE' ? input.chequeNumber ?? null : null,
+        chequeDate: input.method === 'CHEQUE' ? input.chequeDate ?? null : null,
       });
       await tx.salesInvoice.create({
         data: {
@@ -700,6 +759,14 @@ export async function issueInvoice(input: ProformaInput & {
           lines: { create: lineRows(input.companyId, cleaned) },
         },
       });
+      if (posted.cheque) {
+        await insertCustomerCheque(tx, {
+          ...posted.cheque,
+          companyId: input.companyId,
+          invoiceId: id,
+          amountFils: subtotalFils + vatFils,
+        });
+      }
     });
   } catch (error) {
     asSalesError(error);
@@ -713,9 +780,14 @@ export async function receiveInvoicePayment(input: {
   userId: string;
   date: string;
   paymentAccountId: string;
+  method?: 'CASH' | 'CHEQUE' | null;
+  bankAccountId?: string | null;
+  chequeNumber?: string | null;
+  chequeDate?: string | null;
 }) {
   const entryDate = parseUtcDate(input.date);
   const dateKey = dateInput(entryDate);
+  const method = input.method === 'CHEQUE' ? 'CHEQUE' : 'CASH';
   try {
     await prisma.$transaction(async (tx) => {
       await lockInvoice(tx, input.companyId, input.id);
@@ -734,13 +806,24 @@ export async function receiveInvoicePayment(input: {
       } catch (error) {
         asSalesError(error);
       }
-      const paymentAccountId = await assertCashAccount(tx, input.companyId, input.paymentAccountId);
       const totalFils = decimalToFils(invoice.subtotal) + decimalToFils(invoice.vatAmount);
+      const cheque = method === 'CHEQUE'
+        ? await prepareCustomerCheque(tx, {
+          companyId: input.companyId,
+          invoiceId: invoice.id,
+          bankAccountId: input.bankAccountId,
+          chequeNumber: input.chequeNumber,
+          chequeDate: input.chequeDate,
+        })
+        : null;
+      const paymentAccountId = cheque
+        ? cheque.clearingAccountId
+        : await assertCashAccount(tx, input.companyId, input.paymentAccountId);
       const paymentJournalEntryId = await insertSavedJournalTx(tx, {
         companyId: input.companyId,
         userId: input.userId,
         entryDate,
-        idempotencyKey: invoiceReceiptKey(invoice.id),
+        idempotencyKey: cheque ? `sales-invoice-receipt:${cheque.id}` : invoiceReceiptKey(invoice.id),
         lines: receiptJournalLines({
           totalFils,
           paymentAccountId,
@@ -753,6 +836,14 @@ export async function receiveInvoicePayment(input: {
         where: { id: invoice.id },
         data: { paymentAccountId, paymentJournalEntryId },
       });
+      if (cheque) {
+        await insertCustomerCheque(tx, {
+          ...cheque,
+          companyId: input.companyId,
+          invoiceId: invoice.id,
+          amountFils: totalFils,
+        });
+      }
       await assertReceivableNotInCredit(tx, input.companyId, invoice.receivableAccountId, [
         invoice.journalEntryId,
         paymentJournalEntryId,
@@ -809,6 +900,11 @@ export async function voidInvoice(input: { companyId: string; id: string; userId
         asSalesError(error);
       }
       if (!invoice.journalEntryId) throw new SalesError('This invoice has no journal to reverse.');
+      const activeCheque = await tx.customerCheque.findFirst({
+        where: { companyId: input.companyId, invoiceId: invoice.id, status: { in: ['PENDING', 'CLEARED'] } },
+        select: { id: true, status: true },
+      });
+      if (activeCheque?.status === 'CLEARED') throw new SalesError('A cleared cheque cannot be voided here.');
       const reversed: string[] = [];
       for (const step of journalsToReverse(Boolean(invoice.paymentJournalEntryId))) {
         const sourceId = step === 'receipt' ? invoice.paymentJournalEntryId : invoice.journalEntryId;
@@ -817,7 +913,9 @@ export async function voidInvoice(input: { companyId: string; id: string; userId
           companyId: input.companyId,
           userId: input.userId,
           sourceId,
-          idempotencyKey: step === 'receipt' ? invoiceReceiptVoidKey(invoice.id) : invoiceVoidKey(invoice.id),
+          idempotencyKey: step === 'receipt'
+            ? (activeCheque ? `sales-invoice-receipt-void:${activeCheque.id}` : invoiceReceiptVoidKey(invoice.id))
+            : invoiceVoidKey(invoice.id),
           entryDate,
         }));
       }
@@ -831,6 +929,12 @@ export async function voidInvoice(input: { companyId: string; id: string; userId
           voidedAt: new Date(),
         },
       });
+      if (activeCheque?.status === 'PENDING') {
+        await tx.customerCheque.update({
+          where: { id: activeCheque.id },
+          data: { status: 'VOID' },
+        });
+      }
       if (invoice.receivableAccountId) {
         await assertReceivableNotInCredit(tx, input.companyId, invoice.receivableAccountId, [
           invoice.journalEntryId,

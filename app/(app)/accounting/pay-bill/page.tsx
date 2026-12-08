@@ -9,6 +9,8 @@ import { Button } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
 import { filsToDecimalString, formatMoney } from '@/lib/accounting/rules';
+import { EARLIER_OR_TODAY_MESSAGE, documentDateProblem } from '@/lib/documents/documentDateLimit';
+import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
 
 type AccountOption = { id: string; label: string; searchText?: string };
 type ReceiptOption = {
@@ -57,11 +59,12 @@ export default function PayBillPage() {
   const [cashAccounts, setCashAccounts] = useState<AccountOption[]>([]);
   const [bankAccounts, setBankAccounts] = useState<AccountOption[]>([]);
   const [method, setMethod] = useState<'CASH' | 'CHEQUE'>('CASH');
-  const [date, setDate] = useState(() => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai' }).format(new Date()));
+  const [date, setDate] = useState(() => dubaiTodayYmd());
   const [amount, setAmount] = useState('');
   const [cashAccountId, setCashAccountId] = useState('');
   const [bankAccountId, setBankAccountId] = useState('');
   const [chequeNumber, setChequeNumber] = useState('');
+  const [chequeDate, setChequeDate] = useState('');
   const [saving, setSaving] = useState(false);
   const [listQuery, setListQuery] = useState('');
   const [billFilter, setBillFilter] = useState<'unpaid' | 'paid' | 'all'>('unpaid');
@@ -144,6 +147,15 @@ export default function PayBillPage() {
 
   async function submit() {
     if (!preview || preview.cancelled || preview.openFils <= 0) return;
+    const dateProblem = documentDateProblem(date, dubaiTodayYmd(), EARLIER_OR_TODAY_MESSAGE);
+    if (dateProblem) {
+      toast.error(dateProblem);
+      return;
+    }
+    if (method === 'CHEQUE' && !chequeDate.trim()) {
+      toast.error('Enter the cheque date.');
+      return;
+    }
     setSaving(true);
     try {
       const res = await fetch(`/api/accounting/pay-bills/${encodeURIComponent(preview.receiptNumber)}`, {
@@ -156,6 +168,7 @@ export default function PayBillPage() {
           cashAccountId: method === 'CASH' ? cashAccountId : undefined,
           bankAccountId: method === 'CHEQUE' ? bankAccountId : undefined,
           chequeNumber: method === 'CHEQUE' ? chequeNumber : undefined,
+          chequeDate: method === 'CHEQUE' ? chequeDate : undefined,
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -165,6 +178,7 @@ export default function PayBillPage() {
       }
       toast.success(method === 'CHEQUE' ? 'Cheque issued' : 'Payment saved');
       setChequeNumber('');
+      setChequeDate('');
       await loadPreview(preview.receiptNumber);
     } finally {
       setSaving(false);
@@ -325,15 +339,20 @@ export default function PayBillPage() {
                   </select>
                 </label>
                 <label className="block text-sm text-muted-foreground">Date
-                  <Input className="mt-1 w-44" type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+                  <Input className="mt-1 w-44" type="date" max={dubaiTodayYmd()} value={date} onChange={(event) => setDate(event.target.value)} />
                 </label>
                 <label className="block text-sm text-muted-foreground">Amount
                   <Input className="mt-1 w-44" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} />
                 </label>
                 {method === 'CHEQUE' ? (
-                  <label className="block text-sm text-muted-foreground">Cheque number
-                    <Input className="mt-1 max-w-xs" value={chequeNumber} onChange={(event) => setChequeNumber(event.target.value)} />
-                  </label>
+                  <>
+                    <label className="block text-sm text-muted-foreground">Cheque number
+                      <Input className="mt-1 max-w-xs" value={chequeNumber} onChange={(event) => setChequeNumber(event.target.value)} />
+                    </label>
+                    <label className="block text-sm text-muted-foreground">Cheque Date
+                      <Input className="mt-1 w-44" type="date" value={chequeDate} onChange={(event) => setChequeDate(event.target.value)} />
+                    </label>
+                  </>
                 ) : null}
                 <Button type="button" disabled={saving} onClick={() => void submit()}>Save payment</Button>
               </div>

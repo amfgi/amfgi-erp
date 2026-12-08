@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/db/prisma';
+import { bounceCustomerCheque, clearCustomerCheque } from '@/lib/accounting/customerCheques';
 import { accountingErrorResponse, requireAccountingCompany } from '@/lib/accounting/http';
 import { bounceSupplierCheque, clearSupplierCheque } from '@/lib/accounting/supplierPayables';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
@@ -7,6 +8,7 @@ import { z } from 'zod';
 const SettleSchema = z.object({
   outcome: z.enum(['CLEAR', 'BOUNCE']),
   date: z.string().min(1),
+  type: z.enum(['PAYABLE', 'RECEIVABLE']).optional(),
 });
 
 export async function POST(
@@ -19,15 +21,16 @@ export async function POST(
   if (!parsed.success) return errorResponse(parsed.error.issues[0]?.message ?? 'Validation error', 422);
   const { chequeId } = await params;
   try {
+    const receivable = parsed.data.type === 'RECEIVABLE';
     await prisma.$transaction((tx) => (
       parsed.data.outcome === 'CLEAR'
-        ? clearSupplierCheque(tx, {
+        ? (receivable ? clearCustomerCheque : clearSupplierCheque)(tx, {
             companyId: ctx.companyId,
             userId: ctx.userId,
             chequeId,
             clearedOn: parsed.data.date,
           })
-        : bounceSupplierCheque(tx, {
+        : (receivable ? bounceCustomerCheque : bounceSupplierCheque)(tx, {
             companyId: ctx.companyId,
             userId: ctx.userId,
             chequeId,

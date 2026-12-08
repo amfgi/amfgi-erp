@@ -93,6 +93,14 @@ function supplierContactsForDisplay(supplier: Supplier): Array<Record<string, un
   return [];
 }
 
+function payableLedgerText(supplier: Supplier): string {
+  const link = supplier.payableLedger;
+  if (!link || link.mode === 'none' || !link.accountName) return 'No payable ledger yet.';
+  const name = link.inactive ? `${link.accountName} (Inactive)` : link.accountName;
+  const shared = link.sharedWith.map((person) => person.name).filter(Boolean);
+  return shared.length > 0 ? `${name}. Also used by ${shared.join(', ')}.` : name;
+}
+
 function SupplierReadOnlyDetails({ supplier }: { supplier: Supplier }) {
   const contacts = supplierContactsForDisplay(supplier);
 
@@ -135,6 +143,7 @@ function SupplierReadOnlyDetails({ supplier }: { supplier: Supplier }) {
         <InfoField label="Trade license expiry" value={formatDate(supplier.tradeLicenseExpiry)} />
         <InfoField label="TRN number" value={supplier.trnNumber || 'Not set'} />
         <InfoField label="TRN expiry" value={formatDate(supplier.trnExpiry)} />
+        <InfoField label="Payable ledger" value={payableLedgerText(supplier)} className="md:col-span-2" />
       </div>
 
       <div>

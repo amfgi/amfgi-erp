@@ -12,6 +12,9 @@ import {
   type CashAccountFacts,
   type ChartAccountKey,
 } from '@/lib/accounting/rules';
+import { EARLIER_OR_TODAY_MESSAGE, documentDateProblem } from '@/lib/documents/documentDateLimit';
+import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
+import { PayableError, resolvePayableForPosting, supplierBalanceReportRows } from '@/lib/suppliers/supplierPayable';
 import { recomputeReceiptSettlement } from '@/lib/stock/lpoBillState';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { parseReceiptCancellationMetadata } from '@/lib/utils/receiptCancellation';
@@ -96,48 +99,13 @@ async function accountByKey(tx: Tx, companyId: string, key: ChartAccountKey) {
   return row;
 }
 
-async function payableControl(tx: Tx, companyId: string) {
-  return accountByKey(tx, companyId, 'accounts_payable');
-}
-
-async function ensureSupplierLedger(tx: Tx, companyId: string, supplierId: string): Promise<{ id: string; name: string }> {
-  const supplier = await tx.supplier.findFirst({
-    where: { id: supplierId, companyId },
-    select: { id: true, name: true },
-  });
-  if (!supplier) throw new AccountingError('Supplier not found.', 404);
-  const name = supplier.name.trim();
-  if (!name) throw new AccountingError('The supplier needs a name before a bill can be posted.');
-
-  const linked = await tx.ledgerAccount.findFirst({
-    where: { companyId, supplierId },
-    select: { id: true, name: true },
-  });
-  if (linked) return { id: linked.id, name: supplier.name };
-
-  const parent = await payableControl(tx, companyId);
-  const sameName = await tx.ledgerAccount.findFirst({
-    where: { companyId, parentId: parent.id, name: { equals: name, mode: 'insensitive' } },
-    select: { id: true, supplierId: true },
-  });
-  if (sameName && sameName.supplierId !== supplierId) {
-    throw new AccountingError(`An account named ${name} already exists under Accounts Payable.`);
+async function payableAccountForBill(tx: Tx, companyId: string, supplierId: string) {
+  try {
+    return await resolvePayableForPosting(tx, companyId, supplierId);
+  } catch (error) {
+    if (error instanceof PayableError) throw new AccountingError(error.message);
+    throw error;
   }
-  if (sameName?.supplierId === supplierId) return { id: sameName.id, name: supplier.name };
-
-  const created = await tx.ledgerAccount.create({
-    data: {
-      id: randomUUID(),
-      companyId,
-      accountTypeId: parent.accountTypeId,
-      parentId: parent.id,
-      supplierId,
-      name,
-      isActive: true,
-    },
-    select: { id: true },
-  });
-  return { id: created.id, name: supplier.name };
 }
 
 function figuresFromBatches(batches: ReceiptBatch[]): BillFigures | null {
@@ -301,7 +269,7 @@ async function postBillFromFigures(
   const existing = await activeBill(tx, input.companyId, input.receiptNumber);
   if (existing) throw new AccountingError('This receipt already has a vendor bill.');
 
-  const ledger = await ensureSupplierLedger(tx, input.companyId, figures.supplierId);
+  const ledger = await payableAccountForBill(tx, input.companyId, figures.supplierId);
   const inventory = figures.inventoryFils > 0
     ? await accountByKey(tx, input.companyId, 'inventory')
     : null;
@@ -315,7 +283,7 @@ async function postBillFromFigures(
     ? await accountByKey(tx, input.companyId, 'goods_received_not_billed')
     : null;
   const memo = [input.receiptNumber, figures.invoiceNumber].filter(Boolean).join(' · ');
-  const partyName = ledger.name;
+  const partyName = ledger.supplierName;
   const lines = [
     ...(inventory ? moneyLine(inventory.id, figures.inventoryFils, 0, memo, partyName) : []),
     ...(taxAccount ? moneyLine(taxAccount.id, figures.taxFils, 0, memo, partyName) : []),
@@ -323,7 +291,7 @@ async function postBillFromFigures(
     ...(billedNotReceived ? moneyLine(billedNotReceived.id, 0, figures.prepaidCreditFils, memo, partyName) : []),
     ...(receivedNotBilled ? moneyLine(receivedNotBilled.id, figures.unbilledDebitFils, 0, memo, partyName) : []),
     ...(receivedNotBilled ? moneyLine(receivedNotBilled.id, 0, figures.unbilledCreditFils, memo, partyName) : []),
-    ...(figures.totalFils > 0 ? moneyLine(ledger.id, 0, figures.totalFils, memo, partyName) : []),
+    ...(figures.totalFils > 0 ? moneyLine(ledger.accountId, 0, figures.totalFils, memo, partyName) : []),
   ];
   if (lines.length === 0) return;
   const billId = figures.totalFils > 0 ? randomUUID() : null;
@@ -341,7 +309,7 @@ async function postBillFromFigures(
         companyId: input.companyId,
         receiptNumber: input.receiptNumber,
         supplierId: figures.supplierId,
-        payableAccountId: ledger.id,
+        payableAccountId: ledger.accountId,
         journalEntryId,
         billDate: figures.billDate,
         subtotal: filsToDecimalString(figures.subtotalFils),
@@ -520,13 +488,16 @@ export async function paySupplierBill(
     cashAccountId?: string | null;
     bankAccountId?: string | null;
     chequeNumber?: string | null;
+    chequeDate?: string | null;
   },
 ): Promise<{ paymentId: string }> {
   const amount = parseMoney(input.amount);
   if (!amount.ok) throw new AccountingError(amount.error);
   if (amount.fils <= 0) throw new AccountingError('Enter an amount greater than zero.');
-  await ensureAccountingDefaults(tx, input.companyId);
+  const laterDay = documentDateProblem(input.paymentDate, dubaiTodayYmd(), EARLIER_OR_TODAY_MESSAGE);
+  if (laterDay) throw new AccountingError(laterDay);
   const paymentDate = parseIsoDate(input.paymentDate);
+  await ensureAccountingDefaults(tx, input.companyId);
 
   let bill = await activeBill(tx, input.companyId, input.receiptNumber);
   if (!bill) {
@@ -566,6 +537,7 @@ export async function paySupplierBill(
     const chequeNumber = input.chequeNumber?.trim() ?? '';
     if (!bankId) throw new AccountingError('Choose a bank account.');
     if (!chequeNumber) throw new AccountingError('Enter the cheque number.');
+    if (!input.chequeDate?.trim()) throw new AccountingError('Enter the cheque date.');
     await assertBankAccount(tx, input.companyId, bankId);
     const duplicate = await tx.supplierCheque.findFirst({
       where: {
@@ -612,7 +584,7 @@ export async function paySupplierBill(
         paymentId,
         chequeNumber: input.chequeNumber?.trim() ?? '',
         bankAccountId: bankId,
-        chequeDate: paymentDate,
+        chequeDate: parseIsoDate(input.chequeDate?.trim() ?? ''),
         amount: filsToDecimalString(amount.fils),
         status: 'PENDING',
       },
@@ -949,7 +921,7 @@ export async function listCheques(db: Reader, companyId: string) {
       bankAccount: { select: { name: true } },
       payment: { include: { bill: { include: { supplier: { select: { name: true } } } } } },
     },
-    orderBy: { createdAt: 'desc' },
+    orderBy: [{ chequeDate: 'desc' }, { createdAt: 'desc' }],
   });
   return rows.map((row) => ({
     id: row.id,
@@ -958,6 +930,7 @@ export async function listCheques(db: Reader, companyId: string) {
     chequeNumber: row.chequeNumber,
     supplierName: row.payment.bill.supplier.name,
     receiptNumber: row.payment.bill.receiptNumber,
+    bankAccountId: row.bankAccountId,
     bankName: row.bankAccount.name,
     amountFils: toFils(decimalToNumberOrZero(row.amount)),
     status: row.status,
@@ -967,11 +940,26 @@ export async function listCheques(db: Reader, companyId: string) {
 }
 
 export async function supplierBalanceReport(db: Reader, companyId: string) {
-  const accounts = await db.ledgerAccount.findMany({
+  const owned = await db.ledgerAccount.findMany({
     where: { companyId, supplierId: { not: null } },
     include: { supplier: { select: { name: true } } },
     orderBy: { name: 'asc' },
   });
+  const pointers = await db.supplier.findMany({
+    where: { companyId, payableAccountId: { not: null } },
+    select: { name: true, payableAccountId: true },
+  });
+  const ownedIds = new Set(owned.map((account) => account.id));
+  const extraIds = [...new Set(pointers.flatMap((pointer) => (
+    pointer.payableAccountId && !ownedIds.has(pointer.payableAccountId) ? [pointer.payableAccountId] : []
+  )))];
+  const extra = extraIds.length
+    ? await db.ledgerAccount.findMany({
+        where: { companyId, id: { in: extraIds } },
+        orderBy: { name: 'asc' },
+      })
+    : [];
+  const accounts = [...owned, ...extra];
   if (accounts.length === 0) return [];
   const grouped = await db.journalLine.groupBy({
     by: ['accountId'],
@@ -982,14 +970,21 @@ export async function supplierBalanceReport(db: Reader, companyId: string) {
     },
     _sum: { debit: true, credit: true },
   });
-  const nets = new Map(grouped.map((row) => {
+  const balanceByAccount = new Map(grouped.map((row) => {
     const debit = toFils(decimalToNumberOrZero(row._sum.debit));
     const credit = toFils(decimalToNumberOrZero(row._sum.credit));
     return [row.accountId, debit - credit] as const;
   }));
-  return accounts.map((account) => ({
-    accountId: account.id,
-    supplierName: account.supplier?.name || account.name,
-    balanceFils: nets.get(account.id) ?? 0,
-  }));
+  return supplierBalanceReportRows({
+    owned: owned.map((account) => ({
+      id: account.id,
+      name: account.name,
+      ownerName: account.supplier?.name ?? null,
+    })),
+    extra: extra.map((account) => ({ id: account.id, name: account.name, ownerName: null })),
+    pointers: pointers.flatMap((pointer) => (
+      pointer.payableAccountId ? [{ supplierName: pointer.name, payableAccountId: pointer.payableAccountId }] : []
+    )),
+    balanceByAccount,
+  });
 }

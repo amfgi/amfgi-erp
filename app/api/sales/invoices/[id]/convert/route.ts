@@ -15,6 +15,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const date = typeof record.date === 'string' ? record.date.trim() : '';
     const receivableAccountId = typeof record.receivableAccountId === 'string' ? record.receivableAccountId.trim() : '';
     const paymentAccountId = typeof record.paymentAccountId === 'string' ? record.paymentAccountId.trim() : '';
+    const method = timing === 'now' && record.method === 'CHEQUE' ? 'CHEQUE' : 'CASH';
     return successResponse(await convertProforma({
       companyId: session.companyId,
       id,
@@ -22,7 +23,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       timing,
       date,
       receivableAccountId,
-      paymentAccountId: timing === 'now' ? paymentAccountId : null,
+      paymentAccountId: timing === 'now' && method === 'CASH' ? paymentAccountId : null,
+      method: timing === 'now' ? method : 'CASH',
+      bankAccountId: method === 'CHEQUE' && typeof record.bankAccountId === 'string' ? record.bankAccountId : null,
+      chequeNumber: method === 'CHEQUE' && typeof record.chequeNumber === 'string' ? record.chequeNumber : null,
+      chequeDate: method === 'CHEQUE' && typeof record.chequeDate === 'string' ? record.chequeDate : null,
     }));
   } catch (error) {
     return salesErrorResponse(error);

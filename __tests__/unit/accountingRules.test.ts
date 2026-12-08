@@ -222,8 +222,20 @@ describe('posting side checks', () => {
     })).toMatch(/inactive/);
   });
 
+  it('does not attach Cheques receivable when that root name is already used', () => {
+    const actions = planChartSeed({
+      groups: [group('g-asset', 'Asset', 'asset')],
+      types: [type('t-asset', 'Other Current Asset', 'g-asset', 'other_current_asset')],
+      accounts: [account({ id: 'taken', name: 'Cheques receivable', accountTypeId: 't-asset' })],
+      scope: 'protected',
+    });
+    expect(actions.some((action) => action.kind === 'attach-account' && action.systemKey === 'cheques_receivable')).toBe(false);
+    expect(actions.some((action) => action.kind === 'insert-account' && action.systemKey === 'cheques_receivable')).toBe(false);
+  });
+
   it('rejects cash taken from Inventory and keeps petty cash out of cheque banks', () => {
     expect(cashAccountProblem({ ...cashFacts, accountKey: 'inventory' }, 'Inventory')).toMatch(/cannot be the account/);
+    expect(cashAccountProblem({ ...cashFacts, accountKey: 'cheques_receivable' }, 'Cheques receivable')).toMatch(/cannot be the account/);
     expect(chequeBankProblem(cashFacts, 'Petty cash')).toMatch(/bank account/);
     expect(chequeBankProblem({ ...cashFacts, typeKey: 'bank', accountKey: 'bank' }, 'Bank')).toBeNull();
   });

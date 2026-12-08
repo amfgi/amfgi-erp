@@ -11,6 +11,8 @@ import DeliveryNoteCustomItemsGrid, {
   type DeliveryNoteCustomItem,
 } from '@/components/stock/DeliveryNoteCustomItemsGrid';
 import DispatchLineGrid from '@/components/stock/DispatchLineGrid';
+import { documentDateProblem, dubaiTomorrowYmd, THROUGH_TOMORROW_MESSAGE } from '@/lib/documents/documentDateLimit';
+import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
 import { cn } from '@/lib/utils';
 import { withBlockInputWheelChange } from '@/lib/utils/blockInputWheelChange';
 import {
@@ -234,7 +236,7 @@ export default function DeliveryNoteCreatePage() {
   const [selectedContactId, setSelectedContactId] = useState('');
   const contactJobRef = useRef('');
   const contactSupplierRef = useRef('');
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => dubaiTodayYmd());
   const [deliveryNoteNumber, setDeliveryNoteNumber] = useState<number | null>(null);
   const [loadedDeliveryNoteNumber, setLoadedDeliveryNoteNumber] = useState<number | null>(null);
   const [deliveryNoteNumberOverride, setDeliveryNoteNumberOverride] = useState(false);
@@ -728,7 +730,7 @@ export default function DeliveryNoteCreatePage() {
         contactJobRef.current = canonicalJobId;
         let loadedContactName = d.contactPerson?.trim() || '';
         setDate(
-          opts.duplicate ? new Date().toISOString().split('T')[0] : new Date(d.date).toISOString().split('T')[0]
+          opts.duplicate ? dubaiTodayYmd() : new Date(d.date).toISOString().split('T')[0]
         );
         setNotes(d.documentNotes?.trim() || '');
         setOverrideReason('');
@@ -934,7 +936,7 @@ export default function DeliveryNoteCreatePage() {
             );
             // Duplicates default to today's date; edits keep the original date
             setDate(isDuplicating
-              ? new Date().toISOString().split('T')[0]
+              ? dubaiTodayYmd()
               : new Date(txn.date).toISOString().split('T')[0]);
 
             // Parse custom items from notes
@@ -1466,6 +1468,11 @@ export default function DeliveryNoteCreatePage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const dateProblem = documentDateProblem(date, dubaiTomorrowYmd(), THROUGH_TOMORROW_MESSAGE);
+    if (dateProblem) {
+      toast.error(dateProblem);
+      return;
+    }
 
     if (deliveryType === 'DISPATCH') {
       if (!selectedJob) {
@@ -2133,6 +2140,7 @@ export default function DeliveryNoteCreatePage() {
               <input
                 type="date"
                 required
+                max={dubaiTomorrowYmd()}
                 value={date}
                 onChange={(e) => handleDateChange(e.target.value)}
                 className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm font-bold text-foreground shadow-sm focus:outline-none focus:ring-2 focus:ring-ring"

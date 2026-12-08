@@ -1,6 +1,13 @@
 import { Prisma } from '@prisma/client';
 import { auth } from '@/auth';
 import { postReceiptVendorBill } from '@/lib/accounting/supplierPayables';
+import {
+  documentDateProblem,
+  dubaiTomorrowYmd,
+  EARLIER_OR_TODAY_MESSAGE,
+  THROUGH_TOMORROW_MESSAGE,
+} from '@/lib/documents/documentDateLimit';
+import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
 import { prisma } from '@/lib/db/prisma';
 import { heavyTransactionOptions } from '@/lib/db/transactionOptions';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
@@ -363,6 +370,12 @@ export async function POST(req: Request) {
     if (!session.user.isSuperAdmin && !session.user.permissions.includes('transaction.stock_out')) {
       return errorResponse('Forbidden', 403);
     }
+  }
+
+  if (date) {
+    const latestDay = type === 'STOCK_IN' ? dubaiTodayYmd() : dubaiTomorrowYmd();
+    const dateMessage = type === 'STOCK_IN' ? EARLIER_OR_TODAY_MESSAGE : THROUGH_TOMORROW_MESSAGE;
+    if (documentDateProblem(date, latestDay, dateMessage)) return errorResponse(dateMessage, 422);
   }
 
   const txDate = date ? new Date(date) : new Date();

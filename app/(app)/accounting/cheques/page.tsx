@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 
 import Modal from '@/components/ui/Modal';
@@ -10,19 +10,22 @@ import { Input } from '@/components/ui/shadcn/input';
 import { formatMoney } from '@/lib/accounting/rules';
 
 type ChequeStatus = 'PENDING' | 'CLEARED' | 'VOID' | 'BOUNCED';
+type ChequeType = 'PAYABLE' | 'RECEIVABLE';
 type ChequeRow = {
   id: string;
-  paymentId: string;
+  type: ChequeType;
   date: string;
   chequeNumber: string;
-  supplierName: string;
-  receiptNumber: string;
+  partyName: string;
+  documentNumber: string;
+  bankAccountId: string;
   bankName: string;
   amountFils: number;
   status: ChequeStatus;
   clearedOn: string | null;
   bouncedOn: string | null;
 };
+type BankOption = { id: string; name: string };
 
 function dubaiToday(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai' }).format(new Date());
@@ -37,25 +40,54 @@ function statusLabel(status: ChequeStatus): string {
 
 export default function ChequesPage() {
   const [rows, setRows] = useState<ChequeRow[]>([]);
+  const [banks, setBanks] = useState<BankOption[]>([]);
+  const [type, setType] = useState<ChequeType>('PAYABLE');
+  const [bankId, setBankId] = useState('');
   const [selected, setSelected] = useState<ChequeRow | null>(null);
   const [outcome, setOutcome] = useState<'CLEAR' | 'BOUNCE'>('CLEAR');
   const [eventDate, setEventDate] = useState(dubaiToday);
   const [saving, setSaving] = useState(false);
 
-  const load = useCallback(async () => {
-    const res = await fetch('/api/accounting/cheques', { cache: 'no-store' });
+  const load = useCallback(async (nextType: ChequeType) => {
+    const res = await fetch(`/api/accounting/cheques?type=${nextType}`, { cache: 'no-store' });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
       toast.error(json.error ?? 'Could not load cheques');
-      return;
+      return null;
     }
-    setRows(json.data ?? []);
+    const nextRows = (json.data?.rows ?? []) as ChequeRow[];
+    const nextBanks = (json.data?.banks ?? []) as BankOption[];
+    return { rows: nextRows, banks: nextBanks };
   }, []);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => { void load(); }, 0);
-    return () => window.clearTimeout(timer);
-  }, [load]);
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setRows([]);
+      setBanks([]);
+      void load(type).then((result) => {
+        if (cancelled) return;
+        if (!result) {
+          setRows([]);
+          setBanks([]);
+          setBankId('');
+          return;
+        }
+        setRows(result.rows);
+        setBanks(result.banks);
+        setBankId((current) => (current && result.banks.some((bank) => bank.id === current) ? current : ''));
+      });
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [load, type]);
+
+  const visibleRows = useMemo(
+    () => (bankId ? rows.filter((row) => row.bankAccountId === bankId) : rows),
+    [bankId, rows],
+  );
 
   function openCheque(row: ChequeRow) {
     setSelected(row);
@@ -70,7 +102,7 @@ export default function ChequesPage() {
       const res = await fetch(`/api/accounting/cheques/${selected.id}/settle`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ outcome, date: eventDate }),
+        body: JSON.stringify({ outcome, date: eventDate, type: selected.type }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -79,7 +111,7 @@ export default function ChequesPage() {
       }
       toast.success(outcome === 'CLEAR' ? 'Cheque cleared' : 'Cheque bounced');
       setSelected(null);
-      await load();
+      await load(type);
     } finally {
       setSaving(false);
     }
@@ -91,6 +123,28 @@ export default function ChequesPage() {
         <h1 className="text-xl font-semibold text-foreground">Cheques</h1>
         <p className="text-sm text-muted-foreground">Newest cheque first. Open a cheque to record when it was cashed, or when it bounced.</p>
       </div>
+      <div className="flex flex-wrap gap-3">
+        <label className="text-sm text-muted-foreground">Type
+          <select
+            className="mt-1 flex h-9 w-44 rounded-md border border-border bg-background px-3 text-sm text-foreground"
+            value={type}
+            onChange={(event) => setType(event.target.value === 'RECEIVABLE' ? 'RECEIVABLE' : 'PAYABLE')}
+          >
+            <option value="PAYABLE">Payable</option>
+            <option value="RECEIVABLE">Receivable</option>
+          </select>
+        </label>
+        <label className="text-sm text-muted-foreground">Bank
+          <select
+            className="mt-1 flex h-9 w-56 rounded-md border border-border bg-background px-3 text-sm text-foreground"
+            value={bankId}
+            onChange={(event) => setBankId(event.target.value)}
+          >
+            <option value="">All</option>
+            {banks.map((bank) => <option key={bank.id} value={bank.id}>{bank.name}</option>)}
+          </select>
+        </label>
+      </div>
       <Card>
         <CardContent className="overflow-auto p-0">
           <table className="w-full text-sm">
@@ -98,17 +152,17 @@ export default function ChequesPage() {
               <tr className="border-b border-border text-left text-muted-foreground">
                 <th className="px-3 py-2 font-medium">Date</th>
                 <th className="px-3 py-2 font-medium">Cheque</th>
-                <th className="px-3 py-2 font-medium">Supplier</th>
-                <th className="px-3 py-2 font-medium">Receipt</th>
+                <th className="px-3 py-2 font-medium">Party</th>
+                <th className="px-3 py-2 font-medium">Document</th>
                 <th className="px-3 py-2 font-medium">Bank</th>
                 <th className="px-3 py-2 text-right font-medium">Amount</th>
                 <th className="px-3 py-2 font-medium">Status</th>
               </tr>
             </thead>
             <tbody>
-              {rows.length === 0 ? (
+              {visibleRows.length === 0 ? (
                 <tr><td className="px-3 py-4 text-muted-foreground" colSpan={7}>No cheques yet.</td></tr>
-              ) : rows.map((row) => (
+              ) : visibleRows.map((row) => (
                 <tr
                   key={row.id}
                   className="cursor-pointer border-b border-border/70 hover:bg-muted/40"
@@ -116,8 +170,8 @@ export default function ChequesPage() {
                 >
                   <td className="px-3 py-2">{row.date}</td>
                   <td className="px-3 py-2">{row.chequeNumber}</td>
-                  <td className="px-3 py-2">{row.supplierName}</td>
-                  <td className="px-3 py-2">{row.receiptNumber}</td>
+                  <td className="px-3 py-2">{row.partyName}</td>
+                  <td className="px-3 py-2">{row.documentNumber}</td>
                   <td className="px-3 py-2">{row.bankName}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.amountFils)}</td>
                   <td className="px-3 py-2">{statusLabel(row.status)}</td>
@@ -132,7 +186,7 @@ export default function ChequesPage() {
         isOpen={selected != null}
         onClose={() => { if (!saving) setSelected(null); }}
         title={selected ? `Cheque ${selected.chequeNumber}` : 'Cheque'}
-        description={selected ? `${selected.supplierName} · ${selected.receiptNumber}` : undefined}
+        description={selected ? `${selected.partyName} · ${selected.documentNumber}` : undefined}
         size="sm"
         actions={selected?.status === 'PENDING' ? (
           <Button type="button" disabled={saving} onClick={() => void saveOutcome()}>

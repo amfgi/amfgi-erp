@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
 import {
   canDeleteSuppliers,
   canEditSuppliers,
@@ -9,7 +10,19 @@ import { publishLiveUpdate } from '@/lib/live-updates/server';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 import { applyPartialPartyFieldsToUpdate, partyListPartyFieldsSchema } from '@/lib/partyListRecordPayload';
 import { serializeSupplierWithContacts, syncSupplierContacts } from '@/lib/partyContacts';
+import {
+  PayableError,
+  assignSupplierPayable,
+  emptyPayableLink,
+  payableLinksForSuppliers,
+  type PayableChoice,
+} from '@/lib/suppliers/supplierPayable';
 import { z } from 'zod';
+
+const payableLedgerSchema = z.union([
+  z.object({ mode: z.literal('own') }),
+  z.object({ mode: z.literal('existing'), accountId: z.string() }),
+]);
 
 const UpdateSupplierSchema = z
   .object({
@@ -21,8 +34,17 @@ const UpdateSupplierSchema = z
     city: z.string().max(100).optional(),
     country: z.string().max(100).optional(),
     isActive: z.boolean().optional(),
+    payableLedger: payableLedgerSchema.optional(),
   })
   .merge(partyListPartyFieldsSchema.partial());
+
+async function presentSupplier(companyId: string, supplier: Parameters<typeof serializeSupplierWithContacts>[0]) {
+  const links = await payableLinksForSuppliers(prisma, companyId, [supplier]);
+  return {
+    ...serializeSupplierWithContacts(supplier),
+    payableLedger: links.get(supplier.id) ?? emptyPayableLink(),
+  };
+}
 
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
@@ -49,7 +71,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     });
     if (!supplier) return errorResponse('Supplier not found', 404);
 
-    return successResponse(serializeSupplierWithContacts(supplier));
+    return successResponse(await presentSupplier(companyId, supplier));
   } catch (err) {
     return errorResponse('Failed to fetch supplier', 500);
   }
@@ -91,6 +113,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     applyPartialPartyFieldsToUpdate(d, body, updateData);
 
     const supplier = await prisma.$transaction(async (tx) => {
+      if (d.payableLedger) await ensureAccountingDefaults(tx, companyId);
       const updated = await tx.supplier.update({
         where: { id },
         data: updateData,
@@ -101,6 +124,9 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
           supplierId: updated.id,
           contacts: d.contacts,
         });
+      }
+      if (d.payableLedger) {
+        await assignSupplierPayable(tx, companyId, updated.id, d.payableLedger satisfies PayableChoice);
       }
       return tx.supplier.findUniqueOrThrow({
         where: { id: updated.id },
@@ -119,8 +145,9 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
       entity: 'supplier',
       action: 'updated',
     });
-    return successResponse(serializeSupplierWithContacts(supplier));
+    return successResponse(await presentSupplier(companyId, supplier));
   } catch (err: unknown) {
+    if (err instanceof PayableError) return errorResponse(err.message, 422);
     const errorMsg = err instanceof Error ? err.message : 'Failed to update supplier';
     if (errorMsg.includes('not found')) {
       return errorResponse('Supplier not found', 404);

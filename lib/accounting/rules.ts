@@ -89,6 +89,7 @@ export const CHART_ACCOUNTS = [
   { key: 'vat', name: 'VAT', typeKey: 'other_current_liability', protected: true },
   { key: 'goods_received_not_billed', name: 'Goods received not billed', typeKey: 'other_current_liability', protected: true },
   { key: 'cheques_payable', name: 'Cheques payable', typeKey: 'other_current_liability', protected: true },
+  { key: 'cheques_receivable', name: 'Cheques receivable', typeKey: 'other_current_asset', protected: true },
   { key: 'owners_capital', name: "Owner's capital", typeKey: 'equity', protected: false },
   { key: 'sales', name: 'Sales', typeKey: 'income', protected: true },
   { key: 'cost_of_goods_sold', name: 'Cost of Goods Sold', typeKey: 'cost_of_goods_sold', protected: true },
@@ -109,6 +110,7 @@ const BLOCKED_CASH_ACCOUNT_KEYS = new Set<ChartAccountKey>([
   'accounts_payable',
   'accounts_receivable',
   'cheques_payable',
+  'cheques_receivable',
   'goods_billed_not_received',
   'goods_received_not_billed',
 ]);
@@ -161,6 +163,15 @@ export function receivableControlProblem(found: PostingSideFacts | null): string
   if (!found.isActive) return 'The Accounts Receivable account is inactive.';
   if (!found.isRoot || found.increaseSide !== 'DEBIT' || found.reportsOn !== 'BALANCE_SHEET' || found.normalSide !== 'DEBIT') {
     return 'Accounts Receivable has to be the root account and increase on debit on the balance sheet.';
+  }
+  return null;
+}
+
+export function payableControlProblem(found: PostingSideFacts | null): string | null {
+  if (!found) return 'The Accounts Payable account is missing on the chart. Add it before using a supplier ledger.';
+  if (!found.isActive) return 'The Accounts Payable account is inactive.';
+  if (!found.isRoot || found.increaseSide !== 'CREDIT' || found.reportsOn !== 'BALANCE_SHEET' || found.normalSide !== 'CREDIT') {
+    return 'Accounts Payable has to be the root account and increase on credit on the balance sheet.';
   }
   return null;
 }
@@ -328,7 +339,7 @@ export function planChartSeed(input: {
     const active = roots.find((row) => row.isActive && !row.systemKey && !claimedAccounts.has(row.id) && typeMatches(row, account.typeKey, input.types, plannedTypeKey));
     const inactive = roots.find((row) => !row.isActive && !row.systemKey && !claimedAccounts.has(row.id));
     const candidate = active ?? inactive;
-    if (candidate) {
+    if (candidate && account.key !== 'cheques_receivable') {
       claimedAccounts.add(candidate.id);
       actions.push({ kind: 'attach-account', id: candidate.id, systemKey: account.key });
       continue;

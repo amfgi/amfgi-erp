@@ -33,6 +33,8 @@ import {
   convertLineUnitCost,
   defaultDisplayUnitCost,
 } from '@/lib/stock/uomLineDisplay';
+import { documentDateProblem, EARLIER_OR_TODAY_MESSAGE } from '@/lib/documents/documentDateLimit';
+import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
 import { cn } from '@/lib/utils';
 
 interface LineItem {
@@ -450,6 +452,11 @@ function ReceiptEditor({
       toast.error('You do not have permission to post receipts');
       return;
     }
+    const dateProblem = documentDateProblem(date, dubaiTodayYmd(), EARLIER_OR_TODAY_MESSAGE);
+    if (dateProblem) {
+      toast.error(dateProblem);
+      return;
+    }
 
     if (validLines.length === 0) {
       toast.error('Add at least one item with a received or billed quantity');
@@ -749,6 +756,7 @@ function ReceiptEditor({
               <input
                 type="date"
                 required
+                max={dubaiTodayYmd()}
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
                 className="w-full rounded-md border border-border bg-background px-3 py-2.5 text-sm text-foreground shadow-sm focus:outline-none focus:ring-2 focus:ring-ring"
@@ -990,7 +998,7 @@ export default function ReceiveStockPage() {
       initialLpoNumber={receiptEntry?.lpoNumber ?? ''}
       initialLocalPurchaseOrderId={linkedLpoId}
       initialSupplierInvoiceNumber={receiptEntry?.supplierInvoiceNumber ?? ''}
-      initialDate={receiptEntry ? new Date(receiptEntry.receivedDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]}
+      initialDate={receiptEntry ? new Date(receiptEntry.receivedDate).toISOString().split('T')[0] : dubaiTodayYmd()}
       initialNotes={receiptEntry?.notes || ''}
       initialLines={initialLines}
       isEditMode={isEditMode}

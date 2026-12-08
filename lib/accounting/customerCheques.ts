@@ -1,0 +1,277 @@
+import { randomUUID } from 'crypto';
+import { Prisma, type PrismaClient } from '@prisma/client';
+
+import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
+import {
+  chequeBankProblem,
+  filsToDecimalString,
+  type CashAccountFacts,
+} from '@/lib/accounting/rules';
+import { AccountingError, insertSavedJournalTx, insertSavedReversalTx } from '@/lib/accounting/service';
+import { decimalToNumberOrZero } from '@/lib/utils/decimal';
+
+type Tx = Prisma.TransactionClient;
+type Reader = Prisma.TransactionClient | PrismaClient;
+
+const ACTIVE = ['PENDING', 'CLEARED'] as const;
+
+export type PreparedCustomerCheque = {
+  id: string;
+  clearingAccountId: string;
+  bankAccountId: string;
+  chequeNumber: string;
+  chequeDate: Date;
+};
+
+function dateKey(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+function parseIsoDate(value: string): Date {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new AccountingError('Enter a valid date.');
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+    throw new AccountingError('Enter a valid date.');
+  }
+  return date;
+}
+
+function toFils(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round((value + Number.EPSILON) * 100);
+}
+
+function cashFacts(account: {
+  isActive: boolean;
+  systemKey: string | null;
+  accountType: {
+    systemKey: string | null;
+    increaseSide: CashAccountFacts['increaseSide'];
+    statementGroup: { reportsOn: CashAccountFacts['reportsOn']; normalSide: CashAccountFacts['normalSide'] };
+  };
+  _count: { children: number };
+}): CashAccountFacts {
+  return {
+    isActive: account.isActive,
+    childCount: account._count.children,
+    typeKey: account.accountType.systemKey,
+    accountKey: account.systemKey,
+    reportsOn: account.accountType.statementGroup.reportsOn,
+    normalSide: account.accountType.statementGroup.normalSide,
+    increaseSide: account.accountType.increaseSide,
+  };
+}
+
+export function customerChequeConflictMessage(error: unknown): string | null {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') return null;
+  const target = JSON.stringify(error.meta ?? {});
+  if (target.includes('one_active_invoice') || target.includes('invoiceId')) {
+    return 'This invoice already has a pending or cleared cheque.';
+  }
+  return 'That cheque number is already pending or cleared.';
+}
+
+async function assertChequeBank(tx: Tx, companyId: string, bankAccountId: string) {
+  const account = await tx.ledgerAccount.findFirst({
+    where: { id: bankAccountId, companyId },
+    include: {
+      accountType: { include: { statementGroup: true } },
+      _count: { select: { children: true } },
+    },
+  });
+  if (!account) throw new AccountingError('Choose a bank account.');
+  const problem = chequeBankProblem(cashFacts(account), account.name);
+  if (problem) throw new AccountingError(problem);
+  return account;
+}
+
+async function clearingAccount(tx: Tx, companyId: string) {
+  await ensureAccountingDefaults(tx, companyId);
+  const row = await tx.ledgerAccount.findFirst({
+    where: { companyId, systemKey: 'cheques_receivable' },
+    select: { id: true },
+  });
+  if (!row) throw new AccountingError('Cheques receivable is missing. Add that account before posting.');
+  return row;
+}
+
+export async function prepareCustomerCheque(
+  tx: Tx,
+  input: {
+    companyId: string;
+    invoiceId?: string | null;
+    bankAccountId?: string | null;
+    chequeNumber?: string | null;
+    chequeDate?: string | null;
+  },
+): Promise<PreparedCustomerCheque> {
+  const bankAccountId = input.bankAccountId?.trim() ?? '';
+  const chequeNumber = input.chequeNumber?.trim() ?? '';
+  const chequeDate = input.chequeDate?.trim() ?? '';
+  if (!bankAccountId) throw new AccountingError('Choose a bank account.');
+  if (!chequeNumber) throw new AccountingError('Enter the cheque number.');
+  if (!chequeDate) throw new AccountingError('Enter the cheque date.');
+  await assertChequeBank(tx, input.companyId, bankAccountId);
+  const parsedDate = parseIsoDate(chequeDate);
+  if (input.invoiceId) {
+    const active = await tx.customerCheque.findFirst({
+      where: { companyId: input.companyId, invoiceId: input.invoiceId, status: { in: [...ACTIVE] } },
+      select: { id: true },
+    });
+    if (active) throw new AccountingError('This invoice already has a pending or cleared cheque.');
+  }
+  const duplicate = await tx.customerCheque.findFirst({
+    where: {
+      companyId: input.companyId,
+      status: { in: [...ACTIVE] },
+      chequeNumber: { equals: chequeNumber, mode: 'insensitive' },
+    },
+    select: { id: true },
+  });
+  if (duplicate) throw new AccountingError('That cheque number is already pending or cleared.');
+  const clearing = await clearingAccount(tx, input.companyId);
+  return {
+    id: randomUUID(),
+    clearingAccountId: clearing.id,
+    bankAccountId,
+    chequeNumber,
+    chequeDate: parsedDate,
+  };
+}
+
+export async function insertCustomerCheque(
+  tx: Tx,
+  input: PreparedCustomerCheque & { companyId: string; invoiceId: string; amountFils: number },
+): Promise<void> {
+  try {
+    await tx.customerCheque.create({
+      data: {
+        id: input.id,
+        companyId: input.companyId,
+        invoiceId: input.invoiceId,
+        chequeNumber: input.chequeNumber,
+        bankAccountId: input.bankAccountId,
+        chequeDate: input.chequeDate,
+        amount: filsToDecimalString(input.amountFils),
+        status: 'PENDING',
+      },
+    });
+  } catch (error) {
+    const message = customerChequeConflictMessage(error);
+    if (message) throw new AccountingError(message);
+    throw error;
+  }
+}
+
+export async function clearCustomerCheque(
+  tx: Tx,
+  input: { companyId: string; userId: string | null; chequeId: string; clearedOn: string },
+): Promise<void> {
+  const cheque = await tx.customerCheque.findFirst({
+    where: { id: input.chequeId, companyId: input.companyId },
+    include: { invoice: true },
+  });
+  if (!cheque) throw new AccountingError('Cheque not found.', 404);
+  await tx.$queryRaw`SELECT id FROM "CustomerCheque" WHERE id = ${cheque.id} AND "companyId" = ${input.companyId} FOR UPDATE`;
+  const current = await tx.customerCheque.findFirst({
+    where: { id: cheque.id, companyId: input.companyId },
+    select: { status: true },
+  });
+  if (current?.status !== 'PENDING') throw new AccountingError('Only a pending cheque can be marked cleared.');
+  const clearedOn = parseIsoDate(input.clearedOn);
+  if (clearedOn < cheque.chequeDate) throw new AccountingError('The statement date cannot be before the cheque date.');
+  await ensureAccountingDefaults(tx, input.companyId);
+  const clearing = await clearingAccount(tx, input.companyId);
+  const memo = `Cheque ${cheque.chequeNumber} · ${cheque.invoice.invoiceNumber}`;
+  const amount = filsToDecimalString(toFils(decimalToNumberOrZero(cheque.amount)));
+  const journalId = await insertSavedJournalTx(tx, {
+    companyId: input.companyId,
+    userId: input.userId,
+    entryDate: clearedOn,
+    idempotencyKey: `customer-cheque-clear:${cheque.id}`,
+    lines: [
+      { accountId: cheque.bankAccountId, debit: amount, credit: '', memo },
+      { accountId: clearing.id, debit: '', credit: amount, memo },
+    ],
+  });
+  await tx.customerCheque.update({
+    where: { id: cheque.id },
+    data: { status: 'CLEARED', clearedOn, clearJournalEntryId: journalId },
+  });
+}
+
+export async function bounceCustomerCheque(
+  tx: Tx,
+  input: { companyId: string; userId: string | null; chequeId: string; bouncedOn: string },
+): Promise<void> {
+  const cheque = await tx.customerCheque.findFirst({
+    where: { id: input.chequeId, companyId: input.companyId },
+    include: { invoice: true },
+  });
+  if (!cheque) throw new AccountingError('Cheque not found.', 404);
+  await tx.$queryRaw`SELECT id FROM "CustomerCheque" WHERE id = ${cheque.id} AND "companyId" = ${input.companyId} FOR UPDATE`;
+  const current = await tx.customerCheque.findFirst({
+    where: { id: cheque.id, companyId: input.companyId },
+    include: { invoice: true },
+  });
+  if (!current || current.status !== 'PENDING') throw new AccountingError('Only a pending cheque can be marked bounced.');
+  if (!current.invoice.paymentJournalEntryId) throw new AccountingError('This payment is already void.');
+  const bouncedOn = parseIsoDate(input.bouncedOn);
+  if (bouncedOn < current.chequeDate) throw new AccountingError('The date cannot be before the cheque date.');
+  const reversalId = await insertSavedReversalTx(tx, {
+    companyId: input.companyId,
+    userId: input.userId,
+    sourceId: current.invoice.paymentJournalEntryId,
+    idempotencyKey: `sales-invoice-receipt-void:${current.id}`,
+    entryDate: bouncedOn,
+  });
+  await tx.salesInvoice.update({
+    where: { id: current.invoiceId },
+    data: { paymentAccountId: null, paymentJournalEntryId: null },
+  });
+  await tx.customerCheque.update({
+    where: { id: current.id },
+    data: { status: 'BOUNCED', bouncedOn, bounceJournalEntryId: reversalId },
+  });
+}
+
+export type ChequeRegisterRow = {
+  id: string;
+  type: 'PAYABLE' | 'RECEIVABLE';
+  date: string;
+  chequeNumber: string;
+  partyName: string;
+  documentNumber: string;
+  bankAccountId: string;
+  bankName: string;
+  amountFils: number;
+  status: 'PENDING' | 'CLEARED' | 'VOID' | 'BOUNCED';
+  clearedOn: string | null;
+  bouncedOn: string | null;
+};
+
+export async function listCustomerCheques(db: Reader, companyId: string): Promise<ChequeRegisterRow[]> {
+  const rows = await db.customerCheque.findMany({
+    where: { companyId },
+    include: {
+      bankAccount: { select: { name: true } },
+      invoice: { include: { customer: { select: { name: true } } } },
+    },
+    orderBy: [{ chequeDate: 'desc' }, { createdAt: 'desc' }],
+  });
+  return rows.map((row) => ({
+    id: row.id,
+    type: 'RECEIVABLE' as const,
+    date: dateKey(row.chequeDate),
+    chequeNumber: row.chequeNumber,
+    partyName: row.invoice.customer.name,
+    documentNumber: row.invoice.invoiceNumber,
+    bankAccountId: row.bankAccountId,
+    bankName: row.bankAccount.name,
+    amountFils: toFils(decimalToNumberOrZero(row.amount)),
+    status: row.status,
+    clearedOn: row.clearedOn ? dateKey(row.clearedOn) : null,
+    bouncedOn: row.bouncedOn ? dateKey(row.bouncedOn) : null,
+  }));
+}

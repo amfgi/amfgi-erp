@@ -19,6 +19,33 @@ export type SuppliersListResponse = {
   total: number;
 };
 
+export type PayablePerson = { id: string; name: string };
+
+export type SupplierPayableLink = {
+  mode: 'own' | 'existing' | 'none';
+  accountId: string | null;
+  accountName: string | null;
+  inactive: boolean;
+  sharedWith: PayablePerson[];
+  dedicated: {
+    accountId: string;
+    accountName: string;
+    inactive: boolean;
+    sharedWith: PayablePerson[];
+  } | null;
+};
+
+export type PayableLedgerOption = {
+  id: string;
+  name: string;
+  code: string | null;
+  sharedWith: PayablePerson[];
+};
+
+export type PayableLedgerBody =
+  | { mode: 'own' }
+  | { mode: 'existing'; accountId: string };
+
 export interface Supplier {
   id: string;
   companyId: string;
@@ -38,6 +65,7 @@ export interface Supplier {
   tradeLicenseExpiry?: string | Date | null;
   trnNumber?: string | null;
   trnExpiry?: string | Date | null;
+  payableLedger?: SupplierPayableLink;
   contactsJson?: unknown;
   createdAt?: string | Date;
   updatedAt?: string | Date;
@@ -73,23 +101,37 @@ export const suppliersApi = appApi.injectEndpoints({
           : [{ type: 'Supplier', id: 'LIST' }],
     }),
 
+    getPayableLedgers: builder.query<PayableLedgerOption[], string | void>({
+      query: (supplierId) => {
+        const params = new URLSearchParams();
+        if (supplierId) params.set('supplierId', supplierId);
+        const query = params.toString();
+        return `/suppliers/payable-ledgers${query ? `?${query}` : ''}`;
+      },
+      transformResponse: (r: { data: { items: PayableLedgerOption[] } }) => r.data.items,
+      providesTags: [{ type: 'Supplier', id: 'PAYABLE_LEDGERS' }],
+    }),
+
     getSupplierById: builder.query<Supplier, string>({
       query: (id) => `/suppliers/${id}`,
       transformResponse: (r: { data: Supplier }) => r.data,
       providesTags: (result, error, id) => [{ type: 'Supplier', id }],
     }),
 
-    createSupplier: builder.mutation<Supplier, Partial<Supplier>>({
+    createSupplier: builder.mutation<Supplier, Partial<Supplier> & { payableLedger?: PayableLedgerBody }>({
       query: (body) => ({
         url: '/suppliers',
         method: 'POST',
         body,
       }),
       transformResponse: (r: { data: Supplier }) => r.data,
-      invalidatesTags: [{ type: 'Supplier', id: 'LIST' }],
+      invalidatesTags: [
+        { type: 'Supplier', id: 'LIST' },
+        { type: 'Supplier', id: 'PAYABLE_LEDGERS' },
+      ],
     }),
 
-    updateSupplier: builder.mutation<Supplier, { id: string; data: Partial<Supplier> }>({
+    updateSupplier: builder.mutation<Supplier, { id: string; data: Partial<Supplier> & { payableLedger?: PayableLedgerBody } }>({
       query: ({ id, data }) => ({
         url: `/suppliers/${id}`,
         method: 'PUT',
@@ -99,6 +141,7 @@ export const suppliersApi = appApi.injectEndpoints({
       invalidatesTags: (result, error, { id }) => [
         { type: 'Supplier', id },
         { type: 'Supplier', id: 'LIST' },
+        { type: 'Supplier', id: 'PAYABLE_LEDGERS' },
       ],
     }),
 
@@ -155,6 +198,7 @@ export const {
   useGetSuppliersPageQuery,
   useLazyGetSuppliersPageQuery,
   useGetSupplierByIdQuery,
+  useGetPayableLedgersQuery,
   useLazyGetSupplierByIdQuery,
   useCreateSupplierMutation,
   useUpdateSupplierMutation,

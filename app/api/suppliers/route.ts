@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
 import {
   canCreateSuppliers,
   canViewSuppliers,
@@ -13,7 +14,19 @@ import {
   prismaPartyFieldsFromBody,
 } from '@/lib/partyListRecordPayload';
 import { parseListLimit, parseListOffset } from '@/lib/pagination/serverList';
+import {
+  PayableError,
+  assignSupplierPayable,
+  emptyPayableLink,
+  payableLinksForSuppliers,
+  type PayableChoice,
+} from '@/lib/suppliers/supplierPayable';
 import { z } from 'zod';
+
+const payableLedgerSchema = z.union([
+  z.object({ mode: z.literal('own') }),
+  z.object({ mode: z.literal('existing'), accountId: z.string() }),
+]);
 
 const CreateSupplierSchema = z
   .object({
@@ -25,8 +38,19 @@ const CreateSupplierSchema = z
     city: z.string().max(100).optional(),
     country: z.string().max(100).optional(),
     isActive: z.boolean().default(true),
+    payableLedger: payableLedgerSchema.optional(),
   })
   .merge(partyListPartyFieldsSchema);
+
+type SupplierRecord = Parameters<typeof serializeSupplierWithContacts>[0];
+
+async function presentSuppliers(companyId: string, suppliers: SupplierRecord[]) {
+  const links = await payableLinksForSuppliers(prisma, companyId, suppliers);
+  return suppliers.map((supplier) => ({
+    ...serializeSupplierWithContacts(supplier),
+    payableLedger: links.get(supplier.id) ?? emptyPayableLink(),
+  }));
+}
 
 function buildSupplierListWhere(
   companyId: string,
@@ -109,7 +133,7 @@ export async function GET(req: Request) {
       ]);
 
       return successResponse({
-        items: suppliers.map(serializeSupplierWithContacts),
+        items: await presentSuppliers(companyId, suppliers),
         total,
       });
     }
@@ -126,7 +150,7 @@ export async function GET(req: Request) {
         },
       },
     });
-    return successResponse(suppliers.map(serializeSupplierWithContacts));
+    return successResponse(await presentSuppliers(companyId, suppliers));
   } catch (err) {
     return errorResponse('Failed to fetch suppliers', 500);
   }
@@ -166,6 +190,7 @@ export async function POST(req: Request) {
     const contactPersonFallback = p.contactPerson?.trim() || null;
     const phoneFallback = p.phone?.trim() || null;
     const supplier = await prisma.$transaction(async (tx) => {
+      if (p.payableLedger) await ensureAccountingDefaults(tx, companyId);
       const created = await tx.supplier.create({
         data: {
           companyId,
@@ -191,6 +216,9 @@ export async function POST(req: Request) {
         supplierId: created.id,
         contacts: party.contacts,
       });
+      if (p.payableLedger) {
+        await assignSupplierPayable(tx, companyId, created.id, p.payableLedger satisfies PayableChoice);
+      }
       return tx.supplier.findUniqueOrThrow({
         where: { id: created.id },
         include: {
@@ -206,8 +234,10 @@ export async function POST(req: Request) {
       entity: 'supplier',
       action: 'created',
     });
-    return successResponse(serializeSupplierWithContacts(supplier), 201);
+    const [presented] = await presentSuppliers(companyId, [supplier]);
+    return successResponse(presented, 201);
   } catch (err: unknown) {
+    if (err instanceof PayableError) return errorResponse(err.message, 422);
     const errorMsg = err instanceof Error ? err.message : 'Failed to create supplier';
     if (errorMsg.includes('Unique constraint failed')) {
       return errorResponse('Supplier name already exists for this company', 409);

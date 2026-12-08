@@ -1,11 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useBreadcrumbLabel } from '@/components/layout/BreadcrumbLabel';
 import toast from 'react-hot-toast';
 import { Badge } from '@/components/ui/Badge';
+import SearchSelect from '@/components/ui/SearchSelect';
 import { Button } from '@/components/ui/shadcn/button';
 import {
   emptySupplierPartyFormState,
@@ -16,8 +17,10 @@ import {
 } from '@/lib/partyFormUi';
 import {
   useCreateSupplierMutation,
+  useGetPayableLedgersQuery,
   useGetSupplierByIdQuery,
   useUpdateSupplierMutation,
+  type PayableLedgerBody,
 } from '@/store/hooks';
 
 type SupplierEditorMode = 'create' | 'edit';
@@ -100,6 +103,9 @@ export default function SupplierEditor({
   });
   const [createSupplier, { isLoading: isCreating }] = useCreateSupplierMutation();
   const [updateSupplier, { isLoading: isUpdating }] = useUpdateSupplierMutation();
+  const { data: payableLedgers = [] } = useGetPayableLedgersQuery(supplierId ?? '');
+  const [ledgerChoice, setLedgerChoice] = useState<'own' | 'existing'>('own');
+  const [existingLedgerId, setExistingLedgerId] = useState('');
   const baseForm = useMemo(
     () => (isEdit && supplier ? supplierToPartyFormState(supplier) : emptySupplierPartyFormState()),
     [isEdit, supplier],
@@ -111,7 +117,44 @@ export default function SupplierEditor({
   useBreadcrumbLabel(isEdit ? form.name : null);
   const isActive = isActiveDraft ?? baseIsActive;
 
+  useEffect(() => {
+    if (!supplier) return;
+    if (supplier.payableLedger?.mode === 'existing') {
+      setLedgerChoice('existing');
+      setExistingLedgerId(supplier.payableLedger.accountId ?? '');
+      return;
+    }
+    setLedgerChoice('own');
+    setExistingLedgerId('');
+  }, [supplier]);
+
   const saving = isCreating || isUpdating;
+  const ledgerItems = useMemo(() => {
+    const items = payableLedgers.map((ledger) => {
+      const shared = ledger.sharedWith.map((person) => person.name).filter(Boolean).join(', ');
+      return {
+        id: ledger.id,
+        label: ledger.name,
+        searchText: `${ledger.code ?? ''} ${ledger.name} ${shared}`.trim(),
+        shared: shared ? `Also used by ${shared}` : '',
+      };
+    });
+    const current = supplier?.payableLedger;
+    if (
+      current?.mode === 'existing'
+      && current.accountId
+      && current.accountName
+      && !items.some((item) => item.id === current.accountId)
+    ) {
+      items.unshift({
+        id: current.accountId,
+        label: current.inactive ? `${current.accountName} (Inactive)` : current.accountName,
+        searchText: current.accountName,
+        shared: '',
+      });
+    }
+    return items;
+  }, [payableLedgers, supplier?.payableLedger]);
   const pageTitle = isEdit ? 'Edit supplier' : 'Create supplier';
   const pageDescription = isEdit
     ? 'Update supplier details in a dedicated page that mirrors the third-party party API field structure.'
@@ -165,7 +208,17 @@ export default function SupplierEditor({
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    const payload = { ...supplierPartyFormToApiBody(form), isActive };
+    let payableLedger: PayableLedgerBody;
+    if (ledgerChoice === 'existing') {
+      if (!existingLedgerId) {
+        toast.error('Choose a payable ledger.');
+        return;
+      }
+      payableLedger = { mode: 'existing', accountId: existingLedgerId };
+    } else {
+      payableLedger = { mode: 'own' };
+    }
+    const payload = { ...supplierPartyFormToApiBody(form), isActive, payableLedger };
 
     try {
       if (isEdit && supplierId) {
@@ -380,6 +433,69 @@ export default function SupplierEditor({
                 </select>
               </Field>
             </div>
+          </Section>
+
+          <Section
+            eyebrow="Accounts payable"
+            title="Supplier ledger"
+            description="Bills for this supplier post to this ledger. Several suppliers can share one account."
+          >
+            <label className="grid grid-cols-[18px_minmax(0,1fr)] gap-3 rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
+              <input
+                type="radio"
+                name="supplier-payable-ledger"
+                className="mt-1"
+                checked={ledgerChoice === 'own'}
+                onChange={() => setLedgerChoice('own')}
+              />
+              <span>
+                <span className="block text-sm font-medium text-slate-900 dark:text-white">
+                  {supplier?.payableLedger?.dedicated
+                    ? "This supplier's ledger"
+                    : `Create a ledger named ${form.name.trim() || 'this supplier'}`}
+                </span>
+                {ledgerChoice === 'own' ? (
+                  <span className="mt-2 block rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-700 dark:border-slate-800 dark:text-slate-200">
+                    {supplier?.payableLedger?.dedicated
+                      ? supplier.payableLedger.dedicated.accountName
+                      : `Accounts Payable / ${form.name.trim() || 'Supplier name'}`}
+                  </span>
+                ) : null}
+              </span>
+            </label>
+            <label className="grid grid-cols-[18px_minmax(0,1fr)] gap-3 rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
+              <input
+                type="radio"
+                name="supplier-payable-ledger"
+                className="mt-1"
+                checked={ledgerChoice === 'existing'}
+                onChange={() => setLedgerChoice('existing')}
+              />
+              <span>
+                <span className="block text-sm font-medium text-slate-900 dark:text-white">Use an existing payable ledger</span>
+                <span className="mt-1 block text-xs text-slate-500">No new ledger is created for this supplier.</span>
+                {ledgerChoice === 'existing' ? (
+                  <span className="mt-3 block">
+                    <SearchSelect
+                      items={ledgerItems}
+                      value={existingLedgerId}
+                      onChange={setExistingLedgerId}
+                      placeholder="Search payable ledgers"
+                      openOnFocus
+                      minCharactersToSearch={0}
+                      dropdownInPortal
+                      inputProps={{ className: INPUT_CLASS }}
+                      renderItem={(item) => (
+                        <span className="block">
+                          <span className="block">{item.label}</span>
+                          {item.shared ? <span className="block text-xs text-slate-500">{item.shared}</span> : null}
+                        </span>
+                      )}
+                    />
+                  </span>
+                ) : null}
+              </span>
+            </label>
           </Section>
 
           <Section

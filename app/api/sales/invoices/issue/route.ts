@@ -16,6 +16,7 @@ export async function POST(req: Request) {
     const date = typeof record.date === 'string' ? record.date.trim() : '';
     const receivableAccountId = typeof record.receivableAccountId === 'string' ? record.receivableAccountId.trim() : '';
     const paymentAccountId = typeof record.paymentAccountId === 'string' ? record.paymentAccountId.trim() : '';
+    const method = timing === 'now' && record.method === 'CHEQUE' ? 'CHEQUE' : 'CASH';
     return successResponse(
       await issueInvoice({
         companyId: session.companyId,
@@ -36,7 +37,11 @@ export async function POST(req: Request) {
         timing,
         date,
         receivableAccountId,
-        paymentAccountId: timing === 'now' ? paymentAccountId : null,
+        paymentAccountId: timing === 'now' && method === 'CASH' ? paymentAccountId : null,
+        method: timing === 'now' ? method : 'CASH',
+        bankAccountId: method === 'CHEQUE' && typeof record.bankAccountId === 'string' ? record.bankAccountId : null,
+        chequeNumber: method === 'CHEQUE' && typeof record.chequeNumber === 'string' ? record.chequeNumber : null,
+        chequeDate: method === 'CHEQUE' && typeof record.chequeDate === 'string' ? record.chequeDate : null,
       }),
       201,
     );

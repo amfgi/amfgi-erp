@@ -12,12 +12,17 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const record = body && typeof body === 'object' ? body as Record<string, unknown> : {};
     const date = typeof record.date === 'string' ? record.date.trim() : '';
     const paymentAccountId = typeof record.paymentAccountId === 'string' ? record.paymentAccountId.trim() : '';
+    const method = record.method === 'CHEQUE' ? 'CHEQUE' : 'CASH';
     return successResponse(await receiveInvoicePayment({
       companyId: session.companyId,
       id,
       userId: session.userId,
       date,
       paymentAccountId,
+      method,
+      bankAccountId: method === 'CHEQUE' && typeof record.bankAccountId === 'string' ? record.bankAccountId : null,
+      chequeNumber: method === 'CHEQUE' && typeof record.chequeNumber === 'string' ? record.chequeNumber : null,
+      chequeDate: method === 'CHEQUE' && typeof record.chequeDate === 'string' ? record.chequeDate : null,
     }));
   } catch (error) {
     return salesErrorResponse(error);

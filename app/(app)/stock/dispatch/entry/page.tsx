@@ -8,6 +8,8 @@ import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Badge } from '@/components/ui/shadcn/badge';
 import SearchSelect from '@/components/ui/SearchSelect';
 import DispatchLineGrid from '@/components/stock/DispatchLineGrid';
+import { documentDateProblem, dubaiTomorrowYmd, THROUGH_TOMORROW_MESSAGE } from '@/lib/documents/documentDateLimit';
+import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
 import { cn } from '@/lib/utils';
 import toast from 'react-hot-toast';
 import {
@@ -242,7 +244,7 @@ export default function DispatchMaterialsPage() {
 
   const [lines,        setLines]        = useState<Line[]>(() => normalizeLines([emptyLine()]));
   const [selectedJob,  setSelectedJob]  = useState('');
-  const [date,         setDate]         = useState(() => new Date().toISOString().slice(0, 10));
+  const [date,         setDate]         = useState(() => dubaiTodayYmd());
   const [notes,        setNotes]        = useState('');
   const [overrideReason, setOverrideReason] = useState('');
   const [submitting,   setSubmitting]   = useState(false);
@@ -582,6 +584,8 @@ export default function DispatchMaterialsPage() {
 
   const validateAndSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const dateProblem = documentDateProblem(date, dubaiTomorrowYmd(), THROUGH_TOMORROW_MESSAGE);
+    if (dateProblem) { toast.error(dateProblem); return; }
     if (!selectedJob) { toast.error('Select a job'); return; }
 
     const validLines = lines.filter((l) => l.materialId && l.dispatchQty);
@@ -826,6 +830,7 @@ export default function DispatchMaterialsPage() {
               <input
                 type="date"
                 required
+                max={dubaiTomorrowYmd()}
                 value={date}
                 onChange={(e) => handleDateChange(e.target.value)}
                 className="w-full rounded-md border border-border bg-background px-3 py-2.5 text-sm text-foreground shadow-sm focus:outline-none focus:ring-2 focus:ring-ring"
