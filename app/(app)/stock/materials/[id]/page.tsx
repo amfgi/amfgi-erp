@@ -131,10 +131,8 @@ function byNewestApplied<T extends { id: string; timestamp: string | Date }>(row
   });
 }
 
-function formatInventoryCost(currencyCode: string, unit: string, amount: number | string) {
-  const money = `${currencyCode} ${Number(amount).toFixed(4)}`;
-  const baseUnit = unit.trim();
-  return baseUnit ? `${money} / ${baseUnit}` : money;
+function formatHistoryAmount(currencyCode: string, amount: number | string) {
+  return `${currencyCode} ${Number(amount)}`;
 }
 
 function PriceHistoryNote({ notes }: { notes?: string | null }) {
@@ -1606,13 +1604,12 @@ function MaterialEditor({
                               {log.source === 'manual' ? 'Manual update' : 'Bill-linked'}
                             </span>
                             <span className={Number(log.currentPrice) > Number(log.previousPrice) ? 'text-red-600 dark:text-red-300' : 'text-emerald-700 dark:text-emerald-300'}>
-                              {formatInventoryCost(currencyCode, material?.unit || unit, log.previousPrice)} → {formatInventoryCost(currencyCode, material?.unit || unit, log.currentPrice)}
+                              {formatHistoryAmount(currencyCode, log.previousPrice)} → {formatHistoryAmount(currencyCode, log.currentPrice)}
                             </span>
                           </div>
                           {log.enteredPrice != null && log.enteredPrice !== '' ? (
                             <p className="mt-1 text-xs text-muted-foreground">
                               Entered {currencyCode} {Number(log.enteredPrice).toFixed(2)}
-                              {log.enteredUnit ? ` / ${log.enteredUnit}` : ''}
                             </p>
                           ) : null}
                           <p className="mt-2 text-xs text-muted-foreground">{formatDateTime(log.timestamp)}</p>
