@@ -1,14 +1,13 @@
 import { Prisma } from '@prisma/client';
-import { decimalEqualsNullable, decimalToNumberOrZero } from '@/lib/utils/decimal';
+import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { recalculateAssemblyAncestorsTx } from '@/lib/utils/materialAssembly';
+import { buildReceiptPriceLogNote } from '@/lib/utils/priceLogNotes';
 
 type TxClient = Prisma.TransactionClient;
 
-export function buildReceiptPriceLogNote(receiptNumber: string) {
-  return `Updated via goods receipt: ${receiptNumber}`;
-}
+export { buildReceiptPriceLogNote } from '@/lib/utils/priceLogNotes';
 
-/** Removes price-log rows from a goods receipt and reverts material unit cost when still at the receipt price. */
+/** Removes price-log rows from a goods receipt and reverts material unit cost when that receipt is still the latest price. */
 export async function reverseReceiptPriceLogUpdates(
   tx: TxClient,
   args: {
@@ -23,40 +22,50 @@ export async function reverseReceiptPriceLogUpdates(
       companyId: args.companyId,
       notes: note,
     },
-    orderBy: { timestamp: 'asc' },
+    orderBy: [{ timestamp: 'desc' }, { id: 'desc' }],
   });
 
   if (logs.length === 0) return;
 
-  const revertedMaterialIds = new Set<string>();
-
+  const logsByMaterial = new Map<string, typeof logs>();
   for (const log of logs) {
-    const material = await tx.material.findUnique({
-      where: { id: log.materialId },
-      select: { unitCost: true },
-    });
-    if (!material) continue;
-
-    const currentCost = decimalToNumberOrZero(material.unitCost);
-    const receiptSetCost = decimalToNumberOrZero(log.currentPrice);
-    if (!decimalEqualsNullable(currentCost, receiptSetCost)) continue;
-
-    const previousPrice = decimalToNumberOrZero(log.previousPrice);
-    await tx.material.update({
-      where: { id: log.materialId },
-      data: { unitCost: previousPrice },
-    });
-    revertedMaterialIds.add(log.materialId);
+    const bucket = logsByMaterial.get(log.materialId) ?? [];
+    bucket.push(log);
+    logsByMaterial.set(log.materialId, bucket);
   }
 
-  await tx.priceLog.deleteMany({
-    where: {
-      companyId: args.companyId,
-      notes: note,
-    },
-  });
+  const reverted: Array<{ materialId: string; previousPrice: number }> = [];
 
-  for (const materialId of revertedMaterialIds) {
-    await recalculateAssemblyAncestorsTx(tx, args.companyId, materialId, args.changedBy);
+  for (const [materialId, materialLogs] of logsByMaterial) {
+    const latestReceiptLog = materialLogs[0];
+    const latestAny = await tx.priceLog.findFirst({
+      where: { companyId: args.companyId, materialId },
+      orderBy: [{ timestamp: 'desc' }, { id: 'desc' }],
+      select: { id: true },
+    });
+    if (!latestAny || latestAny.id !== latestReceiptLog.id) continue;
+
+    reverted.push({
+      materialId,
+      previousPrice: decimalToNumberOrZero(latestReceiptLog.previousPrice),
+    });
+  }
+
+  for (const row of reverted) {
+    await tx.material.update({
+      where: { id: row.materialId },
+      data: { unitCost: row.previousPrice },
+    });
+    await tx.priceLog.deleteMany({
+      where: {
+        companyId: args.companyId,
+        materialId: row.materialId,
+        notes: note,
+      },
+    });
+  }
+
+  for (const row of reverted) {
+    await recalculateAssemblyAncestorsTx(tx, args.companyId, row.materialId, args.changedBy);
   }
 }

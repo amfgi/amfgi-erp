@@ -12,6 +12,7 @@ import {
 import { applyMaterialWarehouseDelta } from '@/lib/warehouses/stockWarehouses';
 import { canViewFormulaMaterialsApi } from '@/lib/permissions/stockModuleAccess';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
+import { isDynamicStockAssembly } from '@/lib/utils/materialAssembly';
 import { lowStockMaterialsFromSql } from '@/lib/stock/lowStock';
 import { sortMaterialsBySearchRelevance } from '@/lib/pagination/materialSearchRelevance';
 import { buildMaterialListOrderBy } from '@/lib/pagination/materialListSort';
@@ -290,6 +291,24 @@ export async function POST(req: Request) {
     }
 
     const openingStock = decimalToNumberOrZero(parsed.data.currentStock);
+    const openingUnitCost = decimalToNumber(parsed.data.unitCost) ?? null;
+    const dynamicAssembly = isDynamicStockAssembly(
+      parsed.data.stockType,
+      parsed.data.assemblyUseDynamicCost ?? true
+    );
+    if (!dynamicAssembly && openingUnitCost !== null && openingUnitCost > 0) {
+      await tx.priceLog.create({
+        data: {
+          companyId,
+          materialId: mat.id,
+          previousPrice: 0,
+          currentPrice: openingUnitCost,
+          source: 'manual',
+          changedBy: session.user.name || session.user.email || session.user.id,
+        },
+      });
+    }
+
     if (openingStock > 0 && warehouseRef.warehouseId) {
       await applyMaterialWarehouseDelta(
         tx,

@@ -29,8 +29,6 @@ import type {
   ReceiptAdjustmentImpactResponse,
   ReceiptEntry,
 } from '@/store/api/endpoints/receipts';
-import { ReceiptCorrectionHistoryPanel } from '@/components/stock/ReceiptCorrectionHistoryPanel';
-
 function formatMoney(value: number, currencyCode: string) {
   return `${currencyCode} ${value.toLocaleString('en-AE', {
     minimumFractionDigits: 2,
@@ -69,6 +67,10 @@ function receiptHasConsumedLines(entry: ReceiptEntry) {
 
 function receiptBillAmount(entry: ReceiptEntry) {
   return entry.billAmount ?? entry.totalValue;
+}
+
+function receiptEditHref(receiptNumber: string) {
+  return `/stock/goods-receipt/receive?edit=${encodeURIComponent(receiptNumber)}`;
 }
 
 function transactionBadgeVariant(type: string) {
@@ -124,7 +126,6 @@ export default function GoodsReceiptPage() {
     const d = new Date().toISOString().split('T')[0];
     return `${d.slice(0, 7)}-01`;
   });
-  const [viewEntry, setViewEntry] = useState<ReceiptEntry | null>(null);
   const [deleteModal, setDeleteModal] = useState<{ open: boolean; entry: ReceiptEntry | null }>({
     open: false,
     entry: null,
@@ -260,26 +261,6 @@ export default function GoodsReceiptPage() {
 
       const options: ContextMenuOption[] = [
         {
-          label: 'View details',
-          icon: (
-            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-              />
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
-              />
-            </svg>
-          ),
-          action: () => setViewEntry(entry),
-        },
-        {
           label: 'Review adjustment impact',
           icon: (
             <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -308,7 +289,7 @@ export default function GoodsReceiptPage() {
               />
             </svg>
           ),
-          action: () => router.push(`/stock/goods-receipt/receive?edit=${entry.receiptNumber}`),
+          action: () => router.push(receiptEditHref(entry.receiptNumber)),
         });
       }
 
@@ -325,7 +306,7 @@ export default function GoodsReceiptPage() {
               />
             </svg>
           ),
-          action: () => router.push(`/stock/goods-receipt/receive?edit=${entry.receiptNumber}`),
+          action: () => router.push(receiptEditHref(entry.receiptNumber)),
         });
       }
 
@@ -367,7 +348,7 @@ export default function GoodsReceiptPage() {
         e.clientX,
         e.clientY,
         options,
-        entry.status === 'active' ? `/stock/goods-receipt/receive?edit=${entry.receiptNumber}` : undefined,
+        receiptEditHref(entry.receiptNumber),
       );
     },
     [canDelete, openContextMenu, router]
@@ -396,15 +377,6 @@ export default function GoodsReceiptPage() {
       }).unwrap();
       toast.success('Receipt cancelled successfully');
       setCancelModal({ open: false, entry: null, reason: '' });
-
-      if (viewEntry?.receiptNumber === cancelModal.entry.receiptNumber) {
-        setViewEntry({
-          ...viewEntry,
-          status: 'cancelled',
-          cancelledAt: new Date().toISOString(),
-          cancellationReason: reason ?? null,
-        });
-      }
     } catch (error: unknown) {
       toast.error(extractErrorMessage(error, 'Failed to cancel receipt'));
     }
@@ -431,7 +403,7 @@ export default function GoodsReceiptPage() {
     }
 
     try {
-      const result = await adjustReceiptEntry({
+      await adjustReceiptEntry({
         receiptNumber: adjustmentImpactModal.entry.receiptNumber,
         reason,
       }).unwrap();
@@ -445,14 +417,6 @@ export default function GoodsReceiptPage() {
         data: refreshedImpact,
         reason: '',
       }));
-
-      if (viewEntry?.receiptNumber === adjustmentImpactModal.entry.receiptNumber) {
-        setViewEntry({
-          ...viewEntry,
-          adjustedAt: result.adjustedAt,
-          adjustmentReason: result.reason,
-        });
-      }
 
       toast.success('Receipt adjustment posted successfully');
     } catch (error: unknown) {
@@ -709,8 +673,8 @@ export default function GoodsReceiptPage() {
           enableColumnDisplayOptions
           preferenceKey="stock-goods-receipt-table"
           onRowContextMenu={handleContextMenu}
-          onRowDoubleClick={(entry) => setViewEntry(entry)}
-          onRowClick={(entry) => setViewEntry(entry)}
+          onRowDoubleClick={(entry) => router.push(receiptEditHref(entry.receiptNumber))}
+          onRowClick={(entry) => router.push(receiptEditHref(entry.receiptNumber))}
           serverPagination={{
             page,
             pageSize,
@@ -724,128 +688,6 @@ export default function GoodsReceiptPage() {
           }}
         />
       </SectionShell>
-
-      {viewEntry ? (
-        <>
-          <div className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" onClick={() => setViewEntry(null)} />
-          <div className="fixed left-1/2 top-1/2 z-50 w-[min(94vw,52rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
-            <div className="flex flex-col gap-5 border-b border-slate-200 pb-5 dark:border-slate-700 md:flex-row md:items-start md:justify-between">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-emerald-700 dark:text-emerald-300/75">
-                  Receipt detail
-                </p>
-                <h2 className="mt-2 text-xl font-semibold text-slate-900 dark:text-white">
-                  {viewEntry.receiptNumber}
-                </h2>
-                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                  {viewEntry.supplier || 'No supplier linked'} · {formatDate(viewEntry.receivedDate)}
-                </p>
-                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                  <span>LPO: {viewEntry.lpoNumber || '-'}</span>
-                  <span>Invoice: {viewEntry.supplierInvoiceNumber || '-'}</span>
-                </div>
-                {viewEntry.status === 'cancelled' ? (
-                  <p className="mt-2 text-sm text-amber-700 dark:text-amber-300">
-                    Cancelled{viewEntry.cancelledAt ? ` on ${formatDate(viewEntry.cancelledAt)}` : ''}.
-                    {viewEntry.cancellationReason ? ` Reason: ${viewEntry.cancellationReason}` : ''}
-                  </p>
-                ) : viewEntry.adjustedAt ? (
-                  <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-300">
-                    Remaining stock adjusted{viewEntry.adjustedAt ? ` on ${formatDate(viewEntry.adjustedAt)}` : ''}.
-                    {viewEntry.adjustmentReason ? ` Reason: ${viewEntry.adjustmentReason}` : ''}
-                  </p>
-                ) : null}
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 text-sm md:min-w-[18rem]">
-                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 dark:border-slate-700 dark:bg-slate-950/70">
-                  <p className="text-xs uppercase tracking-[0.16em] text-slate-500 dark:text-slate-500">Value (incl. tax)</p>
-                  <p className="mt-1 font-semibold text-emerald-700 dark:text-emerald-300">
-                    {formatMoney(receiptBillAmount(viewEntry), currencyCode)}
-                  </p>
-                  {viewEntry.includeTax && viewEntry.taxAmount != null && viewEntry.taxAmount > 0 ? (
-                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-500">
-                      Subtotal {formatMoney(viewEntry.totalValue, currencyCode)} · VAT{' '}
-                      {formatMoney(viewEntry.taxAmount, currencyCode)}
-                    </p>
-                  ) : null}
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 dark:border-slate-700 dark:bg-slate-950/70">
-                  <p className="text-xs uppercase tracking-[0.16em] text-slate-500 dark:text-slate-500">Lines</p>
-                  <p className="mt-1 font-semibold text-slate-900 dark:text-white">{viewEntry.itemsCount}</p>
-                </div>
-              </div>
-            </div>
-
-            {viewEntry.notes ? (
-              <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-700 dark:bg-slate-950/70">
-                <p className="text-xs uppercase tracking-[0.16em] text-slate-500 dark:text-slate-500">Notes</p>
-                <p className="mt-1 text-sm text-slate-700 dark:text-slate-300">{viewEntry.notes}</p>
-              </div>
-            ) : null}
-
-            <div className="mt-5">
-              <p className="text-sm font-medium text-slate-900 dark:text-white">Line items</p>
-              <div className="mt-3 space-y-2 max-h-[18rem] overflow-y-auto">
-                {viewEntry.materials.map((material, index) => (
-                  <div
-                    key={`${material.materialId}-${index}`}
-                    className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-700 dark:bg-slate-950/80"
-                  >
-                    <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-                      <div>
-                        <p className="font-medium text-slate-900 dark:text-white">{material.materialName}</p>
-                        <p className="mt-1 text-xs text-slate-500 dark:text-slate-500">
-                          Batch {material.batchNumber || '-'}
-                        </p>
-                        {material.warehouseName ? (
-                          <p className="mt-1 text-xs text-slate-500 dark:text-slate-500">
-                            Warehouse: {material.warehouseName}
-                          </p>
-                        ) : null}
-                      </div>
-                      <div className="text-left md:text-right">
-                        <p className="font-mono text-sm font-semibold text-emerald-700 dark:text-emerald-300">
-                          {material.quantityReceived} {material.unit}
-                        </p>
-                        <p className="mt-1 text-xs text-slate-500 dark:text-slate-500">
-                          {formatMoney(material.unitCost, currencyCode)} / unit
-                        </p>
-                      </div>
-                    </div>
-                    <div className="mt-3 flex items-center justify-between border-t border-slate-200 pt-3 text-xs dark:border-slate-700">
-                      <span className="text-slate-500 dark:text-slate-500">
-                        Available after receipt: {material.quantityAvailable.toFixed(3)}
-                      </span>
-                      <span className="font-medium text-slate-700 dark:text-slate-300">
-                        {formatMoney(material.totalCost, currencyCode)}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <ReceiptCorrectionHistoryPanel receiptNumber={viewEntry.receiptNumber} />
-
-            <div className="mt-6 flex justify-end gap-3 border-t border-slate-200 pt-4 dark:border-slate-700">
-              <Button type="button" variant="ghost" size="sm" onClick={() => setViewEntry(null)}>
-                Close
-              </Button>
-              {viewEntry.status === 'active' ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  data-nav-href={`/stock/goods-receipt/receive?edit=${viewEntry.receiptNumber}`}
-                  onClick={() => router.push(`/stock/goods-receipt/receive?edit=${viewEntry.receiptNumber}`)}
-                >
-                  {receiptHasConsumedLines(viewEntry) ? 'Open bill' : 'Edit receipt'}
-                </Button>
-              ) : null}
-            </div>
-          </div>
-        </>
-      ) : null}
 
       {adjustmentImpactModal.open && adjustmentImpactModal.entry ? (
         <>

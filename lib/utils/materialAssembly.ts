@@ -6,6 +6,13 @@ function roundMoney(value: number): number {
   return Number(value.toFixed(4));
 }
 
+export function isDynamicStockAssembly(
+  stockType: string | null | undefined,
+  assemblyUseDynamicCost: boolean | null | undefined
+) {
+  return stockType === 'Stock Assembly' && assemblyUseDynamicCost !== false;
+}
+
 export async function recalculateAssemblyUnitCostTx(
   tx: TxClient,
   companyId: string,
@@ -55,8 +62,31 @@ export async function recalculateAssemblyUnitCostTx(
   const costWithOverhead = totalInputCost * (1 + overheadPercent / 100);
   const nextUnitCost = roundMoney(costWithOverhead / safeOutput);
   const prevUnitCost = Number(assembly.unitCost ?? 0);
+  const note = notes ?? 'Auto-updated from Stock Assembly components';
 
   if (Math.abs(prevUnitCost - nextUnitCost) < 0.0001) {
+    if (nextUnitCost <= 0) return;
+    const existingLog = await tx.priceLog.findFirst({
+      where: { companyId, materialId: assemblyMaterialId },
+      select: { id: true },
+    });
+    if (existingLog) return;
+
+    await tx.material.update({
+      where: { id: assemblyMaterialId },
+      data: { unitCost: nextUnitCost },
+    });
+    await tx.priceLog.create({
+      data: {
+        companyId,
+        materialId: assemblyMaterialId,
+        previousPrice: 0,
+        currentPrice: nextUnitCost,
+        source: 'manual',
+        changedBy,
+        notes: note,
+      },
+    });
     return;
   }
 
@@ -73,7 +103,7 @@ export async function recalculateAssemblyUnitCostTx(
       currentPrice: nextUnitCost,
       source: 'manual',
       changedBy,
-      notes: notes ?? 'Auto-updated from Stock Assembly components',
+      notes: note,
     },
   });
 }

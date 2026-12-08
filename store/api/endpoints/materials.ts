@@ -375,6 +375,7 @@ export const materialsApi = appApi.injectEndpoints({
       invalidatesTags: (result, error, { materialId }) => [
         { type: 'Material', id: materialId },
         { type: 'Material', id: 'LIST' },
+        { type: 'PriceLog', id: materialId },
       ],
     }),
 

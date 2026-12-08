@@ -13,7 +13,7 @@ import {
 } from '@/lib/import-export/materialColumnUpdate';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
-import { decimalToNumber } from '@/lib/utils/decimal';
+import { decimalEqualsNullable, decimalToNumber, decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { recalculateAssemblyAncestorsTx } from '@/lib/utils/materialAssembly';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -359,6 +359,24 @@ export async function POST(req: Request) {
           where: { companyId_id: { companyId, id: existing.id } },
           data: patchFrom(writable),
         });
+
+        const unitCostChange = writable.find((change) => change.field === 'unitCost');
+        if (unitCostChange && unitCostChange.field === 'unitCost') {
+          const previousUnitCost = decimalToNumberOrZero(existing.unitCost);
+          if (!decimalEqualsNullable(previousUnitCost, unitCostChange.to)) {
+            await tx.priceLog.create({
+              data: {
+                companyId,
+                materialId: existing.id,
+                previousPrice: previousUnitCost,
+                currentPrice: unitCostChange.to,
+                source: 'manual',
+                changedBy,
+                notes: 'Updated from material column import',
+              },
+            });
+          }
+        }
 
         const nextUnit = writable.find((change) => change.field === 'unit');
         if (nextUnit && nextUnit.field === 'unit') {
