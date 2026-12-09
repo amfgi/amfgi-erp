@@ -27,7 +27,9 @@ export interface SupplierLogSupply {
   receiptNumber: string;
   warehouseName: string | null;
   receivedDate: string;
+  quantity: number;
   price: number;
+  totalCost: number;
   unit: string | null;
 }
 
@@ -36,6 +38,7 @@ export interface SupplierLogSupplier {
   supplierName: string;
   lastSuppliedAt: string;
   lastPrice: number;
+  lastQuantity: number;
   lastUnit: string | null;
   supplies: SupplierLogSupply[];
 }

@@ -10,6 +10,8 @@ export type SupplierLogBatchInput = {
   warehouseId: string | null;
   warehouseName: string | null;
   unitCost: number;
+  quantityReceived?: number | null;
+  displayQuantity?: number | null;
   displayUnitCost?: number | null;
   displayUnit?: string | null;
   supplier: string | null;
@@ -24,7 +26,9 @@ export type SupplierLogSupply = {
   receiptNumber: string;
   warehouseName: string | null;
   receivedDate: string;
+  quantity: number;
   price: number;
+  totalCost: number;
   unit: string | null;
 };
 
@@ -33,6 +37,7 @@ export type SupplierLogSupplier = {
   supplierName: string;
   lastSuppliedAt: string;
   lastPrice: number;
+  lastQuantity: number;
   lastUnit: string | null;
   supplies: SupplierLogSupply[];
 };
@@ -42,7 +47,9 @@ type SupplyLine = {
   receiptNumber: string;
   warehouseId: string | null;
   warehouseName: string | null;
+  quantity: number;
   price: number;
+  totalCost: number;
   unit: string | null;
   supplier: string | null;
   supplierId: string | null;
@@ -78,6 +85,24 @@ function blankToNull(value: string | null | undefined) {
   return trimmed ? trimmed : null;
 }
 
+function finiteNumber(value: number | null | undefined): value is number {
+  return value != null && Number.isFinite(value);
+}
+
+function lineQuantity(batch: SupplierLogBatchInput) {
+  if (finiteNumber(batch.displayQuantity)) return batch.displayQuantity;
+  if (finiteNumber(batch.quantityReceived)) return batch.quantityReceived;
+  return 0;
+}
+
+function lineTotal(batch: SupplierLogBatchInput) {
+  if (finiteNumber(batch.displayQuantity) && finiteNumber(batch.displayUnitCost)) {
+    return batch.displayQuantity * batch.displayUnitCost;
+  }
+  const quantity = finiteNumber(batch.quantityReceived) ? batch.quantityReceived : 0;
+  return quantity * batch.unitCost;
+}
+
 function toLine(batch: SupplierLogBatchInput): SupplyLine | null {
   const receiptNumber = blankToNull(batch.receiptNumber);
   if (!receiptNumber) return null;
@@ -95,10 +120,12 @@ function toLine(batch: SupplierLogBatchInput): SupplyLine | null {
     receiptNumber,
     warehouseId: blankToNull(batch.warehouseId),
     warehouseName: blankToNull(batch.warehouseName),
+    quantity: lineQuantity(batch),
     price:
       batch.displayUnitCost != null && Number.isFinite(batch.displayUnitCost)
         ? batch.displayUnitCost
         : batch.unitCost,
+    totalCost: lineTotal(batch),
     unit: blankToNull(batch.displayUnit),
     supplier,
     supplierId,
@@ -112,7 +139,7 @@ function collapseLines(lines: SupplyLine[]) {
   const seen = new Set<string>();
   const collapsed: SupplyLine[] = [];
   for (const line of lines) {
-    const key = `${line.receiptNumber}\0${line.warehouseId ?? ''}\0${line.price.toFixed(4)}`;
+    const key = `${line.receiptNumber}\0${line.warehouseId ?? ''}\0${line.price.toFixed(4)}\0${line.quantity.toFixed(3)}`;
     if (seen.has(key)) continue;
     seen.add(key);
     collapsed.push(line);
@@ -152,7 +179,9 @@ function latestReceiptSupplies(lines: SupplyLine[]): SupplierLogSupply[] {
       receiptNumber: line.receiptNumber,
       warehouseName: line.warehouseName,
       receivedDate: line.receivedDate.toISOString(),
+      quantity: line.quantity,
       price: line.price,
+      totalCost: line.totalCost,
       unit: line.unit,
     }));
 }
@@ -214,6 +243,7 @@ export function buildMaterialSupplierLog(
         supplierName: displayName(group),
         lastSuppliedAt: latest.receivedDate.toISOString(),
         lastPrice: latest.price,
+        lastQuantity: latest.quantity,
         lastUnit: latest.unit,
         supplies: latestReceiptSupplies(group.lines),
         sortLine: latest,
