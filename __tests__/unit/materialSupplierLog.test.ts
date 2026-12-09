@@ -187,6 +187,33 @@ describe('buildMaterialSupplierLog', () => {
     expect(supplier.supplies[0].unit).toBe('drum');
   });
 
+  it('uses the typed quantity and goods-receipt unit cost for the line total', () => {
+    const [drum] = buildMaterialSupplierLog([
+      batch({
+        id: 'drum',
+        receiptNumber: 'GR-DRUM',
+        unitCost: 6 / 190,
+        quantityReceived: 380,
+        displayQuantity: 2,
+        displayUnitCost: 6,
+        displayUnit: 'drum',
+      }),
+    ]);
+    const [base] = buildMaterialSupplierLog([
+      batch({
+        id: 'base',
+        receiptNumber: 'GR-BASE',
+        unitCost: 11.6,
+        quantityReceived: 2925,
+      }),
+    ]);
+
+    expect(drum.lastQuantity).toBe(2);
+    expect(drum.supplies[0]).toMatchObject({ quantity: 2, price: 6, totalCost: 12 });
+    expect(base.lastQuantity).toBe(2925);
+    expect(base.supplies[0]).toMatchObject({ quantity: 2925, price: 11.6, totalCost: 33930 });
+  });
+
   it('keeps adjusted receipts and orders suppliers by the latest receipt date', () => {
     const suppliers = buildMaterialSupplierLog([
       batch({
