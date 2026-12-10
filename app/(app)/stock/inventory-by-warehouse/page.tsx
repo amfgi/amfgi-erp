@@ -59,11 +59,9 @@ export default function InventoryByWarehousePage() {
 
   const [search, setSearch] = useState('');
   const [warehouseFilter, setWarehouseFilter] = useState<string>('all');
-  const [stockOnMode, setStockOnMode] = useState<'date' | 'month' | 'range'>('date');
+  const [stockOnMode, setStockOnMode] = useState<'date' | 'month'>('date');
   const [stockOnDate, setStockOnDate] = useState('');
   const [stockOnMonth, setStockOnMonth] = useState('');
-  const [stockOnFrom, setStockOnFrom] = useState('');
-  const [stockOnTo, setStockOnTo] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_LIST_PAGE_SIZE);
   const [exportOpen, setExportOpen] = useState(false);
@@ -76,26 +74,19 @@ export default function InventoryByWarehousePage() {
     mode: stockOnMode,
     date: stockOnDate,
     month: stockOnMonth,
-    from: stockOnFrom,
-    to: stockOnTo,
+    from: '',
+    to: '',
     today,
   });
   const chosenDay =
     stockOnMode === 'date'
       ? endOfDubaiDay(stockOnDate) ? stockOnDate : null
-      : stockOnMode === 'month'
-        ? lastCalendarDay(stockOnMonth)
-        : endOfDubaiDay(stockOnTo) && !(stockOnFrom && endOfDubaiDay(stockOnFrom) && stockOnFrom > stockOnTo)
-          ? stockOnTo
-          : null;
+      : lastCalendarDay(stockOnMonth);
   const periodLabel = asOf
-    ? stockOnMode === 'range' && stockOnFrom
-      ? `${formatDate(stockOnFrom)} to ${formatDate(asOf)}`
-      : formatDate(asOf)
+    ? formatDate(asOf)
     : chosenDay && chosenDay >= today
       ? formatDate(today)
       : null;
-  const rangeIsBackwards = stockOnMode === 'range' && Boolean(stockOnFrom) && Boolean(stockOnTo) && stockOnFrom > stockOnTo;
 
   useEffect(() => {
     setPage(1);
@@ -247,12 +238,11 @@ export default function InventoryByWarehousePage() {
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">Stock on</label>
               <select
                 value={stockOnMode}
-                onChange={(e) => setStockOnMode(e.target.value as 'date' | 'month' | 'range')}
+                onChange={(e) => setStockOnMode(e.target.value as 'date' | 'month')}
                 className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none ring-emerald-500 focus:ring-2 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
               >
                 <option value="date">Date</option>
                 <option value="month">Month</option>
-                <option value="range">Range</option>
               </select>
             </div>
             {stockOnMode === 'date' ? (
@@ -277,28 +267,6 @@ export default function InventoryByWarehousePage() {
                 />
               </div>
             ) : null}
-            {stockOnMode === 'range' ? (
-              <>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">From</label>
-                  <input
-                    type="date"
-                    value={stockOnFrom}
-                    onChange={(e) => setStockOnFrom(e.target.value)}
-                    className="mt-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none ring-emerald-500 focus:ring-2 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">To</label>
-                  <input
-                    type="date"
-                    value={stockOnTo}
-                    onChange={(e) => setStockOnTo(e.target.value)}
-                    className="mt-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none ring-emerald-500 focus:ring-2 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
-                  />
-                </div>
-              </>
-            ) : null}
             <button
               type="button"
               onClick={() => void refetch()}
@@ -314,9 +282,6 @@ export default function InventoryByWarehousePage() {
               Export Stocklist
             </button>
           </div>
-          {rangeIsBackwards ? (
-            <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">The end date is before the start date, so this is today's stock.</p>
-          ) : null}
         </div>
 
         <div className="p-4 sm:p-5">
