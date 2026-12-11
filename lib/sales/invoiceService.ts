@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { AccountingError, insertSavedJournalTx, insertSavedReversalTx } from '@/lib/accounting/service';
 import { insertCustomerCheque, prepareCustomerCheque } from '@/lib/accounting/customerCheques';
 import { convertChoiceProblem, receivableLinksForCustomers, resolveReceivableForPosting } from '@/lib/customers/customerReceivable';
+import { readVatHundredths } from '@/lib/accounting/companyVat';
 import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
 import { filsToDecimalString, type PostingSideFacts } from '@/lib/accounting/rules';
 import { listPaymentAccounts } from '@/lib/accounting/supplierPayables';
@@ -232,17 +233,18 @@ function cleanLines(lines: ProformaLineInput[]) {
   });
 }
 
-function totalsFor(lines: ProformaLineInput[], includeVat: boolean) {
+async function totalsFor(companyId: string, lines: ProformaLineInput[], includeVat: boolean) {
   const cleaned = cleanLines(lines);
   const subtotalFils = cleaned.reduce((sum, line) => sum + line.lineTotalFils, 0);
   if (subtotalFils <= 0) throw new SalesError('The invoice total must be greater than zero.');
-  let vatFils = 0;
+  const hundredths = await readVatHundredths(prisma, companyId);
+  let vatAmountFils = 0;
   try {
-    vatFils = proformaVatFils(subtotalFils, includeVat);
+    vatAmountFils = proformaVatFils(subtotalFils, includeVat, hundredths);
   } catch (error) {
     asSalesError(error);
   }
-  return { cleaned, subtotalFils, vatFils };
+  return { cleaned, subtotalFils, vatFils: vatAmountFils };
 }
 
 async function allocateProformaNumber(tx: Tx, companyId: string) {
@@ -345,7 +347,7 @@ export async function createProforma(input: ProformaInput) {
   if (!input.customerId.trim()) throw new SalesError('Choose a customer.');
   const invoiceDate = parseUtcDate(input.invoiceDate);
   assertNotAfterToday(input.invoiceDate);
-  const { cleaned, subtotalFils, vatFils } = totalsFor(input.lines, input.includeVat);
+  const { cleaned, subtotalFils, vatFils } = await totalsFor(input.companyId, input.lines, input.includeVat);
   const customer = await prisma.customer.findFirst({
     where: { id: input.customerId, companyId: input.companyId },
     select: { id: true },
@@ -388,7 +390,7 @@ export async function updateProforma(input: ProformaInput & { id: string }) {
   if (!input.customerId.trim()) throw new SalesError('Choose a customer.');
   const invoiceDate = parseUtcDate(input.invoiceDate);
   assertNotAfterToday(input.invoiceDate);
-  const { cleaned, subtotalFils, vatFils } = totalsFor(input.lines, input.includeVat);
+  const { cleaned, subtotalFils, vatFils } = await totalsFor(input.companyId, input.lines, input.includeVat);
   const customer = await prisma.customer.findFirst({
     where: { id: input.customerId, companyId: input.companyId },
     select: { id: true },
@@ -707,7 +709,7 @@ export async function issueInvoice(input: ProformaInput & {
   if (!input.customerId.trim()) throw new SalesError('Choose a customer.');
   const entryDate = parseUtcDate(input.date);
   assertNotAfterToday(input.date);
-  const { cleaned, subtotalFils, vatFils } = totalsFor(input.lines, input.includeVat);
+  const { cleaned, subtotalFils, vatFils } = await totalsFor(input.companyId, input.lines, input.includeVat);
   const customer = await prisma.customer.findFirst({
     where: { id: input.customerId, companyId: input.companyId },
     select: { id: true, name: true },

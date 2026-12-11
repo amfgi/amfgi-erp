@@ -20,6 +20,8 @@ import QuotationSerialModal from '@/components/sales/QuotationSerialModal';
 import { salesAccess } from '@/lib/sales/access';
 import { dateInputValue, quotationBaseFromDisplay, splitQuotationSerial } from '@/lib/sales/format';
 import { downloadQuotationPdf, quotationPdfBlob } from '@/lib/sales/downloadQuotationPdf';
+import { formatVatPercent } from '@/lib/accounting/vatRate';
+import { useVatRate } from '@/lib/accounting/useVatRate';
 import { applyQuotationTemplate, documentFromRecord, optionBlocks, optionTotal, plainText, quotationAutosaveKey, quotationFileName, quotationTemplateKey, readQuotationDocument, type QuotationDocument } from '@/lib/sales/quotationDocument';
 import {
   useCreateJobFromSalesMutation,
@@ -415,6 +417,9 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
   const [tradeLicenseExpiry, setTradeLicenseExpiry] = useState('');
   const [trnNumber, setTrnNumber] = useState('');
 
+  const { hundredths: vatHundredths } = useVatRate();
+  const vatRateLabel = vatHundredths == null ? null : formatVatPercent(vatHundredths);
+
   useEffect(() => {
     if (!record) return;
     setNewCustomer(false);
@@ -433,20 +438,23 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
     setPoValue(record.poValue != null ? String(record.poValue) : '');
     setBudgetDetails(record.budgetDetails ?? '');
     setPurchaseOrderNotes(record.purchaseOrderNotes ?? '');
-    if (!quotationDirty.current) {
-      const nextDate = dateInputValue(record.startDate);
-      const nextDocument = documentFromRecord(record);
-      const nextKey = quotationAutosaveKey(nextDate, nextDocument);
-      const currentKey = quotationAutosaveKey(quotationLatest.current.startDate, quotationLatest.current.document);
-      if (nextKey !== currentKey) {
-        savedQuotationKey.current = nextKey;
-        quotationReady.current = true;
-        quotationDirty.current = false;
-        setStartDate(nextDate);
-        setQuotationDocument(nextDocument);
-      }
-    }
   }, [record]);
+
+  useEffect(() => {
+    if (!record || quotationDirty.current) return;
+    if (!readQuotationDocument(record.quotationDocument) && vatRateLabel == null) return;
+    const nextDate = dateInputValue(record.startDate);
+    const nextDocument = documentFromRecord(record, vatRateLabel);
+    const nextKey = quotationAutosaveKey(nextDate, nextDocument);
+    const currentKey = quotationAutosaveKey(quotationLatest.current.startDate, quotationLatest.current.document);
+    if (nextKey !== currentKey) {
+      savedQuotationKey.current = nextKey;
+      quotationReady.current = true;
+      quotationDirty.current = false;
+      setStartDate(nextDate);
+      setQuotationDocument(nextDocument);
+    }
+  }, [record, vatRateLabel]);
 
   useEffect(() => {
     if (id || salesmanId || !session?.user?.id) return;

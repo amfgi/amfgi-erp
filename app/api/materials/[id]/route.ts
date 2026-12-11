@@ -10,7 +10,8 @@ import {
   permanentlyDeleteMaterial,
 } from '@/lib/materials/permanentlyDeleteMaterial';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
-import { materialLedgerStatus } from '@/lib/accounting/materialLedgers';
+import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
+import { materialLedgerStatus, saveChangedMaterialLedgerChoices } from '@/lib/accounting/materialLedgers';
 import { AccountingError } from '@/lib/accounting/service';
 import { recalculateAssemblyAncestorsTx } from '@/lib/utils/materialAssembly';
 import { z }                 from 'zod';
@@ -57,7 +58,21 @@ const UpdateSchema = z.object({
       })
     )
     .optional(),
+  incomeAccountId: optionalAccountId(),
+  cogsAccountId: optionalAccountId(),
 });
+
+function optionalAccountId() {
+  return z.preprocess(
+    (value) => {
+      if (value == null) return undefined;
+      if (typeof value !== 'string') return value;
+      const trimmed = value.trim();
+      return trimmed.length === 0 ? undefined : trimmed;
+    },
+    z.string().min(1).optional(),
+  );
+}
 
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
@@ -180,10 +195,11 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
             })
           : null;
 
+      const { incomeAccountId, cogsAccountId, ...materialInput } = parsed.data;
       await tx.material.update({
         where: { id },
         data: {
-          ...parsed.data,
+          ...materialInput,
           category: categoryRef ? categoryRef.categoryName : undefined,
           categoryId: categoryRef ? categoryRef.categoryId : undefined,
           warehouse: warehouseRef ? warehouseRef.warehouseName : undefined,
@@ -207,6 +223,16 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
           assemblyUseDynamicCost: parsed.data.assemblyUseDynamicCost,
         },
       });
+
+      if (incomeAccountId || cogsAccountId) {
+        await ensureAccountingDefaults(tx, companyId);
+        await saveChangedMaterialLedgerChoices(tx, {
+          companyId,
+          materialId: id,
+          ...(incomeAccountId ? { incomeAccountId } : {}),
+          ...(cogsAccountId ? { cogsAccountId } : {}),
+        });
+      }
 
       if (parsed.data.unitCost !== undefined || parsed.data.assemblyOverheadPercent !== undefined) {
         const changedBy = session.user.name || session.user.email || session.user.id;

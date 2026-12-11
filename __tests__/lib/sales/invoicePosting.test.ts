@@ -124,6 +124,12 @@ describe('sales invoice journals', () => {
     expect(paid.debit).toBe(paid.credit);
   });
 
+  it('uses another company rate once on the subtotal', () => {
+    expect(proformaVatFils(10000, true, 525)).toBe(525);
+    expect(proformaVatFils(10000, true, 0)).toBe(0);
+    expect(proformaVatFils(5000, true, 525) + proformaVatFils(5001, true, 525)).not.toBe(proformaVatFils(10001, true, 525));
+  });
+
   it('posts no VAT line when the checkbox is off', () => {
     expect(proformaVatFils(100000, false)).toBe(0);
     const posted = prepared(invoiceJournalLines({

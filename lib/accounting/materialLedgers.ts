@@ -149,6 +149,27 @@ function assertChoice(
   if (problem) throw new AccountingError(problem, 422);
 }
 
+/** Fills a missing choice with Sales of Product Income or Cost of sales, then rejects a bad id. */
+export async function resolveMaterialPostingAccounts(
+  db: Db,
+  input: { companyId: string; incomeAccountId?: string | null; cogsAccountId?: string | null },
+): Promise<{ incomeAccountId: string; cogsAccountId: string }> {
+  await ensureAccountingDefaults(db, input.companyId);
+  const defaults = await db.ledgerAccount.findMany({
+    where: { companyId: input.companyId, systemKey: { in: ['sales', 'cost_of_goods_sold'] } },
+    select: { id: true, systemKey: true },
+  });
+  const salesId = defaults.find((row) => row.systemKey === 'sales')?.id;
+  const cogsId = defaults.find((row) => row.systemKey === 'cost_of_goods_sold')?.id;
+  if (!salesId || !cogsId) {
+    throw new AccountingError('Sales of Product Income or Cost of sales is missing on the chart.');
+  }
+  const incomeAccountId = input.incomeAccountId?.trim() || salesId;
+  const cogsAccountId = input.cogsAccountId?.trim() || cogsId;
+  await assertMaterialLedgerChoices(db, { companyId: input.companyId, incomeAccountId, cogsAccountId });
+  return { incomeAccountId, cogsAccountId };
+}
+
 /** Rejects a chosen account before a material row is inserted. Blank choices are left for later. */
 export async function assertMaterialLedgerChoices(
   db: Db,
@@ -257,6 +278,7 @@ function choiceLabels(loaded: Awaited<ReturnType<typeof loadRows>>, side: Materi
       return {
         id: row.id,
         label: shared && parentName ? `${row.name} (${parentName})` : row.name,
+        systemKey: row.systemKey,
       };
     })
     .sort((left, right) => left.label.localeCompare(right.label));

@@ -13,6 +13,8 @@ import QuickCreateMaterialModal from '@/components/stock/QuickCreateMaterialModa
 import { buttonVariants } from '@/components/ui/shadcn/button';
 import { usePagedMaterialSearch, usePagedSupplierSearch, type SupplierSelectItem } from '@/lib/stock/pagedSelectSearch';
 import { defaultDisplayUnitCost } from '@/lib/stock/uomLineDisplay';
+import { useVatRate } from '@/lib/accounting/useVatRate';
+import { epsilonToFils, formatVatPercent, hundredthsToDecimalString, vatFils } from '@/lib/accounting/vatRate';
 import { downloadQuotationPdf } from '@/lib/sales/downloadQuotationPdf';
 import { cn } from '@/lib/utils';
 import {
@@ -83,7 +85,7 @@ export default function LocalPurchaseOrderFormPage() {
   const [expectedDate, setExpectedDate] = useState('');
   const [notes, setNotes] = useState('');
   const [includeTax, setIncludeTax] = useState(false);
-  const [taxAmount, setTaxAmount] = useState('');
+  const { hundredths, reload } = useVatRate();
   const [lines, setLines] = useState<LineItem[]>([emptyLine()]);
   const [materialsById, setMaterialsById] = useState<Record<string, Material>>({});
   const [createMaterialContext, setCreateMaterialContext] = useState<{ lineId: string; name: string } | null>(null);
@@ -104,7 +106,6 @@ export default function LocalPurchaseOrderFormPage() {
     setExpectedDate(existing.expectedDate?.slice(0, 10) ?? '');
     setNotes(existing.notes ?? '');
     setIncludeTax(existing.includeTax);
-    setTaxAmount(existing.taxAmount == null ? '' : String(existing.taxAmount));
     setLines(ensureNextLine(existing.lines.map((line) => ({
       id: line.id,
       materialId: line.materialId,
@@ -146,6 +147,11 @@ export default function LocalPurchaseOrderFormPage() {
     () => lines.filter((line) => line.materialId && Number(line.quantity) > 0),
     [lines],
   );
+  const taxPreview = useMemo(() => {
+    if (!includeTax || hundredths == null) return null;
+    const subtotalFils = epsilonToFils(validLines.reduce((sum, line) => sum + Number(line.quantity) * (Number(line.unitCost) || 0), 0));
+    return hundredthsToDecimalString(vatFils(subtotalFils, hundredths));
+  }, [hundredths, includeTax, validLines]);
 
   const download = async () => {
     const company = existing?.company ?? nextNumber?.company;
@@ -183,8 +189,14 @@ export default function LocalPurchaseOrderFormPage() {
         openQty: quantity,
       };
     });
+    const latestRate = await reload();
+    if (latestRate == null) {
+      toast.error('Could not load the VAT rate');
+      return;
+    }
     const subtotal = previewLines.reduce((sum, line) => sum + line.quantity * line.unitCost, 0);
-    const tax = includeTax ? Number(taxAmount) || 0 : 0;
+    const subtotalFils = epsilonToFils(subtotal);
+    const tax = includeTax ? Number(hundredthsToDecimalString(vatFils(subtotalFils, latestRate))) : 0;
     setPrintOrder({
       id: editId || 'draft',
       lpoNumber: lpoNumber.trim(),
@@ -241,6 +253,11 @@ export default function LocalPurchaseOrderFormPage() {
       toast.error('Each item needs a unit cost');
       return;
     }
+    const latestRate = await reload();
+    if (latestRate == null) {
+      toast.error('Could not load the VAT rate');
+      return;
+    }
     const body = {
       lpoNumber: lpoNumber.trim(),
       supplierId,
@@ -248,7 +265,6 @@ export default function LocalPurchaseOrderFormPage() {
       expectedDate: expectedDate || undefined,
       notes: notes.trim() || undefined,
       includeTax,
-      taxAmount: includeTax && taxAmount ? Number(taxAmount) : null,
       lines: validLines.map((line) => ({
         materialId: line.materialId,
         quantity: Number(line.quantity),
@@ -335,13 +351,12 @@ export default function LocalPurchaseOrderFormPage() {
         </label>
         <label className="flex items-center gap-2 self-end text-sm">
           <input type="checkbox" checked={includeTax} onChange={(event) => setIncludeTax(event.target.checked)} />
-          Include tax
+          Include VAT
         </label>
         {includeTax ? (
-          <label className="block text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            Tax amount
-            <input value={taxAmount} onChange={(event) => setTaxAmount(event.target.value)} inputMode="decimal" className="mt-1.5 w-full rounded-md border border-border bg-background px-3 py-2.5 text-sm" />
-          </label>
+          <p className="self-end text-sm text-muted-foreground">
+            VAT {taxPreview == null ? '…' : `${formatVatPercent(hundredths ?? 0)}% · ${taxPreview}`}
+          </p>
         ) : null}
       </div>
       <label className="block text-xs font-medium uppercase tracking-wide text-muted-foreground">

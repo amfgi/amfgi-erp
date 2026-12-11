@@ -5,7 +5,9 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
 
 import { QuotationSheet } from '@/components/sales/QuotationSheet';
-import { documentFromRecord, quotationFileName } from '@/lib/sales/quotationDocument';
+import { formatVatPercent } from '@/lib/accounting/vatRate';
+import { useVatRate } from '@/lib/accounting/useVatRate';
+import { documentFromRecord, quotationFileName, readQuotationDocument } from '@/lib/sales/quotationDocument';
 import { dateInputValue } from '@/lib/sales/format';
 import { useGetSalesQueryQuery } from '@/store/hooks';
 import Spinner from '@/components/ui/Spinner';
@@ -16,18 +18,25 @@ function SalesQuotationPrint() {
   const copy = params.get('copy') === 'po' ? 'po' : 'quotation';
   const query = useGetSalesQueryQuery(id, { skip: !id });
   const record = query.data;
+  const { hundredths, failed } = useVatRate();
+  const vatRateLabel = hundredths == null ? null : formatVatPercent(hundredths);
+  const savedDocument = record ? readQuotationDocument(record.quotationDocument) : null;
 
   useEffect(() => {
     if (!record) return;
+    if (!savedDocument && vatRateLabel == null) return;
     const previousTitle = window.document.title;
-    window.document.title = quotationFileName(documentFromRecord(record), record.quotationNumber || '');
+    window.document.title = quotationFileName(documentFromRecord(record, vatRateLabel), record.quotationNumber || '');
     return () => {
       window.document.title = previousTitle;
     };
-  }, [record]);
+  }, [record, savedDocument, vatRateLabel]);
 
   if (!id) return <p className="p-6 text-sm">Missing quotation.</p>;
-  if (query.isLoading || !record) {
+  if (!query.isLoading && record && !savedDocument && failed) {
+    return <p className="p-6 text-sm">Could not load the VAT rate.</p>;
+  }
+  if (query.isLoading || !record || (!savedDocument && vatRateLabel == null)) {
     return (
       <div className="flex h-64 items-center justify-center">
         <Spinner size="lg" />
@@ -36,7 +45,7 @@ function SalesQuotationPrint() {
   }
 
   const accepted = record.options.findIndex((option) => option.isAccepted);
-  const document = documentFromRecord(record);
+  const document = documentFromRecord(record, vatRateLabel);
 
   return (
     <main className="bg-white p-4 print:p-0">

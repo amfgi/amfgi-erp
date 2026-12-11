@@ -211,6 +211,14 @@ const BLOCKED_CASH_ACCOUNT_KEYS = new Set<ChartAccountKey>([
   'goods_received_not_billed',
 ]);
 
+const MATERIAL_CHOICE_BLOCKED_KEYS = new Set<string>([
+  'inventory',
+  'vat',
+  'bank',
+  'goods_billed_not_received',
+  'goods_received_not_billed',
+]);
+
 export function isPostingTypeKey(key: string | null | undefined): key is (typeof POSTING_TYPE_KEYS)[number] {
   return POSTING_TYPE_KEYS.some((row) => row === key);
 }
@@ -619,39 +627,20 @@ function descendantIds(parentId: string, accounts: Array<{ id: string; parentId:
   return out;
 }
 
-function reachesParent(accountId: string, parentId: string, byId: Map<string, { id: string; parentId: string | null }>): boolean {
-  const seen = new Set<string>();
-  let current: string | null = accountId;
-  while (current) {
-    if (current === parentId) return accountId !== parentId;
-    if (seen.has(current)) return false;
-    seen.add(current);
-    current = byId.get(current)?.parentId ?? null;
-  }
-  return false;
-}
-
 export function materialAccountProblem(
   side: MaterialLedgerSide,
   account: MaterialLedgerAccountSnapshot | null,
   parent: MaterialParentSnapshot | null,
-  accounts: Array<{ id: string; parentId: string | null }>,
+  _accounts: Array<{ id: string; parentId: string | null }>,
 ): string | null {
-  const parentProblem = materialParentProblem(side, parent);
-  if (!account) return parentProblem;
-  if (parentProblem) return parentProblem;
-  if (!parent) return parentProblem;
-  if (account.companyId !== parent.companyId) return 'Choose an account from this company.';
+  if (!account) return 'Choose an account from this company.';
+  if (parent && account.companyId !== parent.companyId) return 'Choose an account from this company.';
   if (!account.isActive) return `${account.name} is inactive.`;
   if (account.customerId || account.supplierId) return `${account.name} belongs to a customer or supplier.`;
-  if (account.childCount > 0 || account.id === parent.id) {
-    return account.id === parent.id
-      ? `${parent.name} is the total. Choose a subaccount.`
-      : `${account.name} has subaccounts. Choose one of those.`;
+  if (account.childCount > 0) return `${account.name} has subaccounts. Choose one of those.`;
+  if (account.systemKey && MATERIAL_CHOICE_BLOCKED_KEYS.has(account.systemKey)) {
+    return `${account.name} cannot be used for a material.`;
   }
-  const byId = new Map(accounts.map((row) => [row.id, row]));
-  if (!reachesParent(account.id, parent.id, byId)) return `${account.name} is not under ${parent.name}.`;
-  if (account.accountTypeId !== parent.accountTypeId) return `${account.name} has to use the same account type as ${parent.name}.`;
   if (!sideFits(side, account)) {
     return side === 'income'
       ? `${account.name} has to increase on credit on the profit and loss.`

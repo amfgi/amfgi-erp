@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/shadcn/button';
 import { formatMoney } from '@/lib/accounting/rules';
 import { documentDateProblem, EARLIER_OR_TODAY_MESSAGE } from '@/lib/documents/documentDateLimit';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
+import { useVatRate } from '@/lib/accounting/useVatRate';
 import { CUSTOMER_LEDGER_CHOICE, decimalToFils, lineTotalFils, proformaVatFils } from '@/lib/sales/invoicePosting';
 
 type InvoiceLine = {
@@ -131,6 +132,7 @@ export default function InvoiceDocumentModal({
   const [invoiceDate, setInvoiceDate] = useState(dubaiToday);
   const [notes, setNotes] = useState('');
   const [includeVat, setIncludeVat] = useState(true);
+  const { hundredths, reload } = useVatRate();
   const [lines, setLines] = useState<DraftLine[]>(() => withTrailingBlank([emptyLine()]));
   const [options, setOptions] = useState<FormOptions | null>(null);
   const [error, setError] = useState('');
@@ -262,7 +264,7 @@ export default function InvoiceDocumentModal({
     if (!line.item.trim() || !(quantity > 0) || !(price > 0)) return sum;
     return sum + lineTotalFils(quantity, Math.round(price * 100));
   }, 0);
-  const vatFils = includeVat && subtotalFils > 0 ? proformaVatFils(subtotalFils, true) : 0;
+  const vatFils = includeVat && subtotalFils > 0 && hundredths != null ? proformaVatFils(subtotalFils, true, hundredths) : 0;
   const savedTotalFils = invoice ? decimalToFils(invoice.subtotal) + decimalToFils(invoice.vatAmount) : subtotalFils + vatFils;
 
   function updateLine(key: string, patch: Partial<DraftLine>) {
@@ -293,6 +295,10 @@ export default function InvoiceDocumentModal({
     const dateProblem = documentDateProblem(invoiceDate, dubaiToday(), EARLIER_OR_TODAY_MESSAGE);
     if (dateProblem) {
       setError(dateProblem);
+      return;
+    }
+    if ((await reload()) == null) {
+      setError('Could not load the VAT rate');
       return;
     }
     setBusy(true);
@@ -352,6 +358,10 @@ export default function InvoiceDocumentModal({
         setError(problem);
         return;
       }
+    }
+    if ((await reload()) == null) {
+      setError('Could not load the VAT rate');
+      return;
     }
     setBusy(true);
     setError('');
@@ -559,7 +569,7 @@ export default function InvoiceDocumentModal({
                 disabled={!editable}
                 onChange={(event) => setIncludeVat(event.target.checked)}
               />
-              Include 5% VAT
+              Include VAT
             </label>
             <div className="overflow-x-auto rounded-lg border border-border">
               <table className="w-full min-w-[720px] text-left text-sm">

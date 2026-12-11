@@ -12,6 +12,7 @@ import {
   type CashAccountFacts,
   type ChartAccountKey,
 } from '@/lib/accounting/rules';
+import { epsilonToFils } from '@/lib/accounting/vatRate';
 import { EARLIER_OR_TODAY_MESSAGE, documentDateProblem } from '@/lib/documents/documentDateLimit';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
 import { PayableError, resolvePayableForPosting, supplierBalanceReportRows } from '@/lib/suppliers/supplierPayable';
@@ -57,8 +58,7 @@ type BillFigures = {
 };
 
 function toFils(amount: number): number {
-  if (!Number.isFinite(amount)) return 0;
-  return Math.round((amount + Number.EPSILON) * 100);
+  return epsilonToFils(amount);
 }
 
 function utcDateOnly(date: Date): Date {

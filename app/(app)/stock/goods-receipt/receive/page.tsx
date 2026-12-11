@@ -33,6 +33,9 @@ import {
   convertLineUnitCost,
   defaultDisplayUnitCost,
 } from '@/lib/stock/uomLineDisplay';
+import { filsToDecimalString } from '@/lib/accounting/rules';
+import { useVatRate } from '@/lib/accounting/useVatRate';
+import { formatVatPercent, pricedSubtotalFils, vatFils } from '@/lib/accounting/vatRate';
 import { documentDateProblem, EARLIER_OR_TODAY_MESSAGE } from '@/lib/documents/documentDateLimit';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
 import { cn } from '@/lib/utils';
@@ -51,7 +54,6 @@ interface LineItem {
   quantityConsumed: number;
 }
 
-const TAX_RATE = 0.05;
 const MIN_VISIBLE_ROWS = 5;
 const MIN_EMPTY_ROWS = 3;
 
@@ -167,6 +169,7 @@ function ReceiptEditor({
   const [notes, setNotes] = useState(initialNotes);
   const [correctionReason, setCorrectionReason] = useState('');
   const [includeTax, setIncludeTax] = useState(true);
+  const { hundredths, reload } = useVatRate();
   const [submitting, setSubmitting] = useState(false);
   const { data: openPurchaseOrders = [] } = useGetOpenLocalPurchaseOrdersQuery(undefined, { skip: isCorrectionMode });
   const { data: selectedPurchaseOrder } = useGetLocalPurchaseOrderQuery(
@@ -428,12 +431,13 @@ function ReceiptEditor({
     );
   }, [localPurchaseOrderId, selectedPurchaseOrder, validLines]);
 
-  const subTotal = useMemo(
-    () => lines.reduce((sum, line) => sum + lineTotal(line), 0),
+  const subtotalFils = useMemo(
+    () => pricedSubtotalFils(lines.map((line) => lineTotal(line))),
     [lines]
   );
-  const taxAmount = includeTax ? subTotal * TAX_RATE : 0;
-  const billAmount = subTotal + taxAmount;
+  const taxFils = includeTax && hundredths != null ? vatFils(subtotalFils, hundredths) : 0;
+  const taxAmount = Number(filsToDecimalString(taxFils));
+  const billAmount = Number(filsToDecimalString(subtotalFils + taxFils));
   const totalQtyLines = validLines.length;
   const totalUnits = useMemo(
     () => validLines.reduce((sum, line) => sum + (parseFloat(line.quantity) || 0), 0),
@@ -500,6 +504,11 @@ function ReceiptEditor({
     setSubmitting(true);
 
     try {
+      const latestRate = await reload();
+      if (latestRate == null) {
+        toast.error('Could not load the VAT rate');
+        return;
+      }
       if (isEditMode && editReceiptNumber) {
         await deleteReceiptEntry(editReceiptNumber).unwrap();
       }
@@ -859,7 +868,7 @@ function ReceiptEditor({
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="rounded-lg border border-border bg-muted/30 px-3 py-2.5">
                   <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Subtotal</p>
-                  <p className="mt-1 text-sm font-medium text-foreground">AED {subTotal.toFixed(2)}</p>
+                  <p className="mt-1 text-sm font-medium text-foreground">AED {filsToDecimalString(subtotalFils)}</p>
                 </div>
 
                 <label className="flex items-start gap-3 rounded-lg border border-border bg-muted/30 px-3 py-2.5">
@@ -870,9 +879,13 @@ function ReceiptEditor({
                     className="mt-0.5 h-4 w-4 rounded border-border text-primary focus:ring-ring"
                   />
                   <span>
-                    <span className="block text-sm font-medium text-foreground">Include 5% VAT</span>
+                    <span className="block text-sm font-medium text-foreground">Include VAT</span>
                     <span className="mt-1 block text-xs text-muted-foreground">
-                      Tax is {includeTax ? 'added to' : 'excluded from'} the bill amount.
+                      {hundredths == null
+                        ? 'Loading the VAT rate.'
+                        : includeTax
+                          ? `Added at ${formatVatPercent(hundredths)}%.`
+                          : 'Left off this bill.'}
                     </span>
                   </span>
                 </label>
@@ -880,18 +893,18 @@ function ReceiptEditor({
                 <div className="rounded-lg border border-primary/30 bg-primary/5 px-4 py-2.5">
                   <div className="flex items-center justify-between text-sm">
                     <span className="text-muted-foreground">Tax</span>
-                    <span className="font-mono text-foreground">AED {taxAmount.toFixed(2)}</span>
+                    <span className="font-mono text-foreground">AED {filsToDecimalString(taxFils)}</span>
                   </div>
                   <div className="mt-2 flex items-center justify-between border-t border-border pt-2">
                     <span className="font-medium text-foreground">Bill amount</span>
-                    <span className="font-mono text-lg font-semibold text-primary">AED {billAmount.toFixed(2)}</span>
+                    <span className="font-mono text-lg font-semibold text-primary">AED {filsToDecimalString(subtotalFils + taxFils)}</span>
                   </div>
                 </div>
               </div>
 
               <div className="flex flex-col gap-2 md:min-w-40">
                 {!isCorrectionMode ? (
-                  <Button type="submit" size="sm" disabled={submitting || !canPost}>
+                  <Button type="submit" size="sm" disabled={submitting || !canPost || hundredths == null}>
                     {submitting ? 'Posting…' : isEditMode ? 'Update receipt' : 'Post receipt'}
                   </Button>
                 ) : (

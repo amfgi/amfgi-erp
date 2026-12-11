@@ -5,6 +5,8 @@ import { highestIssuedLocalPurchaseOrderSerial, readDocumentSerialSettings } fro
 import { formatDocumentNumber, salesYearCode } from '@/lib/sales/format';
 import { nextSerialFromHighest } from '@/lib/sales/documentSerialSettings';
 import { summarizeLpoLines, type LpoReceivedSlice } from '@/lib/stock/lpoBalance';
+import { readVatHundredths } from '@/lib/accounting/companyVat';
+import { epsilonToFils, hundredthsToDecimalString, vatFils } from '@/lib/accounting/vatRate';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { computeFactorToBase } from '@/lib/utils/materialUom';
 import { parseReceiptCancellationMetadata } from '@/lib/utils/receiptCancellation';
@@ -349,6 +351,13 @@ async function writeLines(db: Db, companyId: string, localPurchaseOrderId: strin
   });
 }
 
+async function storedTaxAmount(companyId: string, includeTax: boolean, lines: LpoLineInput[]): Promise<number | null> {
+  if (!includeTax) return null;
+  const subtotalFils = epsilonToFils(lines.reduce((sum, line) => sum + line.quantity * line.unitCost, 0));
+  const hundredths = await readVatHundredths(prisma, companyId);
+  return Number(hundredthsToDecimalString(vatFils(subtotalFils, hundredths)));
+}
+
 export async function createLocalPurchaseOrder(companyId: string, input: LpoWriteInput) {
   const lines = validateLines(input.lines);
   const supplier = await prisma.supplier.findFirst({
@@ -368,7 +377,7 @@ export async function createLocalPurchaseOrder(companyId: string, input: LpoWrit
         expectedDate: cleanText(input.expectedDate) ? parseDay(input.expectedDate as string, 'Expected date') : null,
         notes: cleanText(input.notes),
         includeTax: Boolean(input.includeTax),
-        taxAmount: input.includeTax && input.taxAmount != null ? input.taxAmount : null,
+        taxAmount: await storedTaxAmount(companyId, Boolean(input.includeTax), lines),
       },
     });
     await writeLines(tx, companyId, header.id, lines);
@@ -403,7 +412,7 @@ export async function updateLocalPurchaseOrder(companyId: string, id: string, in
         expectedDate: cleanText(input.expectedDate) ? parseDay(input.expectedDate as string, 'Expected date') : null,
         notes: cleanText(input.notes),
         includeTax: Boolean(input.includeTax),
-        taxAmount: input.includeTax && input.taxAmount != null ? input.taxAmount : null,
+        taxAmount: await storedTaxAmount(companyId, Boolean(input.includeTax), lines),
       },
     });
     await tx.localPurchaseOrderLine.deleteMany({ where: { localPurchaseOrderId: id, companyId } });

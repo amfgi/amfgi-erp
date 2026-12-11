@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { reverseDispatchExpenseJournal } from '@/lib/accounting/dispatchExpense';
 import { buildTransactionActorFields, type AuditActorUser } from '@/lib/utils/auditActor';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import {
@@ -129,6 +130,20 @@ export async function reverseAndDeleteStockTransaction(
         deleteLinkedReturns: false,
       });
     }
+  }
+
+  if (txn.type === 'RETURN') {
+    await reverseDispatchExpenseJournal(tx, {
+      companyId,
+      userId: sessionUser.id ?? null,
+      returnId: txn.id,
+    });
+  } else if (txn.type === 'STOCK_OUT') {
+    await reverseDispatchExpenseJournal(tx, {
+      companyId,
+      userId: sessionUser.id ?? null,
+      stockOutId: txn.id,
+    });
   }
 
   await tx.transaction.delete({ where: { id: txn.id } });

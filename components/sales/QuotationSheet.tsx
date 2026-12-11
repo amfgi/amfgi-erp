@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useVatRate } from '@/lib/accounting/useVatRate';
+import { formatVatPercent } from '@/lib/accounting/vatRate';
 import toast from 'react-hot-toast';
 import {
   AlignCenter,
@@ -1634,6 +1636,8 @@ export function QuotationSheet({
   sourceCustomerName?: string;
 }) {
   const sheetRef = useRef<HTMLDivElement>(null);
+  const { hundredths: vatHundredths } = useVatRate();
+  const vatRateLabel = vatHundredths == null ? null : formatVatPercent(vatHundredths);
   const richField = useRef<HTMLElement | null>(null);
   const savedRange = useRef<Range | null>(null);
   const [marks, setMarks] = useState<FormatMarks>(DEFAULT_MARKS);
@@ -3082,6 +3086,7 @@ export function QuotationSheet({
                       block={block}
                       readOnly={readOnly}
                       optionCount={options.length}
+                      vatRateLabel={vatRateLabel}
                       onSaveTerms={block.type === 'terms' && !readOnly ? () => {
                         setSaveSection(null);
                         setSavePreset(null);
@@ -3509,6 +3514,7 @@ function BlockView({
   spotlight = false,
   onChange,
   onBlankResize,
+  vatRateLabel = null,
 }: {
   block: QuotationBlock;
   readOnly: boolean;
@@ -3521,6 +3527,7 @@ function BlockView({
   spotlight?: boolean;
   onChange: (block: QuotationBlock, recordHistory?: boolean) => void;
   onBlankResize?: (event: ReactPointerEvent<HTMLElement>, mode: 'height' | 'both') => void;
+  vatRateLabel?: string | null;
 }) {
   if (block.type === 'option') {
     const total = optionTotal(block);
@@ -3612,7 +3619,7 @@ function BlockView({
             })}
             <tr className="font-semibold" style={itemRowStyle(block.rowHeights?.total)}>
               <td colSpan={leadColumns + 2} className="relative border border-black px-1 py-1 text-center" style={itemRowStyle(block.rowHeights?.total)}>
-                Grand Total (Amount is 5% VAT Excluded)
+                Grand Total (Amount is {vatRateLabel == null ? 'VAT' : `${vatRateLabel}% VAT`} Excluded)
                 {readOnly ? null : (
                   <ItemCellEdges
                     nextKey="total"

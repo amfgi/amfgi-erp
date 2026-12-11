@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useBreadcrumbLabel } from '@/components/layout/BreadcrumbLabel';
@@ -22,6 +22,7 @@ import {
   useGetMaterialAssemblyQuery,
   useGetCategoriesQuery,
   useGetMaterialByIdQuery,
+  useGetMaterialLedgerChoicesQuery,
   useGetMaterialLogsQuery,
   useGetMaterialsQuery,
   useGetPriceLogsQuery,
@@ -215,6 +216,11 @@ function MaterialEditor({
   const [createMaterialLog] = useCreateMaterialLogMutation();
   const [createPriceLog] = useCreatePriceLogMutation();
   const [upsertMaterialAssembly] = useUpsertMaterialAssemblyMutation();
+  const { data: ledgerChoices } = useGetMaterialLedgerChoicesQuery();
+  const incomeChoices = ledgerChoices?.income ?? [];
+  const expenseChoices = ledgerChoices?.cost ?? [];
+  const incomeDefaultId = incomeChoices.find((row) => row.systemKey === 'sales')?.id ?? '';
+  const expenseDefaultId = expenseChoices.find((row) => row.systemKey === 'cost_of_goods_sold')?.id ?? '';
 
   const [unitModal, setUnitModal] = useState(false);
   const [categoryModal, setCategoryModal] = useState(false);
@@ -232,6 +238,8 @@ function MaterialEditor({
   const [stockType, setStockType] = useState(material?.stockType ?? '');
   const [allowNegativeConsumption, setAllowNegativeConsumption] = useState(material?.allowNegativeConsumption ?? false);
   const [externalItemName, setExternalItemName] = useState(material?.externalItemName ?? '');
+  const [incomeAccountId, setIncomeAccountId] = useState(material?.incomeAccountId ?? '');
+  const [cogsAccountId, setCogsAccountId] = useState(material?.cogsAccountId ?? '');
   const [reorderLevel, setReorderLevel] = useState(material?.reorderLevel?.toString() ?? '');
   const [unitCost, setUnitCost] = useState(material?.unitCost?.toString() ?? '');
   const [netWeight, setNetWeight] = useState(material?.netWeight?.toString() ?? '');
@@ -287,6 +295,19 @@ function MaterialEditor({
     setPendingDocumentFiles([]);
     setSelectedUploadFile(null);
   }, [material, material?.id, material?.updatedAt, material?.unitCost, material?.currentStock]);
+
+  const accountSelectionReady = useRef(false);
+  useEffect(() => {
+    if (accountSelectionReady.current) return;
+    const savedIncome = material?.incomeAccountId ?? '';
+    const savedExpense = material?.cogsAccountId ?? '';
+    const nextIncome = savedIncome || incomeDefaultId;
+    const nextExpense = savedExpense || expenseDefaultId;
+    if (!nextIncome || !nextExpense) return;
+    setIncomeAccountId(nextIncome);
+    setCogsAccountId(nextExpense);
+    accountSelectionReady.current = true;
+  }, [material?.incomeAccountId, material?.cogsAccountId, incomeDefaultId, expenseDefaultId]);
 
   const materialUoms = material?.materialUoms ?? [];
   const availableDerivedUnits = units.filter((entry) => !materialUoms.some((uom) => uom.unitId === entry.id));
@@ -465,6 +486,10 @@ function MaterialEditor({
       toast.error('Assembly overhead percent cannot be negative');
       return;
     }
+    if (incomeAccountId && cogsAccountId && incomeAccountId === cogsAccountId) {
+      toast.error('Income and cost of goods have to be different accounts.');
+      return;
+    }
 
     try {
       setIsUploadingAssets(true);
@@ -518,6 +543,8 @@ function MaterialEditor({
         assemblyOutputQuantity: parseFloat(assemblyOutputQuantity) || 1,
         assemblyOverheadPercent: parseFloat(assemblyOverheadPercent) || 0,
         assemblyUseDynamicCost: isStockAssembly ? assemblyUseDynamicCost : true,
+        ...(incomeAccountId ? { incomeAccountId } : {}),
+        ...(cogsAccountId ? { cogsAccountId } : {}),
       };
 
       if (isCreateMode) {
@@ -974,10 +1001,30 @@ function MaterialEditor({
                 />
               </FieldShell>
 
-              <FieldShell label="Accounts" wide>
-                <p className="rounded-xl border border-border bg-muted/40 px-3 py-2.5 text-sm text-foreground dark:border-border dark:bg-muted/30">
-                  Purchases post to Inventory, and sales post to Sales of Product Income.
-                </p>
+              <FieldShell label="Income account" hint="Saved on this material. Sales invoices still post to Sales of Product Income.">
+                <SearchSelect
+                  items={incomeChoices}
+                  value={incomeAccountId}
+                  onChange={setIncomeAccountId}
+                  placeholder="Sales of Product Income"
+                  openOnFocus
+                  minCharactersToSearch={0}
+                  dropdownInPortal
+                  inputProps={{ className: inputClassName() }}
+                />
+              </FieldShell>
+
+              <FieldShell label="Expense account" hint="Debited when this material leaves stock on a worksheet or dispatch note.">
+                <SearchSelect
+                  items={expenseChoices}
+                  value={cogsAccountId}
+                  onChange={setCogsAccountId}
+                  placeholder="Cost of sales"
+                  openOnFocus
+                  minCharactersToSearch={0}
+                  dropdownInPortal
+                  inputProps={{ className: inputClassName() }}
+                />
               </FieldShell>
 
               {isCreateMode ? (

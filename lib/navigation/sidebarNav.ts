@@ -330,11 +330,13 @@ export const SIDEBAR_NAV_ENTRIES: SidebarNavEntry[] = [
 		anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE],
 		children: [
 			{ href: '/accounting/chart', label: 'Chart of accounts', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
+			{ href: '/settings/accounts', label: 'Accounts type', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
 			{ href: '/accounting/journal', label: 'Journal', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
 			{ href: '/accounting/trial-balance', label: 'Trial balance', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
 			{ href: '/accounting/pay-bill', label: 'Pay bill', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
 			{ href: '/accounting/cheques', label: 'Cheques', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
 			{ href: '/accounting/reports', label: 'Reports', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
+			{ href: '/accounting/vat', label: 'VAT', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
 		],
 	},
 	{
@@ -350,18 +352,12 @@ export const SIDEBAR_NAV_ENTRIES: SidebarNavEntry[] = [
 			P.SETTINGS_API,
 			P.SETTINGS_SERIAL,
 			P.SETTINGS_MANAGE,
-			P.ACCOUNTING_MANAGE,
 		],
 		children: [
 			{
 				href: '/settings/print-format',
 				label: 'Print format',
 				anyPerms: [P.SETTINGS_PRINT_FORMAT, P.SETTINGS_MANAGE],
-			},
-			{
-				href: '/settings/accounts',
-				label: 'Accounts',
-				anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE],
 			},
 			{
 				href: '/settings/serial-number',

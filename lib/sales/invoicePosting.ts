@@ -1,4 +1,5 @@
 import { chartAccountName, filsToDecimalString, salesPostingProblem, vatPostingProblem, type PostingSideFacts } from '@/lib/accounting/rules';
+import { DEFAULT_VAT_HUNDREDTHS, vatFils } from '@/lib/accounting/vatRate';
 import type { JournalLineInput } from '@/lib/accounting/posting';
 
 export const INVOICE_ACCOUNT_NAMES = {
@@ -54,13 +55,13 @@ export function lineTotalFils(quantity: number, unitPriceFils: number): number {
   return Math.round(quantity * unitPriceFils);
 }
 
-/** VAT is 5 percent of the subtotal fils, rounded to the nearest fil. A proforma save uses this and posts nothing. */
-export function proformaVatFils(subtotalFils: number, includeVat: boolean): number {
+/** VAT on one subtotal. Hundredths are the company rate (500 is 5%). A proforma save posts nothing. */
+export function proformaVatFils(subtotalFils: number, includeVat: boolean, hundredths = DEFAULT_VAT_HUNDREDTHS): number {
   if (!includeVat) return 0;
   if (!Number.isInteger(subtotalFils) || subtotalFils < 0) {
     throw new Error('The invoice total must be greater than zero.');
   }
-  return Math.round((subtotalFils * 5) / 100);
+  return vatFils(subtotalFils, hundredths);
 }
 
 export function invoiceListLabel(input: {

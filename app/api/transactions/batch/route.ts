@@ -1,6 +1,8 @@
 import { Prisma } from '@prisma/client';
 import { auth } from '@/auth';
 import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
+import { createDispatchExpensePoster, reverseDispatchExpenseJournal } from '@/lib/accounting/dispatchExpense';
+import { writeStockInVatHeader } from '@/lib/accounting/companyVat';
 import { postReceiptVendorBill } from '@/lib/accounting/supplierPayables';
 import {
   documentDateProblem,
@@ -429,6 +431,18 @@ export async function POST(req: Request) {
       let reportedDeliveryNoteNumber: number | null = null;
       let deliveryNoteNotes = notes;
       let linkStockOutAsDispatch = false;
+      const postDispatchExpense = type === 'STOCK_OUT' && deliveryType !== 'SUBCONTRACT';
+      let expensePoster: ReturnType<typeof createDispatchExpensePoster> | null = null;
+      const dispatchExpense = () => {
+        if (!expensePoster) {
+          expensePoster = createDispatchExpensePoster(tx, {
+            companyId,
+            userId: session.user.id ?? null,
+            entryDate: txDate,
+          });
+        }
+        return expensePoster;
+      };
 
       if (type === 'STOCK_OUT' && isDeliveryNote && existingTransactionIds && existingTransactionIds.length > 0) {
         const firstExisting = await tx.transaction.findFirst({
@@ -634,11 +648,24 @@ export async function POST(req: Request) {
                   );
                 }
 
+                await reverseDispatchExpenseJournal(tx, {
+                  companyId,
+                  userId: session.user.id ?? null,
+                  returnId: returnTxn.id,
+                });
                 // Delete the RETURN transaction (cascade will remove batchesUsed)
                 await tx.transaction.delete({
                   where: { id: returnTxn.id },
                 });
               }
+            }
+
+            if (existingTxn.type === 'STOCK_OUT') {
+              await reverseDispatchExpenseJournal(tx, {
+                companyId,
+                userId: session.user.id ?? null,
+                stockOutId: existingTxn.id,
+              });
             }
 
             // Delete the transaction (cascade will remove batchesUsed)
@@ -1045,6 +1072,10 @@ export async function POST(req: Request) {
           // Create TransactionBatch junction entries
           await createTransactionBatchRecords(tx, stockOutTxn.id, batchLinkData);
 
+          if (postDispatchExpense) {
+            await dispatchExpense().postStockOut(stockOutTxn.id, line.materialId, totalCost);
+          }
+
           created.push(stockOutTxn.id);
 
           // Create RETURN transaction if returnQty provided
@@ -1117,6 +1148,12 @@ export async function POST(req: Request) {
                   costAmount: syntheticBatch.totalCost,
                 },
               });
+            }
+
+            if (postDispatchExpense) {
+              const returnCost =
+                returnLinks.reduce((sum, link) => sum + link.costAmount, 0) + (syntheticBatch?.totalCost ?? 0);
+              await dispatchExpense().postReturn(returnTxn.id, line.materialId, returnCost, totalCost);
             }
 
             created.push(returnTxn.id);
@@ -1210,6 +1247,7 @@ export async function POST(req: Request) {
       }
 
       if (type === 'STOCK_IN' && receiptNumber && supplierId) {
+        await writeStockInVatHeader(tx, companyId, receiptNumber, includeTax === true);
         await postReceiptVendorBill(tx, {
           companyId,
           userId: session.user.id ?? null,

@@ -100,6 +100,24 @@ describe('Batch-aware return integrity', () => {
     return { warehouse, customer, job, material, batch };
   }
 
+  async function journalByKey(key: string) {
+    return prisma.journalEntry.findFirst({
+      where: { companyId: ctx.amfgiCompany.id, idempotencyKey: key },
+      include: {
+        lines: { include: { account: { select: { systemKey: true } } } },
+      },
+    });
+  }
+
+  function sideAmount(
+    entry: { lines: Array<{ debit: unknown; credit: unknown; account: { systemKey: string | null } }> },
+    systemKey: string,
+    side: 'debit' | 'credit',
+  ) {
+    const line = entry.lines.find((row) => row.account.systemKey === systemKey);
+    return decimalToNumberOrZero(line?.[side] as never);
+  }
+
   it('restores batch availability when a return is created and removes it cleanly on delete', async () => {
     const { warehouse, job, material, batch } = await seedDispatchScenario();
 
@@ -159,6 +177,15 @@ describe('Batch-aware return integrity', () => {
     expect(decimalToNumberOrZero(refreshedWarehouseStock?.currentStock)).toBe(6);
     expect(decimalToNumberOrZero(refreshedBatch?.quantityAvailable)).toBe(6);
 
+    const stockOutJournal = await journalByKey(`dispatch-cogs:${stockOutTxn!.id}`);
+    const returnJournal = await journalByKey(`dispatch-cogs-return:${returnTxn!.id}`);
+    expect(stockOutJournal?.reversedById).toBeNull();
+    expect(returnJournal?.reversedById).toBeNull();
+    expect(sideAmount(stockOutJournal!, 'cost_of_goods_sold', 'debit')).toBe(60);
+    expect(sideAmount(stockOutJournal!, 'inventory', 'credit')).toBe(60);
+    expect(sideAmount(returnJournal!, 'inventory', 'debit')).toBe(20);
+    expect(sideAmount(returnJournal!, 'cost_of_goods_sold', 'credit')).toBe(20);
+
     const deleteResponse = await deleteTransaction(
       new Request(`http://localhost/api/transactions/${returnTxn!.id}`, {
         method: 'DELETE',
@@ -185,6 +212,11 @@ describe('Batch-aware return integrity', () => {
     expect(decimalToNumberOrZero(afterDeleteMaterial?.currentStock)).toBe(4);
     expect(decimalToNumberOrZero(afterDeleteWarehouseStock?.currentStock)).toBe(4);
     expect(decimalToNumberOrZero(afterDeleteBatch?.quantityAvailable)).toBe(4);
+    const stockOutAfterDelete = await journalByKey(`dispatch-cogs:${stockOutTxn!.id}`);
+    const returnAfterDelete = await journalByKey(`dispatch-cogs-return:${returnTxn!.id}`);
+    const returnVoid = await journalByKey(`dispatch-cogs-return-void:${returnTxn!.id}`);
+    expect(stockOutAfterDelete?.reversedById).toBeNull();
+    expect(returnAfterDelete?.reversedById).toBe(returnVoid?.id);
   });
 
   it('removes prior return batch restoration when a dispatch entry is updated', async () => {
@@ -218,6 +250,14 @@ describe('Batch-aware return integrity', () => {
         type: 'STOCK_OUT',
       },
       orderBy: { createdAt: 'asc' },
+    });
+    const originalReturn = await prisma.transaction.findFirstOrThrow({
+      where: {
+        companyId: ctx.amfgiCompany.id,
+        materialId: material.id,
+        type: 'RETURN',
+        parentTransactionId: stockOutTxn.id,
+      },
     });
 
     const updateResponse = await createBatchTransaction(
@@ -271,5 +311,77 @@ describe('Batch-aware return integrity', () => {
     expect(decimalToNumberOrZero(refreshedMaterial?.currentStock)).toBe(4);
     expect(decimalToNumberOrZero(refreshedWarehouseStock?.currentStock)).toBe(4);
     expect(decimalToNumberOrZero(refreshedBatch?.quantityAvailable)).toBe(4);
+
+    const reversedStockOut = await journalByKey(`dispatch-cogs:${stockOutTxn.id}`);
+    const reversedReturn = await journalByKey(`dispatch-cogs-return:${originalReturn.id}`);
+    const replacement = await journalByKey(`dispatch-cogs:${survivingStockOuts[0].id}`);
+    expect(reversedStockOut?.reversedById).toBeTruthy();
+    expect(reversedReturn?.reversedById).toBeTruthy();
+    expect(replacement?.reversedById).toBeNull();
+    expect(sideAmount(replacement!, 'cost_of_goods_sold', 'debit')).toBe(60);
+    expect(sideAmount(replacement!, 'inventory', 'credit')).toBe(60);
+  });
+
+  it('does not post an expense journal for a subcontract stock-out', async () => {
+    const { warehouse, material } = await seedDispatchScenario();
+    const transit = await prisma.warehouse.create({
+      data: {
+        companyId: ctx.amfgiCompany.id,
+        name: `RET-TRANSIT-${Date.now().toString(36)}`,
+        isActive: true,
+      },
+    });
+    const supplier = await prisma.supplier.create({
+      data: {
+        companyId: ctx.amfgiCompany.id,
+        name: `Return Supplier ${Date.now().toString(36)}`,
+      },
+    });
+    const journalsBefore = await prisma.journalEntry.count({
+      where: {
+        companyId: ctx.amfgiCompany.id,
+        idempotencyKey: { startsWith: 'dispatch-cogs' },
+      },
+    });
+
+    const response = await createBatchTransaction(
+      new Request('http://localhost/api/transactions/batch', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          type: 'STOCK_OUT',
+          isDeliveryNote: true,
+          deliveryType: 'SUBCONTRACT',
+          supplierId: supplier.id,
+          sourceWarehouseId: warehouse.id,
+          targetWarehouseId: transit.id,
+          lines: [
+            {
+              materialId: material.id,
+              quantity: 2,
+              warehouseId: warehouse.id,
+              targetWarehouseId: transit.id,
+            },
+          ],
+        }),
+      })
+    );
+
+    expect(response.status).toBe(201);
+    const transfers = await prisma.transaction.count({
+      where: {
+        companyId: ctx.amfgiCompany.id,
+        materialId: material.id,
+        type: { in: ['TRANSFER_IN', 'TRANSFER_OUT'] },
+      },
+    });
+    const journalsAfter = await prisma.journalEntry.count({
+      where: {
+        companyId: ctx.amfgiCompany.id,
+        idempotencyKey: { startsWith: 'dispatch-cogs' },
+      },
+    });
+    expect(transfers).toBeGreaterThan(0);
+    expect(journalsAfter).toBe(journalsBefore);
   });
 });

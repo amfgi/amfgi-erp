@@ -113,6 +113,12 @@ export interface StockDashboardStats {
   totalBatches: number;
 }
 
+export interface MaterialLedgerChoice {
+  id: string;
+  label: string;
+  systemKey: string | null;
+}
+
 interface CrossCompanyMaterial {
   id: string;
   name: string;
@@ -196,9 +202,9 @@ export const materialsApi = appApi.injectEndpoints({
       providesTags: (result, error, id) => [{ type: 'Material', id }],
     }),
 
-    getMaterialLedgerChoices: builder.query<{ income: Array<{ id: string; label: string }>; cost: Array<{ id: string; label: string }> }, void>({
+    getMaterialLedgerChoices: builder.query<{ income: MaterialLedgerChoice[]; cost: MaterialLedgerChoice[] }, void>({
       query: () => '/materials/ledger-accounts',
-      transformResponse: (r: { data: { income: Array<{ id: string; label: string }>; cost: Array<{ id: string; label: string }> } }) => r.data,
+      transformResponse: (r: { data: { income: MaterialLedgerChoice[]; cost: MaterialLedgerChoice[] } }) => r.data,
     }),
 
     createMaterial: builder.mutation<Material, Partial<Material>>({

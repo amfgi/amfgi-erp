@@ -39,6 +39,8 @@ model Company {
   settingsVersion          Int                         @default(1)
   /// 0 until the default chart keys have been applied once. Later visits only fill protected keys.
   accountingDefaultsVersion Int                      @default(0)
+  /// Blank means 5%. Set from Accounting → VAT. Posted documents keep the tax they stored.
+  vatPercent               Decimal?                    @db.Decimal(5, 2)
   categories               Category[]
   customers                Customer[]
   customerContacts         CustomerContact[]

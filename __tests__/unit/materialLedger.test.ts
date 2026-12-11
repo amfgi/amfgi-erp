@@ -74,16 +74,35 @@ describe('material ledger planner', () => {
     expect(second).toEqual([]);
   });
 
-  it('accepts a descendant leaf and rejects the parent and a non-leaf', () => {
+  it('accepts the sales total when it has no children and rejects a folder', () => {
     const folder = leaf({ id: 'folder', name: 'Products', parentId: 'sales', childCount: 1 });
     const deep = leaf({ id: 'deep', name: 'Resin sales', parentId: 'folder' });
-    const accounts = [folder, deep];
+    const salesAccount = leaf({
+      id: 'sales',
+      name: 'Sales revenue',
+      parentId: null,
+      systemKey: 'sales',
+      accountTypeId: 'income-type',
+      increaseSide: 'CREDIT',
+      normalSide: 'CREDIT',
+    });
+    const otherIncome = leaf({
+      id: 'services',
+      name: 'Services',
+      parentId: null,
+      systemKey: 'services',
+      accountTypeId: 'income-type',
+      increaseSide: 'CREDIT',
+      normalSide: 'CREDIT',
+    });
     const chain = [
       { id: 'sales', parentId: null },
       { id: 'folder', parentId: 'sales' },
       { id: 'deep', parentId: 'folder' },
+      { id: 'services', parentId: null },
     ];
-    expect(materialAccountProblem('income', { ...leaf({ id: 'sales', name: 'Sales revenue', parentId: null }), companyId }, sales, chain)).toMatch(/is the total/);
+    expect(materialAccountProblem('income', salesAccount, sales, chain)).toBeNull();
+    expect(materialAccountProblem('income', otherIncome, sales, chain)).toBeNull();
     expect(materialAccountProblem('income', folder, sales, chain)).toMatch(/has subaccounts/);
     expect(materialAccountProblem('income', deep, sales, chain)).toBeNull();
   });
@@ -183,8 +202,29 @@ describe('material ledger planner', () => {
       { id: 'bank', parentId: null },
       { id: 'leaf', parentId: 'sales' },
     ];
-    expect(materialAccountProblem('income', bank, sales, chain)).toMatch(/not under Sales revenue/);
+    expect(materialAccountProblem('income', bank, sales, chain)).toMatch(/profit and loss/);
     expect(materialAccountProblem('income', salesLeaf, sales, chain)).toBeNull();
+    const inventory = leaf({
+      id: 'inv',
+      name: 'Inventory',
+      parentId: null,
+      systemKey: 'inventory',
+      accountTypeId: 'income-type',
+      increaseSide: 'CREDIT',
+      reportsOn: 'PROFIT_AND_LOSS',
+      normalSide: 'CREDIT',
+    });
+    expect(materialAccountProblem('income', inventory, sales, chain)).toMatch(/cannot be used/);
+    const cogsAccount = leaf({
+      id: 'cogs',
+      name: 'Cost of sales',
+      parentId: null,
+      systemKey: 'cost_of_goods_sold',
+      accountTypeId: 'cogs-type',
+      increaseSide: 'DEBIT',
+      normalSide: 'DEBIT',
+    });
+    expect(materialAccountProblem('cost', cogsAccount, cogs, chain)).toBeNull();
   });
 
   it('does not insert when the parent increase side is wrong', () => {

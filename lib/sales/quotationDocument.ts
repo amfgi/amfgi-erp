@@ -240,13 +240,13 @@ export function amountInWords(amount: number) {
   return `${parts.join(' ')} Dirhams Only.`;
 }
 
-export function defaultTerms(): QuotationBlock {
+export function defaultTerms(vatRateLabel = '5'): QuotationBlock {
   return {
     id: id(),
     type: 'terms',
     name: 'Terms & Conditions',
     rows: [
-      row('VAT', 'Value in quotation is VAT Excluded. 5% VAT will be included with invoice.'),
+      row('VAT', `Value in quotation is VAT Excluded. ${vatRateLabel}% VAT will be included with invoice.`),
       row('Warranty', '10 years. (Hot Press Tanks); 5 Years (Cold Press Tanks)'),
       row('Delivery period', 'As Discussed.'),
       row('Delivery location', 'at your site.'),
@@ -360,6 +360,7 @@ export function emptyQuotationDocument(input?: {
   project?: string | null;
   quoteTitle?: string | null;
   date?: string | null;
+  vatRateLabel?: string | null;
 }): QuotationDocument {
   return {
     trn: DEFAULT_TRN,
@@ -377,7 +378,7 @@ export function emptyQuotationDocument(input?: {
     totalCostWords: '',
     project: input?.project?.trim() || '',
     includesLine: quotationIncludesLine(input?.quoteTitle),
-    blocks: [defaultOption(), defaultTerms(), defaultScope(), defaultSpecification(), defaultClosing(), defaultSignatures()],
+    blocks: [defaultOption(), defaultTerms(input?.vatRateLabel || '5'), defaultScope(), defaultSpecification(), defaultClosing(), defaultSignatures()],
   };
 }
 
@@ -796,11 +797,12 @@ type HydrateSource = {
   }>;
 };
 
-export function documentFromRecord(source: HydrateSource): QuotationDocument {
+export function documentFromRecord(source: HydrateSource, vatRateLabel?: string | null): QuotationDocument {
   const includesLine = quotationIncludesLine(source.projectDescription);
   const saved = readQuotationDocument(source.quotationDocument);
   if (saved) return includesLine ? { ...saved, includesLine } : saved;
   const base = emptyQuotationDocument({
+    vatRateLabel,
     customerName: source.customer?.name || source.customerName,
     phone: source.customer?.phone,
     contactPerson: source.customer?.contactPerson,

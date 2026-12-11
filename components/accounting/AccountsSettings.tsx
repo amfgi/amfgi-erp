@@ -240,7 +240,7 @@ export default function AccountsSettings() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-semibold text-foreground">Accounts</h1>
+        <h1 className="text-xl font-semibold text-foreground">Accounts type</h1>
         <p className="text-sm text-muted-foreground">Statement groups and account types. Create accounts under Accounting → Chart of accounts.</p>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">

@@ -12,6 +12,7 @@ import {
 import { applyMaterialWarehouseDelta } from '@/lib/warehouses/stockWarehouses';
 import { canViewFormulaMaterialsApi } from '@/lib/permissions/stockModuleAccess';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
+import { resolveMaterialPostingAccounts } from '@/lib/accounting/materialLedgers';
 import { AccountingError } from '@/lib/accounting/service';
 import { lowStockMaterialsFromSql } from '@/lib/stock/lowStock';
 import { sortMaterialsBySearchRelevance } from '@/lib/pagination/materialSearchRelevance';
@@ -112,7 +113,21 @@ const MaterialSchema = z.object({
       })
     )
     .optional(),
+  incomeAccountId: optionalAccountId(),
+  cogsAccountId: optionalAccountId(),
 });
+
+function optionalAccountId() {
+  return z.preprocess(
+    (value) => {
+      if (value == null) return undefined;
+      if (typeof value !== 'string') return value;
+      const trimmed = value.trim();
+      return trimmed.length === 0 ? undefined : trimmed;
+    },
+    z.string().min(1).optional(),
+  );
+}
 
 async function loadLowStockMaterialIds(companyId: string) {
   const idRows = await prisma.$queryRaw<Array<{ id: string }>>(
@@ -248,9 +263,18 @@ export async function POST(req: Request) {
       name: parsed.data.warehouse,
     });
 
+    const accounts = await resolveMaterialPostingAccounts(tx, {
+      companyId,
+      incomeAccountId: parsed.data.incomeAccountId,
+      cogsAccountId: parsed.data.cogsAccountId,
+    });
+    const { incomeAccountId: _incomeAccountId, cogsAccountId: _cogsAccountId, ...materialInput } = parsed.data;
+
     const mat = await tx.material.create({
       data: {
-        ...parsed.data,
+        ...materialInput,
+        incomeAccountId: accounts.incomeAccountId,
+        cogsAccountId: accounts.cogsAccountId,
         allowNegativeConsumption: parsed.data.allowNegativeConsumption ?? false,
         externalItemName: parsed.data.externalItemName ?? null,
         companyId,

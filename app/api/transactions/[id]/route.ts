@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { reverseDispatchExpenseJournal } from '@/lib/accounting/dispatchExpense';
 import { prisma } from '@/lib/db/prisma';
 import { serializeJobWithContacts } from '@/lib/jobs/jobContacts';
 import { jobForPrintSelect } from '@/lib/jobs/jobPrintSelect';
@@ -138,6 +139,32 @@ export async function DELETE(_: Request, { params }: { params: Promise<{ id: str
 
       // Create reversal transaction for audit trail instead of just deleting
       if (txn.type === 'STOCK_OUT' || txn.type === 'RETURN') {
+        const journalUserId = session.user.id ?? null;
+        if (txn.type === 'STOCK_OUT') {
+          const linkedReturns = await tx.transaction.findMany({
+            where: { parentTransactionId: txn.id, companyId },
+            select: { id: true },
+          });
+          for (const returnTxn of linkedReturns) {
+            await reverseDispatchExpenseJournal(tx, {
+              companyId,
+              userId: journalUserId,
+              returnId: returnTxn.id,
+            });
+          }
+          await reverseDispatchExpenseJournal(tx, {
+            companyId,
+            userId: journalUserId,
+            stockOutId: txn.id,
+          });
+        } else {
+          await reverseDispatchExpenseJournal(tx, {
+            companyId,
+            userId: journalUserId,
+            returnId: txn.id,
+          });
+        }
+
         // Reverse the stock impact
         await tx.material.update({
           where: { id: txn.materialId },

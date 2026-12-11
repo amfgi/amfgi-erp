@@ -292,6 +292,8 @@ export async function teardownTestContext() {
     await prisma.workSchedule.deleteMany({ where: { companyId: { in: companyIds } } });
     await prisma.job.deleteMany({ where: { companyId: { in: companyIds } } });
     await prisma.supplierContact.deleteMany({ where: { companyId: { in: companyIds } } });
+    await prisma.deliveryNoteMaterialLine.deleteMany({ where: { companyId: { in: companyIds } } });
+    await prisma.deliveryNote.deleteMany({ where: { companyId: { in: companyIds } } });
     await prisma.supplier.deleteMany({ where: { companyId: { in: companyIds } } });
     await prisma.customerContact.deleteMany({ where: { companyId: { in: companyIds } } });
     await prisma.customer.deleteMany({ where: { companyId: { in: companyIds } } });
@@ -301,6 +303,10 @@ export async function teardownTestContext() {
     });
     await prisma.materialUom.deleteMany({ where: { companyId: { in: companyIds } } });
     await prisma.material.deleteMany({ where: { companyId: { in: companyIds } } });
+    await prisma.company.updateMany({
+      where: { id: { in: companyIds } },
+      data: { stockFallbackWarehouseId: null },
+    });
     await prisma.warehouse.deleteMany({ where: { companyId: { in: companyIds } } });
     await prisma.category.deleteMany({ where: { companyId: { in: companyIds } } });
     await prisma.unit.deleteMany({ where: { companyId: { in: companyIds } } });
