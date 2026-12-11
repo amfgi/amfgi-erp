@@ -3,6 +3,7 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import { Input } from '@/components/ui/shadcn/input';
 import { buttonVariants } from '@/components/ui/shadcn/button';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/shadcn/card';
@@ -58,7 +59,7 @@ function SectionShell({
 }
 
 export default function StockBatchesPage() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const [todayMs] = useState(() => Date.now());
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
@@ -73,7 +74,7 @@ export default function StockBatchesPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearch = useDeferredValue(searchQuery);
 
-  const { data: batchesPage, isFetching } = useGetStockBatchesPageQuery(
+  const { data: batchesPage, isFetching, isLoading, isUninitialized, isError } = useGetStockBatchesPageQuery(
     {
       limit: pageSize,
       offset: (page - 1) * pageSize,
@@ -84,6 +85,14 @@ export default function StockBatchesPage() {
       refetchOnMountOrArgChange: 30,
     },
   );
+  const batchesAwaiting = isAwaitingFirstResult({
+    data: batchesPage,
+    isFetching,
+    isLoading,
+    isUninitialized,
+    isError,
+    sessionLoading: status === 'loading',
+  });
   const batches = batchesPage?.items ?? [];
   const totalBatches = batchesPage?.total ?? 0;
 
@@ -220,7 +229,7 @@ export default function StockBatchesPage() {
     },
   ];
 
-  if (!canView) {
+  if (status !== 'loading' && !canView) {
     return (
       <div className="flex w-full min-w-0 flex-col gap-5">
         <Card>
@@ -320,7 +329,7 @@ export default function StockBatchesPage() {
           <DataTable
             columns={columns}
             data={batches}
-            loading={isFetching && batches.length === 0}
+            loading={batchesAwaiting}
             emptyText="No stock batches found."
             onRowClick={(batch) => setSelectedBatchId(batch.id)}
             onRowDoubleClick={(batch) => setSelectedBatchId(batch.id)}

@@ -3,6 +3,7 @@
 import * as XLSX from 'xlsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
 import { Badge } from '@/components/ui/Badge';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
@@ -82,7 +83,7 @@ function largestNegativeQty(lines: AdjustmentLineDraft[]) {
 }
 
 export default function ManualStockAdjustmentsPage() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
   const canAdjust = isSA || perms.includes('transaction.adjust');
@@ -93,8 +94,24 @@ export default function ManualStockAdjustmentsPage() {
   const { data: warehouses = [] } = useGetWarehousesQuery(undefined, {
     skip: !canAdjust,
   });
-  const { data: approvalsData, refetch: refetchApprovals } = useGetStockExceptionApprovalsQuery(undefined, {
+  const {
+    data: approvalsData,
+    isLoading: approvalsLoading,
+    isFetching: approvalsFetching,
+    isUninitialized: approvalsUninitialized,
+    isError: approvalsError,
+    refetch: refetchApprovals,
+  } = useGetStockExceptionApprovalsQuery(undefined, {
     skip: !canAdjust,
+  });
+  const approvalsAwaiting = isAwaitingFirstResult({
+    data: approvalsData,
+    isLoading: approvalsLoading,
+    isFetching: approvalsFetching,
+    isUninitialized: approvalsUninitialized,
+    isError: approvalsError,
+    sessionLoading: status === 'loading',
+    skipped: !canAdjust,
   });
   const [requestAdjustment, { isLoading }] = useRequestManualStockAdjustmentMutation();
 
@@ -586,7 +603,13 @@ export default function ManualStockAdjustmentsPage() {
               </tr>
             </thead>
             <tbody>
-              {manualRows.length === 0 ? (
+              {approvalsAwaiting ? (
+                <tr>
+                  <td colSpan={8} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
+                    Loading…
+                  </td>
+                </tr>
+              ) : manualRows.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
                     No manual adjustment requests yet.

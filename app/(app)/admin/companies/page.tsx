@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/shadcn/input';
 import DataTable from '@/components/ui/DataTable';
 import Modal from '@/components/ui/Modal';
 import { cn } from '@/lib/utils';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import type { Column } from '@/components/ui/DataTable';
 import type { Company } from '@/store/api/adminEndpoints/companies';
 import { useGetCompaniesQuery, useCreateCompanyMutation, useUpdateCompanyMutation, useDeleteCompanyMutation } from '@/store/hooks';
@@ -20,10 +21,24 @@ const textareaClass =
   'min-h-[5.5rem] w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background resize-none';
 
 export default function AdminCompaniesPage() {
-  const { data: companies = [], isLoading: companiesLoading } = useGetCompaniesQuery(
+  const {
+    data: companiesData,
+    isLoading: companiesLoading,
+    isFetching: companiesFetching,
+    isUninitialized: companiesUninitialized,
+    isError: companiesError,
+  } = useGetCompaniesQuery(
     { includeInactive: true },
     { refetchOnMountOrArgChange: 30 },
   );
+  const companies = companiesData ?? [];
+  const companiesAwaiting = isAwaitingFirstResult({
+    data: companiesData,
+    isLoading: companiesLoading,
+    isFetching: companiesFetching,
+    isUninitialized: companiesUninitialized,
+    isError: companiesError,
+  });
   const [createCompany, { isLoading: isCreating }] = useCreateCompanyMutation();
   const [updateCompany, { isLoading: isUpdating }] = useUpdateCompanyMutation();
   const [deleteCompany, { isLoading: isDeleting }] = useDeleteCompanyMutation();
@@ -204,7 +219,7 @@ export default function AdminCompaniesPage() {
       <DataTable
         columns={columns}
         data={companies}
-        loading={companiesLoading}
+        loading={companiesAwaiting}
         emptyText="No companies registered yet."
         searchKeys={['name', 'slug']}
         preferenceKey="admin-companies"

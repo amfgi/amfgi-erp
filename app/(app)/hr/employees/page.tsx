@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { LayoutGrid, Table2 } from 'lucide-react';
 import { useSession } from 'next-auth/react';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 
 import EmployeeImportModal from '@/components/hr/EmployeeImportModal';
 import EmployeeExportModal from '@/components/hr/EmployeeExportModal';
@@ -321,7 +322,7 @@ export default function HrEmployeesPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { openMenu } = useGlobalContextMenu();
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
 
   const [q, setQ] = useState(() => searchParams.get('q') ?? '');
   const [status, setStatus] = useState<'ALL' | EmployeeStatus>(() => parseStatus(searchParams.get('status')));
@@ -441,8 +442,10 @@ export default function HrEmployeesPage() {
 
   const {
     data: employeesPage,
-    isLoading: loading,
-    isFetching: refreshing,
+    isLoading,
+    isFetching,
+    isUninitialized,
+    isError,
   } = useGetHrEmployeesPageQuery(
     {
       limit: pageSize,
@@ -457,6 +460,16 @@ export default function HrEmployeesPage() {
     },
     { skip: !canView },
   );
+  const employeesAwaiting = isAwaitingFirstResult({
+    data: employeesPage,
+    isLoading,
+    isFetching,
+    isUninitialized,
+    isError,
+    sessionLoading: sessionStatus === 'loading',
+    skipped: !canView,
+  });
+  const refreshing = isFetching && employeesPage != null;
 
   const list = employeesPage?.items ?? [];
   const showCompanySections = !companyId.trim();
@@ -518,7 +531,7 @@ export default function HrEmployeesPage() {
     ], `/hr/employees/${employeeId}`);
   };
 
-  if (!canView) {
+  if (sessionStatus !== 'loading' && !canView) {
     return (
       <div className="flex w-full min-w-0 flex-col gap-5">
         <Alert>
@@ -539,10 +552,10 @@ export default function HrEmployeesPage() {
           </p>
         </div>
         <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <StatCard label="Employees" value={totalEmployees} hint="Matching current filters" />
-          <StatCard label="Active" value={stats.active} hint="Matching current filters" />
-          <StatCard label="On leave" value={stats.onLeave} hint="Matching current filters" />
-          <StatCard label="Portal enabled" value={stats.portalEnabled} hint="Matching current filters" />
+          <StatCard label="Employees" value={employeesAwaiting ? '…' : totalEmployees} hint="Matching current filters" />
+          <StatCard label="Active" value={employeesAwaiting ? '…' : stats.active} hint="Matching current filters" />
+          <StatCard label="On leave" value={employeesAwaiting ? '…' : stats.onLeave} hint="Matching current filters" />
+          <StatCard label="Portal enabled" value={employeesAwaiting ? '…' : stats.portalEnabled} hint="Matching current filters" />
         </div>
       </header>
 
@@ -736,7 +749,7 @@ export default function HrEmployeesPage() {
           <DirectoryViewToggle viewMode={viewMode} onChange={setViewMode} />
         </div>
 
-        {loading ? (
+        {employeesAwaiting ? (
           viewMode === 'grid' ? (
             <EmployeeGridSkeleton />
           ) : (

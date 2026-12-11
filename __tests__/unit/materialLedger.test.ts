@@ -1,4 +1,4 @@
-import { changedAccountChoice } from '@/lib/accounting/materialLedgers';
+import { changedAccountChoice, writeMaterialLedgerBatch } from '@/lib/accounting/materialLedgers';
 import {
   materialAccountProblem,
   planMaterialLeaves,
@@ -195,6 +195,10 @@ describe('material ledger planner', () => {
       costParent: parent('cost', { increaseSide: 'CREDIT' }),
     });
     expect(actions).toEqual([]);
+  });
+
+  it('does not insert a ledger per material', async () => {
+    await expect(writeMaterialLedgerBatch({} as never, 'co')).resolves.toBe(0);
   });
 
   it('treats the same id and a null update as no new choice', () => {

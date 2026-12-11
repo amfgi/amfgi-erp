@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
 
 import HrCompanySearchSelect, { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
@@ -121,7 +122,7 @@ export default function HrScheduleListPage() {
   const linkedWorkDate = workDateFromSearchParams(searchParams);
   const linkedMonth = monthFromSearchParams(searchParams);
   const linkedCompanyId = searchParams.get('companyId')?.trim() ?? '';
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const { options: companyOptions } = useHrAccessibleCompanies();
   const [month, setMonth] = useState(() => linkedMonth || linkedWorkDate.slice(0, 7) || currentMonthYmd());
   const [companyId, setCompanyId] = useState(linkedCompanyId);
@@ -180,14 +181,27 @@ export default function HrScheduleListPage() {
   }, [month, companyId, linkedWorkDate, router, searchParams, companyOptions.length]);
 
   const {
-    data: schedules = [],
-    isLoading: loading,
-    isFetching: refreshing,
+    data: schedulesData,
+    isLoading,
+    isFetching,
+    isUninitialized,
+    isError,
     refetch,
   } = useGetHrSchedulesForMonthQuery(
     { month, companyId },
     { skip: !canView || !companyId },
   );
+  const schedules = schedulesData ?? [];
+  const schedulesAwaiting = isAwaitingFirstResult({
+    data: schedulesData,
+    isLoading,
+    isFetching,
+    isUninitialized,
+    isError,
+    sessionLoading: status === 'loading',
+    skipped: !canView || !companyId,
+  });
+  const refreshing = isFetching && schedulesData != null;
 
   const openCreateModal = () => {
     setCreateDate(linkedWorkDate || todayYmd());
@@ -224,7 +238,7 @@ export default function HrScheduleListPage() {
     router.push(scheduleListHref({ month: createdMonth, companyId, workDate: ymd }));
   };
 
-  if (!canView) {
+  if (status !== 'loading' && !canView) {
     return (
       <div className="flex w-full min-w-0 flex-col gap-5">
         <Alert>
@@ -294,7 +308,7 @@ export default function HrScheduleListPage() {
           </div>
         </div>
 
-        {loading && schedules.length === 0 ? (
+        {schedulesAwaiting ? (
           <div className="overflow-x-auto">
             <table className="min-w-[980px] w-full text-left text-sm">
               <thead className="border-b border-border bg-muted/50">

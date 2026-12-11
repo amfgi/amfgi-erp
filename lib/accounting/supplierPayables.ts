@@ -215,6 +215,33 @@ export async function assertReceiptHasNoActivePayment(tx: Tx, companyId: string,
   }
 }
 
+export function receiptBillJournalLines(input: {
+  inventoryAccountId: string | null;
+  inventoryFils: number;
+  vatAccountId: string | null;
+  taxFils: number;
+  billedNotReceivedAccountId: string | null;
+  prepaidDebitFils: number;
+  prepaidCreditFils: number;
+  receivedNotBilledAccountId: string | null;
+  unbilledDebitFils: number;
+  unbilledCreditFils: number;
+  payableAccountId: string | null;
+  totalFils: number;
+  memo: string;
+  partyName: string;
+}) {
+  return [
+    ...(input.inventoryAccountId ? moneyLine(input.inventoryAccountId, input.inventoryFils, 0, input.memo, input.partyName) : []),
+    ...(input.vatAccountId ? moneyLine(input.vatAccountId, input.taxFils, 0, input.memo, input.partyName) : []),
+    ...(input.billedNotReceivedAccountId ? moneyLine(input.billedNotReceivedAccountId, input.prepaidDebitFils, 0, input.memo, input.partyName) : []),
+    ...(input.billedNotReceivedAccountId ? moneyLine(input.billedNotReceivedAccountId, 0, input.prepaidCreditFils, input.memo, input.partyName) : []),
+    ...(input.receivedNotBilledAccountId ? moneyLine(input.receivedNotBilledAccountId, input.unbilledDebitFils, 0, input.memo, input.partyName) : []),
+    ...(input.receivedNotBilledAccountId ? moneyLine(input.receivedNotBilledAccountId, 0, input.unbilledCreditFils, input.memo, input.partyName) : []),
+    ...(input.payableAccountId ? moneyLine(input.payableAccountId, 0, input.totalFils, input.memo, input.partyName) : []),
+  ];
+}
+
 function moneyLine(accountId: string, debitFils: number, creditFils: number, memo: string, partyName: string) {
   if (debitFils <= 0 && creditFils <= 0) return [];
   return [{
@@ -284,15 +311,22 @@ async function postBillFromFigures(
     : null;
   const memo = [input.receiptNumber, figures.invoiceNumber].filter(Boolean).join(' · ');
   const partyName = ledger.supplierName;
-  const lines = [
-    ...(inventory ? moneyLine(inventory.id, figures.inventoryFils, 0, memo, partyName) : []),
-    ...(taxAccount ? moneyLine(taxAccount.id, figures.taxFils, 0, memo, partyName) : []),
-    ...(billedNotReceived ? moneyLine(billedNotReceived.id, figures.prepaidDebitFils, 0, memo, partyName) : []),
-    ...(billedNotReceived ? moneyLine(billedNotReceived.id, 0, figures.prepaidCreditFils, memo, partyName) : []),
-    ...(receivedNotBilled ? moneyLine(receivedNotBilled.id, figures.unbilledDebitFils, 0, memo, partyName) : []),
-    ...(receivedNotBilled ? moneyLine(receivedNotBilled.id, 0, figures.unbilledCreditFils, memo, partyName) : []),
-    ...(figures.totalFils > 0 ? moneyLine(ledger.accountId, 0, figures.totalFils, memo, partyName) : []),
-  ];
+  const lines = receiptBillJournalLines({
+    inventoryAccountId: inventory?.id ?? null,
+    inventoryFils: figures.inventoryFils,
+    vatAccountId: taxAccount?.id ?? null,
+    taxFils: figures.taxFils,
+    billedNotReceivedAccountId: billedNotReceived?.id ?? null,
+    prepaidDebitFils: figures.prepaidDebitFils,
+    prepaidCreditFils: figures.prepaidCreditFils,
+    receivedNotBilledAccountId: receivedNotBilled?.id ?? null,
+    unbilledDebitFils: figures.unbilledDebitFils,
+    unbilledCreditFils: figures.unbilledCreditFils,
+    payableAccountId: figures.totalFils > 0 ? ledger.accountId : null,
+    totalFils: figures.totalFils,
+    memo,
+    partyName,
+  });
   if (lines.length === 0) return;
   const billId = figures.totalFils > 0 ? randomUUID() : null;
   const journalEntryId = await insertSavedJournalTx(tx, {

@@ -3,6 +3,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/shadcn/alert';
@@ -95,7 +96,7 @@ function statusBadgeVariant(status: Job['status']): 'default' | 'secondary' | 'o
 export default function CustomerJobsPage() {
   const router = useRouter();
   const dispatch = useAppDispatch();
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const companyId = session?.user?.activeCompanyId;
   const [statusFilter, setStatusFilter] = useState<JobStatusFilter>(DEFAULT_CUSTOMER_JOBS_LIST_PREFS.statusFilter);
   const [scopeFilter, setScopeFilter] = useState<JobScopeFilter>(DEFAULT_CUSTOMER_JOBS_LIST_PREFS.scopeFilter);
@@ -106,7 +107,14 @@ export default function CustomerJobsPage() {
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const deferredSearch = useDeferredValue(searchQuery);
 
-  const { data: jobsPage, isFetching: jobsLoading, refetch: refetchJobsPage } = useGetJobsPageQuery(
+  const {
+    data: jobsPage,
+    isFetching: jobsLoading,
+    isLoading: jobsInitialLoading,
+    isUninitialized: jobsUninitialized,
+    isError: jobsError,
+    refetch: refetchJobsPage,
+  } = useGetJobsPageQuery(
     {
       limit: pageSize,
       offset: (page - 1) * pageSize,
@@ -123,6 +131,14 @@ export default function CustomerJobsPage() {
       void refetchJobsPage();
     }, [dispatch, refetchJobsPage]),
   );
+  const jobsAwaiting = isAwaitingFirstResult({
+    data: jobsPage,
+    isFetching: jobsLoading,
+    isLoading: jobsInitialLoading,
+    isUninitialized: jobsUninitialized,
+    isError: jobsError,
+    sessionLoading: status === 'loading',
+  });
   const jobs = jobsPage?.items ?? [];
   const totalJobs = jobsPage?.total ?? 0;
   const activeJobsTotal = jobsPage?.activeTotal ?? 0;
@@ -301,22 +317,22 @@ export default function CustomerJobsPage() {
   const statTiles = [
     {
       label: 'Matching filters',
-      value: compactNumber(totalJobs),
+      value: jobsAwaiting ? '…' : compactNumber(totalJobs),
       note: 'Total in directory (server count)',
     },
     {
       label: 'Active',
-      value: compactNumber(activeJobsTotal),
+      value: jobsAwaiting ? '…' : compactNumber(activeJobsTotal),
       note: 'Matching search & scope (server count)',
     },
     {
       label: 'API parents on page',
-      value: compactNumber(apiJobsOnPage),
+      value: jobsAwaiting ? '…' : compactNumber(apiJobsOnPage),
       note: 'Synced from external API',
     },
     {
       label: 'Variations on page',
-      value: compactNumber(totalVariationsOnPage),
+      value: jobsAwaiting ? '…' : compactNumber(totalVariationsOnPage),
       note: 'Current page only',
     },
   ];
@@ -495,7 +511,7 @@ export default function CustomerJobsPage() {
         </div>
 
         <div className="overflow-hidden rounded-md border border-border">
-          {jobsLoading && jobs.length === 0 ? (
+          {jobsAwaiting ? (
             <div className="flex flex-col divide-y divide-border">
               {[1, 2, 3, 4].map((i) => (
                 <div key={i} className="flex items-center gap-4 px-4 py-3">

@@ -55,8 +55,8 @@ type LeafFacts = {
   supplierId: string | null;
 };
 
-const MISSING_CONTROL = 'The Accounts Payable account is missing on the chart. Add it before using a supplier ledger.';
-const NOT_A_LEAF = 'Choose a payable ledger. Accounts Payable itself cannot be the supplier ledger.';
+const MISSING_CONTROL = 'The Accounts Payable (A/P) account is missing on the chart. Add it before using a supplier ledger.';
+const NOT_A_LEAF = 'Choose a payable ledger. Accounts Payable (A/P) itself cannot be the supplier ledger.';
 const INACTIVE_LEAF = 'This payable ledger is inactive. Choose an active one.';
 const BLANK_CHOICE = 'Choose a payable ledger.';
 const NAME_NEEDED = 'The supplier needs a name before a ledger can be created.';
@@ -124,7 +124,7 @@ function nameClash(existingSupplierId: string | null, supplierId: string): boole
 }
 
 function nameClashMessage(name: string): string {
-  return `An account named ${name} already exists under Accounts Payable.`;
+  return `An account named ${name} already exists under Accounts Payable (A/P).`;
 }
 
 const controlSelect = {

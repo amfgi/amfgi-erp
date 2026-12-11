@@ -56,51 +56,147 @@ export const CHART_GROUPS = [
   { key: 'liability', name: 'Liability', normalSide: 'CREDIT', reportsOn: 'BALANCE_SHEET', sortOrder: 20 },
   { key: 'equity', name: 'Equity', normalSide: 'CREDIT', reportsOn: 'BALANCE_SHEET', sortOrder: 30 },
   { key: 'income', name: 'Income', normalSide: 'CREDIT', reportsOn: 'PROFIT_AND_LOSS', sortOrder: 40 },
-  { key: 'cost_of_goods_sold', name: 'Cost of Goods Sold', normalSide: 'DEBIT', reportsOn: 'PROFIT_AND_LOSS', sortOrder: 50 },
+  { key: 'cost_of_goods_sold', name: 'Cost of sales', normalSide: 'DEBIT', reportsOn: 'PROFIT_AND_LOSS', sortOrder: 50 },
   { key: 'expense', name: 'Expense', normalSide: 'DEBIT', reportsOn: 'PROFIT_AND_LOSS', sortOrder: 60 },
 ] as const;
 
 export const CHART_TYPES = [
-  { key: 'bank', name: 'Bank', groupKey: 'asset', increaseSide: 'DEBIT', sortOrder: 10 },
-  { key: 'accounts_receivable', name: 'Accounts Receivable', groupKey: 'asset', increaseSide: 'DEBIT', sortOrder: 20 },
-  { key: 'other_current_asset', name: 'Other Current Asset', groupKey: 'asset', increaseSide: 'DEBIT', sortOrder: 30 },
-  { key: 'fixed_asset', name: 'Fixed Asset', groupKey: 'asset', increaseSide: 'DEBIT', sortOrder: 40 },
-  { key: 'other_asset', name: 'Other Asset', groupKey: 'asset', increaseSide: 'DEBIT', sortOrder: 50 },
-  { key: 'accounts_payable', name: 'Accounts Payable', groupKey: 'liability', increaseSide: 'CREDIT', sortOrder: 60 },
-  { key: 'credit_card', name: 'Credit Card', groupKey: 'liability', increaseSide: 'CREDIT', sortOrder: 70 },
-  { key: 'other_current_liability', name: 'Other Current Liability', groupKey: 'liability', increaseSide: 'CREDIT', sortOrder: 80 },
-  { key: 'long_term_liability', name: 'Long Term Liability', groupKey: 'liability', increaseSide: 'CREDIT', sortOrder: 90 },
-  { key: 'loan', name: 'Loan', groupKey: 'liability', increaseSide: 'CREDIT', sortOrder: 100 },
-  { key: 'equity', name: 'Equity', groupKey: 'equity', increaseSide: 'CREDIT', sortOrder: 110 },
-  { key: 'income', name: 'Income', groupKey: 'income', increaseSide: 'CREDIT', sortOrder: 120 },
-  { key: 'other_income', name: 'Other Income', groupKey: 'income', increaseSide: 'CREDIT', sortOrder: 130 },
-  { key: 'cost_of_goods_sold', name: 'Cost of Goods Sold', groupKey: 'cost_of_goods_sold', increaseSide: 'DEBIT', sortOrder: 140 },
-  { key: 'expense', name: 'Expense', groupKey: 'expense', increaseSide: 'DEBIT', sortOrder: 150 },
-  { key: 'other_expense', name: 'Other Expense', groupKey: 'expense', increaseSide: 'DEBIT', sortOrder: 160 },
+  { key: 'bank', name: 'Cash and cash equivalents', groupKey: 'asset', increaseSide: 'DEBIT', sortOrder: 10 },
+  { key: 'current_assets', name: 'Current assets', groupKey: 'asset', increaseSide: 'DEBIT', sortOrder: 20 },
+  { key: 'accounts_receivable', name: 'Accounts Receivable', groupKey: 'asset', increaseSide: 'DEBIT', sortOrder: 30 },
+  { key: 'fixed_asset', name: 'Fixed assets', groupKey: 'asset', increaseSide: 'DEBIT', sortOrder: 40 },
+  { key: 'other_asset', name: 'Non-current assets', groupKey: 'asset', increaseSide: 'DEBIT', sortOrder: 50 },
+  { key: 'accounts_payable', name: 'Accounts payable (A/P)', groupKey: 'liability', increaseSide: 'CREDIT', sortOrder: 60 },
+  { key: 'other_current_liability', name: 'Current liabilities', groupKey: 'liability', increaseSide: 'CREDIT', sortOrder: 70 },
+  { key: 'long_term_liability', name: 'Non-current liabilities', groupKey: 'liability', increaseSide: 'CREDIT', sortOrder: 80 },
+  { key: 'equity', name: "Owner's equity", groupKey: 'equity', increaseSide: 'CREDIT', sortOrder: 90 },
+  { key: 'income', name: 'Income', groupKey: 'income', increaseSide: 'CREDIT', sortOrder: 100 },
+  { key: 'other_income', name: 'Other income', groupKey: 'income', increaseSide: 'CREDIT', sortOrder: 110 },
+  { key: 'cost_of_goods_sold', name: 'Cost of sales', groupKey: 'cost_of_goods_sold', increaseSide: 'DEBIT', sortOrder: 120 },
+  { key: 'expense', name: 'Expenses', groupKey: 'expense', increaseSide: 'DEBIT', sortOrder: 130 },
 ] as const;
 
 export const CHART_ACCOUNTS = [
+  { key: 'bank', name: 'Cash and cash equivalents', typeKey: 'bank', protected: true },
+  { key: 'allowance_for_bad_debt', name: 'Allowance for bad debt', typeKey: 'current_assets', protected: false },
+  { key: 'available_for_sale_assets_short_term', name: 'Available for sale assets (short-term)', typeKey: 'current_assets', protected: false },
+  { key: 'inventory', name: 'Inventory', typeKey: 'current_assets', protected: true },
+  { key: 'inventory_asset', name: 'Inventory Asset', typeKey: 'current_assets', protected: false },
+  { key: 'prepaid_expenses', name: 'Prepaid expenses', typeKey: 'current_assets', protected: false },
+  { key: 'uncategorised_asset', name: 'Uncategorised Asset', typeKey: 'current_assets', protected: false },
+  { key: 'undeposited_funds', name: 'Undeposited Funds', typeKey: 'current_assets', protected: false },
+  { key: 'goods_billed_not_received', name: 'Goods billed not received', typeKey: 'current_assets', protected: true },
+  { key: 'cheques_receivable', name: 'Cheques receivable', typeKey: 'current_assets', protected: true },
+  { key: 'accumulated_depreciation_ppe', name: 'Accumulated depreciation on property, plant and equipment', typeKey: 'fixed_asset', protected: false },
+  { key: 'property_plant_and_equipment', name: 'Property, plant and equipment', typeKey: 'fixed_asset', protected: false },
+  { key: 'assets_held_for_sale', name: 'Assets held for sale', typeKey: 'other_asset', protected: false },
+  { key: 'deferred_tax_assets', name: 'Deferred tax assets', typeKey: 'other_asset', protected: false },
+  { key: 'goodwill', name: 'Goodwill', typeKey: 'other_asset', protected: false },
+  { key: 'intangibles', name: 'Intangibles', typeKey: 'other_asset', protected: false },
+  { key: 'long_term_investments', name: 'Long-Term Investments', typeKey: 'other_asset', protected: false },
   { key: 'accounts_receivable', name: 'Accounts Receivable', typeKey: 'accounts_receivable', protected: true },
-  { key: 'bank', name: 'Bank', typeKey: 'bank', protected: true },
-  { key: 'inventory', name: 'Inventory', typeKey: 'other_current_asset', protected: true },
-  { key: 'petty_cash', name: 'Petty cash', typeKey: 'other_current_asset', protected: false },
-  { key: 'goods_billed_not_received', name: 'Goods billed not received', typeKey: 'other_current_asset', protected: true },
-  { key: 'accounts_payable', name: 'Accounts Payable', typeKey: 'accounts_payable', protected: true },
+  { key: 'accounts_payable', name: 'Accounts Payable (A/P)', typeKey: 'accounts_payable', protected: true },
+  { key: 'accrued_liabilities', name: 'Accrued liabilities', typeKey: 'other_current_liability', protected: false },
+  { key: 'deferred_revenue', name: 'Deferred Revenue', typeKey: 'other_current_liability', protected: false },
+  { key: 'dividends_payable', name: 'Dividends payable', typeKey: 'other_current_liability', protected: false },
+  { key: 'income_tax_payable', name: 'Income tax payable', typeKey: 'other_current_liability', protected: false },
+  { key: 'inventory_offset', name: 'Inventory Offset', typeKey: 'other_current_liability', protected: false },
+  { key: 'payroll_clearing', name: 'Payroll Clearing', typeKey: 'other_current_liability', protected: false },
+  { key: 'payroll_liabilities', name: 'Payroll liabilities', typeKey: 'other_current_liability', protected: false },
+  { key: 'short_term_debt', name: 'Short-term debt', typeKey: 'other_current_liability', protected: false },
   { key: 'vat', name: 'VAT', typeKey: 'other_current_liability', protected: true },
   { key: 'goods_received_not_billed', name: 'Goods received not billed', typeKey: 'other_current_liability', protected: true },
   { key: 'cheques_payable', name: 'Cheques payable', typeKey: 'other_current_liability', protected: true },
-  { key: 'cheques_receivable', name: 'Cheques receivable', typeKey: 'other_current_asset', protected: true },
-  { key: 'owners_capital', name: "Owner's capital", typeKey: 'equity', protected: false },
-  { key: 'sales', name: 'Sales', typeKey: 'income', protected: true },
-  { key: 'cost_of_goods_sold', name: 'Cost of Goods Sold', typeKey: 'cost_of_goods_sold', protected: true },
-  { key: 'salaries', name: 'Salaries', typeKey: 'expense', protected: false },
+  { key: 'accrued_holiday_payable', name: 'Accrued holiday payable', typeKey: 'long_term_liability', protected: false },
+  { key: 'accrued_non_current_liabilities', name: 'Accrued non-current liabilities', typeKey: 'long_term_liability', protected: false },
+  { key: 'liabilities_related_to_assets_held_for_sale', name: 'Liabilities related to assets held for sale', typeKey: 'long_term_liability', protected: false },
+  { key: 'long_term_debt', name: 'Long-term debt', typeKey: 'long_term_liability', protected: false },
+  { key: 'dividend_disbursed', name: 'Dividend disbursed', typeKey: 'equity', protected: false },
+  { key: 'equity_in_earnings_of_subsidiaries', name: 'Equity in earnings of subsidiaries', typeKey: 'equity', protected: false },
+  { key: 'opening_balance_equity', name: 'Opening Balance Equity', typeKey: 'equity', protected: false },
+  { key: 'other_comprehensive_income', name: 'Other comprehensive income', typeKey: 'equity', protected: false },
+  { key: 'retained_earnings', name: 'Retained Earnings', typeKey: 'equity', protected: false },
+  { key: 'share_capital', name: 'Share capital', typeKey: 'equity', protected: false },
+  { key: 'billable_expense_income', name: 'Billable Expense Income', typeKey: 'income', protected: false },
+  { key: 'revenue_general', name: 'Revenue - General', typeKey: 'income', protected: false },
+  { key: 'sales_retail', name: 'Sales - retail', typeKey: 'income', protected: false },
+  { key: 'sales_wholesale', name: 'Sales - wholesale', typeKey: 'income', protected: false },
+  { key: 'sales', name: 'Sales of Product Income', typeKey: 'income', protected: true },
+  { key: 'services', name: 'Services', typeKey: 'income', protected: false },
+  { key: 'uncategorised_income', name: 'Uncategorised Income', typeKey: 'income', protected: false },
+  { key: 'cost_of_goods_sold', name: 'Cost of sales', typeKey: 'cost_of_goods_sold', protected: true },
+  { key: 'freight_and_delivery_cos', name: 'Freight and delivery - COS', typeKey: 'cost_of_goods_sold', protected: false },
+  { key: 'amortisation_expense', name: 'Amortisation expense', typeKey: 'expense', protected: false },
+  { key: 'bad_debts', name: 'Bad debts', typeKey: 'expense', protected: false },
+  { key: 'bank_charges', name: 'Bank charges', typeKey: 'expense', protected: false },
+  { key: 'commissions_and_fees', name: 'Commissions and fees', typeKey: 'expense', protected: false },
+  { key: 'dues_and_subscriptions', name: 'Dues and subscriptions', typeKey: 'expense', protected: false },
+  { key: 'equipment_rental', name: 'Equipment rental', typeKey: 'expense', protected: false },
+  { key: 'income_tax_expense', name: 'Income tax expense', typeKey: 'expense', protected: false },
+  { key: 'insurance_disability', name: 'Insurance - Disability', typeKey: 'expense', protected: false },
+  { key: 'insurance_general', name: 'Insurance - General', typeKey: 'expense', protected: false },
+  { key: 'insurance_liability', name: 'Insurance - Liability', typeKey: 'expense', protected: false },
+  { key: 'interest_expense', name: 'Interest expense', typeKey: 'expense', protected: false },
+  { key: 'legal_and_professional_fees', name: 'Legal and professional fees', typeKey: 'expense', protected: false },
+  { key: 'loss_on_discontinued_operations', name: 'Loss on discontinued operations, net of tax', typeKey: 'expense', protected: false },
+  { key: 'management_compensation', name: 'Management compensation', typeKey: 'expense', protected: false },
+  { key: 'meals_and_entertainment', name: 'Meals and entertainment', typeKey: 'expense', protected: false },
+  { key: 'office_expenses', name: 'Office expenses', typeKey: 'expense', protected: false },
+  { key: 'other_general_and_administrative_expenses', name: 'Other general and administrative expenses', typeKey: 'expense', protected: false },
+  { key: 'other_selling_expenses', name: 'Other selling expenses', typeKey: 'expense', protected: false },
+  { key: 'advertising_expenses', name: 'Other Types of Expenses-Advertising Expenses', typeKey: 'expense', protected: false },
+  { key: 'payroll_expenses', name: 'Payroll Expenses', typeKey: 'expense', protected: false },
+  { key: 'purchases', name: 'Purchases', typeKey: 'expense', protected: false },
+  { key: 'rent_or_lease_payments', name: 'Rent or lease payments', typeKey: 'expense', protected: false },
+  { key: 'repairs_and_maintenance', name: 'Repairs and Maintenance', typeKey: 'expense', protected: false },
+  { key: 'shipping_and_delivery_expense', name: 'Shipping and delivery expense', typeKey: 'expense', protected: false },
+  { key: 'stationery_and_printing', name: 'Stationery and printing', typeKey: 'expense', protected: false },
+  { key: 'supplies', name: 'Supplies', typeKey: 'expense', protected: false },
+  { key: 'travel_expenses_general_admin', name: 'Travel expenses - general and admin expenses', typeKey: 'expense', protected: false },
+  { key: 'travel_expenses_selling', name: 'Travel expenses - selling expenses', typeKey: 'expense', protected: false },
+  { key: 'uncategorised_expense', name: 'Uncategorised Expense', typeKey: 'expense', protected: false },
+  { key: 'utilities', name: 'Utilities', typeKey: 'expense', protected: false },
+  { key: 'wage_expenses', name: 'Wage expenses', typeKey: 'expense', protected: false },
+  { key: 'dividend_income', name: 'Dividend income', typeKey: 'other_income', protected: false },
+  { key: 'interest_income', name: 'Interest income', typeKey: 'other_income', protected: false },
+  { key: 'loss_on_disposal_of_assets', name: 'Loss on disposal of assets', typeKey: 'other_income', protected: false },
+  { key: 'other_operating_income', name: 'Other operating income (expenses)', typeKey: 'other_income', protected: false },
+  { key: 'unrealised_loss_on_securities', name: 'Unrealised loss on securities, net of tax', typeKey: 'other_income', protected: false },
 ] as const;
 
 export type ChartGroupKey = (typeof CHART_GROUPS)[number]['key'];
 export type ChartTypeKey = (typeof CHART_TYPES)[number]['key'];
 export type ChartAccountKey = (typeof CHART_ACCOUNTS)[number]['key'];
 
-export const POSTING_TYPE_KEYS = ['bank', 'accounts_receivable', 'other_current_asset', 'accounts_payable', 'other_current_liability', 'income'] as const satisfies readonly ChartTypeKey[];
+export const POSTING_TYPE_KEYS = ['bank', 'accounts_receivable', 'accounts_payable', 'other_current_liability', 'income'] as const satisfies readonly ChartTypeKey[];
+
+export const CHART_DEFAULTS_VERSION = 2;
+
+const LEGACY_GROUP_NAMES: Partial<Record<ChartGroupKey, readonly string[]>> = {
+  cost_of_goods_sold: ['Cost of Goods Sold'],
+};
+
+const LEGACY_TYPE_NAMES: Partial<Record<ChartTypeKey, readonly string[]>> = {
+  bank: ['Bank'],
+  accounts_payable: ['Accounts Payable'],
+  other_current_liability: ['Other Current Liability'],
+  cost_of_goods_sold: ['Cost of Goods Sold'],
+  fixed_asset: ['Fixed Asset'],
+  other_asset: ['Other Asset'],
+  long_term_liability: ['Long Term Liability'],
+  equity: ['Equity'],
+  expense: ['Expense'],
+  other_income: ['Other Income'],
+};
+
+const LEGACY_ACCOUNT_NAMES: Partial<Record<ChartAccountKey, readonly string[]>> = {
+  bank: ['Bank'],
+  accounts_payable: ['Accounts Payable'],
+  sales: ['Sales'],
+  cost_of_goods_sold: ['Cost of Goods Sold'],
+};
+
+const CURRENT_ASSET_ACCOUNT_KEYS = ['inventory', 'goods_billed_not_received', 'cheques_receivable'] as const satisfies readonly ChartAccountKey[];
 
 export const PROTECTED_ACCOUNT_KEYS = CHART_ACCOUNTS.filter((row) => row.protected).map((row) => row.key);
 
@@ -127,6 +223,13 @@ export function isCostOfGoodsStructureKey(key: string | null | undefined): boole
   return key === 'cost_of_goods_sold';
 }
 
+/** Sales of Product Income and Cost of sales stay postable totals. They cannot grow subaccounts. */
+export function sharedPostingParentProblem(parent: { name: string; systemKey: string | null } | null): string | null {
+  if (!parent) return null;
+  if (parent.systemKey !== 'sales' && parent.systemKey !== 'cost_of_goods_sold') return null;
+  return `${parent.name} is the total. Post to it directly.`;
+}
+
 export function chartAccountName(key: ChartAccountKey): string {
   return CHART_ACCOUNTS.find((row) => row.key === key)?.name ?? key;
 }
@@ -140,10 +243,10 @@ export type PostingSideFacts = {
 };
 
 export function salesPostingProblem(found: PostingSideFacts | null): string | null {
-  if (!found) return 'The Sales account is missing on the chart. Add it before converting this invoice.';
-  if (!found.isActive) return 'The Sales account is inactive. Activate it before converting this invoice.';
+  if (!found) return 'The Sales of Product Income account is missing on the chart. Add it before converting this invoice.';
+  if (!found.isActive) return 'The Sales of Product Income account is inactive. Activate it before converting this invoice.';
   if (found.increaseSide !== 'CREDIT' || found.reportsOn !== 'PROFIT_AND_LOSS' || found.normalSide !== 'CREDIT') {
-    return 'Sales has to increase on credit on the profit and loss.';
+    return 'Sales of Product Income has to increase on credit on the profit and loss.';
   }
   return null;
 }
@@ -168,10 +271,10 @@ export function receivableControlProblem(found: PostingSideFacts | null): string
 }
 
 export function payableControlProblem(found: PostingSideFacts | null): string | null {
-  if (!found) return 'The Accounts Payable account is missing on the chart. Add it before using a supplier ledger.';
-  if (!found.isActive) return 'The Accounts Payable account is inactive.';
+  if (!found) return 'The Accounts Payable (A/P) account is missing on the chart. Add it before using a supplier ledger.';
+  if (!found.isActive) return 'The Accounts Payable (A/P) account is inactive.';
   if (!found.isRoot || found.increaseSide !== 'CREDIT' || found.reportsOn !== 'BALANCE_SHEET' || found.normalSide !== 'CREDIT') {
-    return 'Accounts Payable has to be the root account and increase on credit on the balance sheet.';
+    return 'Accounts Payable (A/P) has to be the root account and increase on credit on the balance sheet.';
   }
   return null;
 }
@@ -236,6 +339,26 @@ function sameName(left: string, right: string): boolean {
   return left.trim().toLowerCase() === right.trim().toLowerCase();
 }
 
+function catalogLabels(name: string, legacy?: readonly string[]): string[] {
+  return legacy ? [name, ...legacy] : [name];
+}
+
+function matchesLabel(value: string, labels: readonly string[]): boolean {
+  return labels.some((label) => sameName(value, label));
+}
+
+function groupLabels(group: (typeof CHART_GROUPS)[number]): string[] {
+  return catalogLabels(group.name, LEGACY_GROUP_NAMES[group.key]);
+}
+
+function typeLabels(type: (typeof CHART_TYPES)[number]): string[] {
+  return catalogLabels(type.name, LEGACY_TYPE_NAMES[type.key]);
+}
+
+function accountLabels(account: (typeof CHART_ACCOUNTS)[number]): string[] {
+  return catalogLabels(account.name, LEGACY_ACCOUNT_NAMES[account.key]);
+}
+
 function isParty(row: SeedAccountRow): boolean {
   return Boolean(row.customerId || row.supplierId);
 }
@@ -259,7 +382,7 @@ export function planChartSeed(input: {
     ? CHART_GROUPS.filter((row) => CHART_TYPES.some((type) => type.groupKey === row.key && isPostingTypeKey(type.key)) || row.key === 'cost_of_goods_sold')
     : CHART_GROUPS;
   const types = input.scope === 'protected'
-    ? CHART_TYPES.filter((row) => isPostingTypeKey(row.key) || row.key === 'cost_of_goods_sold')
+    ? CHART_TYPES.filter((row) => isPostingTypeKey(row.key) || row.key === 'cost_of_goods_sold' || row.key === 'current_assets')
     : CHART_TYPES;
   const accounts = input.scope === 'protected'
     ? CHART_ACCOUNTS.filter((row) => row.protected)
@@ -271,12 +394,15 @@ export function planChartSeed(input: {
       claimedGroups.add(keyed.id);
       continue;
     }
-    const byName = input.groups.find((row) => sameName(row.name, group.name) && !row.systemKey && !claimedGroups.has(row.id));
-    const typeNames = CHART_TYPES.filter((row) => row.groupKey === group.key).map((row) => row.name);
+    const labels = groupLabels(group);
+    const byName = input.groups.find((row) => matchesLabel(row.name, labels) && !row.systemKey && !claimedGroups.has(row.id));
+    const typeNames = CHART_TYPES.filter((row) => row.groupKey === group.key).flatMap((row) => typeLabels(row));
     const namedType = input.types.find((row) => typeNames.some((name) => sameName(row.name, name)));
     const groupFromType = namedType ? input.groups.find((row) => row.id === namedType.statementGroupId) : undefined;
-    const accountNames = CHART_ACCOUNTS.filter((row) => CHART_TYPES.find((type) => type.key === row.typeKey)?.groupKey === group.key);
-    const namedAccount = input.accounts.find((row) => !isParty(row) && accountNames.some((account) => sameName(row.name, account.name)));
+    const accountNames = CHART_ACCOUNTS
+      .filter((row) => CHART_TYPES.find((type) => type.key === row.typeKey)?.groupKey === group.key)
+      .flatMap((row) => accountLabels(row));
+    const namedAccount = input.accounts.find((row) => !isParty(row) && accountNames.some((name) => sameName(row.name, name)));
     const typeOfAccount = namedAccount ? input.types.find((row) => row.id === namedAccount.accountTypeId) : undefined;
     const groupFromAccount = typeOfAccount ? input.groups.find((row) => row.id === typeOfAccount.statementGroupId) : undefined;
     const candidate = [byName, groupFromType, groupFromAccount].find((row) => row && !row.systemKey && !claimedGroups.has(row.id));
@@ -285,7 +411,7 @@ export function planChartSeed(input: {
       actions.push({ kind: 'attach-group', id: candidate.id, systemKey: group.key });
       continue;
     }
-    const nameUsed = input.groups.some((row) => sameName(row.name, group.name)) || insertedGroupNames.some((name) => sameName(name, group.name));
+    const nameUsed = input.groups.some((row) => matchesLabel(row.name, labels)) || insertedGroupNames.some((name) => matchesLabel(name, labels));
     if (nameUsed) continue;
     insertedGroupNames.push(group.name);
     actions.push({
@@ -305,9 +431,12 @@ export function planChartSeed(input: {
       plannedTypeKey.set(keyed.id, type.key);
       continue;
     }
-    const byName = input.types.find((row) => sameName(row.name, type.name) && !row.systemKey && !claimedTypes.has(row.id));
-    const related = CHART_ACCOUNTS.filter((row) => row.typeKey === type.key);
-    const namedAccount = input.accounts.find((row) => !isParty(row) && related.some((account) => sameName(row.name, account.name)));
+    const labels = typeLabels(type);
+    const byName = input.types.find((row) => matchesLabel(row.name, labels) && !row.systemKey && !claimedTypes.has(row.id));
+    const related = type.key === 'current_assets'
+      ? []
+      : CHART_ACCOUNTS.filter((row) => row.typeKey === type.key);
+    const namedAccount = input.accounts.find((row) => !isParty(row) && related.some((account) => matchesLabel(row.name, accountLabels(account))));
     const fromAccount = namedAccount ? input.types.find((row) => row.id === namedAccount.accountTypeId) : undefined;
     const candidate = [byName, fromAccount].find((row) => row && !row.systemKey && !claimedTypes.has(row.id));
     if (candidate) {
@@ -316,7 +445,7 @@ export function planChartSeed(input: {
       actions.push({ kind: 'attach-type', id: candidate.id, systemKey: type.key });
       continue;
     }
-    const nameUsed = input.types.some((row) => sameName(row.name, type.name)) || insertedTypeNames.some((name) => sameName(name, type.name));
+    const nameUsed = input.types.some((row) => matchesLabel(row.name, labels)) || insertedTypeNames.some((name) => matchesLabel(name, labels));
     if (nameUsed) continue;
     insertedTypeNames.push(type.name);
     actions.push({
@@ -335,8 +464,9 @@ export function planChartSeed(input: {
       claimedAccounts.add(keyed.id);
       continue;
     }
-    const roots = input.accounts.filter((row) => !row.parentId && sameName(row.name, account.name) && !isParty(row));
-    const active = roots.find((row) => row.isActive && !row.systemKey && !claimedAccounts.has(row.id) && typeMatches(row, account.typeKey, input.types, plannedTypeKey));
+    const labels = accountLabels(account);
+    const roots = input.accounts.filter((row) => !row.parentId && matchesLabel(row.name, labels) && !isParty(row));
+    const active = roots.find((row) => row.isActive && !row.systemKey && !claimedAccounts.has(row.id) && (typeMatches(row, account.typeKey, input.types, plannedTypeKey) || matchesLabel(row.name, labels)));
     const inactive = roots.find((row) => !row.isActive && !row.systemKey && !claimedAccounts.has(row.id));
     const candidate = active ?? inactive;
     if (candidate && account.key !== 'cheques_receivable') {
@@ -344,7 +474,7 @@ export function planChartSeed(input: {
       actions.push({ kind: 'attach-account', id: candidate.id, systemKey: account.key });
       continue;
     }
-    const rootNameTaken = input.accounts.some((row) => !row.parentId && sameName(row.name, account.name));
+    const rootNameTaken = input.accounts.some((row) => !row.parentId && matchesLabel(row.name, labels));
     if (rootNameTaken) continue;
     actions.push({ kind: 'insert-account', systemKey: account.key, name: account.name, typeKey: account.typeKey });
   }
@@ -357,7 +487,50 @@ function typeMatches(account: SeedAccountRow, typeKey: ChartTypeKey, types: Seed
   if (!type) return false;
   if (type.systemKey === typeKey || planned.get(type.id) === typeKey) return true;
   const catalog = CHART_TYPES.find((row) => row.key === typeKey);
-  return Boolean(catalog && sameName(type.name, catalog.name));
+  return Boolean(catalog && matchesLabel(type.name, typeLabels(catalog)));
+}
+
+export type ChartBackfillAction =
+  | { kind: 'rename-group'; id: string; name: string }
+  | { kind: 'rename-type'; id: string; name: string }
+  | { kind: 'rename-account'; id: string; name: string }
+  | { kind: 'move-account-type'; id: string; accountTypeId: string };
+
+/** Renames mapped system rows and moves the current-asset ledgers. It never deletes or reparents. */
+export function planChartBackfill(input: {
+  groups: SeedGroupRow[];
+  types: SeedTypeRow[];
+  accounts: Array<Pick<SeedAccountRow, 'id' | 'name' | 'systemKey' | 'accountTypeId'>>;
+}): ChartBackfillAction[] {
+  const actions: ChartBackfillAction[] = [];
+  for (const catalog of CHART_GROUPS) {
+    const row = input.groups.find((group) => group.systemKey === catalog.key);
+    if (!row || row.name === catalog.name) continue;
+    const taken = input.groups.some((group) => group.id !== row.id && sameName(group.name, catalog.name));
+    if (!taken) actions.push({ kind: 'rename-group', id: row.id, name: catalog.name });
+  }
+  for (const catalog of CHART_TYPES) {
+    const row = input.types.find((type) => type.systemKey === catalog.key);
+    if (!row || row.name === catalog.name) continue;
+    const taken = input.types.some((type) => type.id !== row.id && sameName(type.name, catalog.name));
+    if (!taken) actions.push({ kind: 'rename-type', id: row.id, name: catalog.name });
+  }
+  for (const catalog of CHART_ACCOUNTS) {
+    const row = input.accounts.find((account) => account.systemKey === catalog.key);
+    if (!row || row.name === catalog.name) continue;
+    const taken = input.accounts.some((account) => account.id !== row.id && sameName(account.name, catalog.name));
+    if (!taken) actions.push({ kind: 'rename-account', id: row.id, name: catalog.name });
+  }
+  const currentAssets = input.types.find((type) => type.systemKey === 'current_assets');
+  if (currentAssets) {
+    for (const key of CURRENT_ASSET_ACCOUNT_KEYS) {
+      const row = input.accounts.find((account) => account.systemKey === key);
+      if (row && row.accountTypeId !== currentAssets.id) {
+        actions.push({ kind: 'move-account-type', id: row.id, accountTypeId: currentAssets.id });
+      }
+    }
+  }
+  return actions;
 }
 
 export type MaterialLedgerSide = 'income' | 'cost';

@@ -191,7 +191,7 @@ describe('sales invoice journals', () => {
       reportsOn: 'PROFIT_AND_LOSS' as const,
       normalSide: 'CREDIT' as const,
     };
-    expect(salesAccountProblem(null)).toMatch(/Sales account is missing/);
+    expect(salesAccountProblem(null)).toMatch(/Sales of Product Income account is missing/);
     expect(salesAccountProblem({ ...creditIncome, increaseSide: 'DEBIT' })).toMatch(/increase on credit/);
     expect(salesAccountProblem(creditIncome)).toBeNull();
     expect(vatAccountProblem(false, null)).toBeNull();
@@ -205,6 +205,9 @@ describe('sales invoice journals', () => {
     expect(convertChoiceProblem('other', 'leaf')).toMatch(/customer’s receivable ledger/);
     const posted = prepared(invoiceJournalLines({ ...party, subtotalFils: 10000, vatFils: 500, receivableAccountId: 'leaf', salesAccountId: 'sales', vatAccountId: 'vat' }));
     expect(posted.find((line) => line.accountId === 'leaf')?.debitFils).toBe(10500);
+    expect(posted.find((line) => line.accountId === 'sales')?.creditFils).toBe(10000);
+    expect(posted.find((line) => line.accountId === 'vat')?.creditFils).toBe(500);
+    expect(posted.find((line) => line.accountId === 'vat')?.debitFils).toBe(0);
     expect(posted.some((line) => line.accountId === 'other')).toBe(false);
     expect(invoiceListLabel({ status: 'DRAFT', receivableAccountId: null, paymentJournalEntryId: null })).toBe('Pro forma');
     expect(invoiceListLabel({ status: 'ISSUED', receivableAccountId: 'child', paymentJournalEntryId: null })).toBe('Unpaid');

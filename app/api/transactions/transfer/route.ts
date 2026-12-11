@@ -13,7 +13,6 @@ import { createBatchData } from '@/lib/utils/stockBatchManagement';
 import { ensureCategoryRef, ensureWarehouseRef } from '@/lib/materialMasterData';
 import { applyMaterialWarehouseDelta, resolveEffectiveWarehouse } from '@/lib/warehouses/stockWarehouses';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
-import { attachMaterialLedgerChoices } from '@/lib/accounting/materialLedgers';
 import { z } from 'zod';
 
 const TransferSchema = z.object({
@@ -481,16 +480,6 @@ export async function POST(req: Request) {
         createdDestinationMaterial,
       };
     });
-
-    if (result.createdDestinationMaterial) {
-      await attachMaterialLedgerChoices(prisma, {
-        companyId: destinationCompanyId,
-        materialId: result.createdDestinationMaterial.id,
-        materialName: result.createdDestinationMaterial.name,
-        incomeAccountId: null,
-        cogsAccountId: null,
-      });
-    }
 
     publishLiveUpdate({
       companyId: srcCompanyId,

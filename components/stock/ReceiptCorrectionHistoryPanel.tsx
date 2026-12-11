@@ -1,6 +1,7 @@
 'use client';
 
 import { Badge } from '@/components/ui/Badge';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import { useGetReceiptCorrectionHistoryQuery } from '@/store/hooks';
 
 function formatDateTime(value: string | Date | null | undefined) {
@@ -15,7 +16,8 @@ function statusVariant(status: string) {
 }
 
 export function ReceiptCorrectionHistoryPanel({ receiptNumber }: { receiptNumber: string }) {
-  const { data, isFetching } = useGetReceiptCorrectionHistoryQuery(receiptNumber);
+  const { data, isFetching, isLoading, isUninitialized, isError } = useGetReceiptCorrectionHistoryQuery(receiptNumber);
+  const historyAwaiting = isAwaitingFirstResult({ data, isFetching, isLoading, isUninitialized, isError });
 
   const rows = data?.rows ?? [];
 
@@ -26,7 +28,7 @@ export function ReceiptCorrectionHistoryPanel({ receiptNumber }: { receiptNumber
         Requests and approvals for quantity / unit-cost changes on this bill.
       </p>
 
-      {isFetching && rows.length === 0 ? (
+      {historyAwaiting ? (
         <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">Loading correction history…</p>
       ) : rows.length === 0 ? (
         <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">No correction requests yet.</p>

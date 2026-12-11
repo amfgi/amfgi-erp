@@ -12,12 +12,6 @@ import {
 import { applyMaterialWarehouseDelta } from '@/lib/warehouses/stockWarehouses';
 import { canViewFormulaMaterialsApi } from '@/lib/permissions/stockModuleAccess';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
-import {
-  assertMaterialLedgerChoices,
-  attachMaterialLedgerChoices,
-  readAccountChoice,
-  writeMaterialLedgerBatch,
-} from '@/lib/accounting/materialLedgers';
 import { AccountingError } from '@/lib/accounting/service';
 import { lowStockMaterialsFromSql } from '@/lib/stock/lowStock';
 import { sortMaterialsBySearchRelevance } from '@/lib/pagination/materialSearchRelevance';
@@ -141,7 +135,6 @@ export async function GET(req: Request) {
   const limitParam = searchParams.get('limit');
 
   try {
-    await writeMaterialLedgerBatch(prisma, companyId);
     if (limitParam !== null) {
       const limit = parseListLimit(limitParam);
       const offset = parseListOffset(searchParams.get('offset'));
@@ -240,15 +233,6 @@ export async function POST(req: Request) {
     }
   }
 
-  const incomeAccountId = readAccountChoice((body as { incomeAccountId?: unknown }).incomeAccountId) ?? null;
-  const cogsAccountId = readAccountChoice((body as { cogsAccountId?: unknown }).cogsAccountId) ?? null;
-  try {
-    await assertMaterialLedgerChoices(prisma, { companyId, incomeAccountId, cogsAccountId });
-  } catch (error) {
-    if (error instanceof AccountingError) return errorResponse(error.message, error.status);
-    throw error;
-  }
-
   let material;
   try {
     material = await prisma.$transaction(async (tx) => {
@@ -344,15 +328,6 @@ export async function POST(req: Request) {
     if (error instanceof AccountingError) return errorResponse(error.message, error.status);
     throw error;
   }
-
-  const linked = await attachMaterialLedgerChoices(prisma, {
-    companyId,
-    materialId: material.id,
-    materialName: material.name,
-    incomeAccountId,
-    cogsAccountId,
-  });
-  material = { ...material, incomeAccountId: linked.incomeAccountId, cogsAccountId: linked.cogsAccountId };
 
   const withUoms = await prisma.material.findUnique({
     where: { id: material.id },

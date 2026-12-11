@@ -23,6 +23,7 @@ import { Skeleton } from '@/components/ui/shadcn/skeleton';
 import { StatCardSkeleton } from '@/components/ui/skeleton/StatCardSkeleton';
 import { EMPLOYEE_PORTAL_HOME, isEmployeeSelfServiceUser } from '@/lib/auth/selfService';
 import { cn } from '@/lib/utils';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import {
   useGetHrAttendanceOverviewQuery,
   useGetHrEmployeesPageQuery,
@@ -219,49 +220,122 @@ function DashboardContent({
 
   const canViewHr = canViewHrEmployees || canViewHrAttendance || canViewHrLeave || canViewPendingCompensation;
 
-  const { data: stockStats, isFetching: stockStatsLoading } = useGetStockDashboardStatsQuery(undefined, {
+  const stockStatsQuery = useGetStockDashboardStatsQuery(undefined, {
     skip: !canViewStock,
   });
-  const { data: valuation, isFetching: valuationLoading } = useGetStockValuationQuery(undefined, {
+  const stockStats = stockStatsQuery.data;
+  const stockStatsLoading = stockStatsQuery.isFetching;
+  const stockStatsAwaiting = isAwaitingFirstResult({
+    data: stockStatsQuery.data,
+    isFetching: stockStatsQuery.isFetching,
+    isLoading: stockStatsQuery.isLoading,
+    isUninitialized: stockStatsQuery.isUninitialized,
+    isError: stockStatsQuery.isError,
+    skipped: !canViewStock,
+  });
+  const valuationQuery = useGetStockValuationQuery(undefined, {
     skip: !canViewStock,
+  });
+  const valuation = valuationQuery.data;
+  const valuationLoading = valuationQuery.isFetching;
+  const valuationAwaiting = isAwaitingFirstResult({
+    data: valuationQuery.data,
+    isFetching: valuationQuery.isFetching,
+    isLoading: valuationQuery.isLoading,
+    isUninitialized: valuationQuery.isUninitialized,
+    isError: valuationQuery.isError,
+    skipped: !canViewStock,
   });
   const { data: integrity, isFetching: integrityLoading } = useGetStockIntegrityQuery(undefined, {
     skip: !canViewStock,
   });
-  const { data: stockApprovals, isFetching: stockApprovalsLoading } = useGetStockExceptionApprovalsQuery(
+  const stockApprovalsQuery = useGetStockExceptionApprovalsQuery(
     undefined,
     {
       skip: !canViewReceiptCorrections,
     },
   );
+  const stockApprovals = stockApprovalsQuery.data;
+  const stockApprovalsLoading = stockApprovalsQuery.isFetching;
+  const stockApprovalsAwaiting = isAwaitingFirstResult({
+    data: stockApprovalsQuery.data,
+    isFetching: stockApprovalsQuery.isFetching,
+    isLoading: stockApprovalsQuery.isLoading,
+    isUninitialized: stockApprovalsQuery.isUninitialized,
+    isError: stockApprovalsQuery.isError,
+    skipped: !canViewReceiptCorrections,
+  });
 
-  const { data: attendance, isFetching: attendanceLoading } = useGetHrAttendanceOverviewQuery(
+  const attendanceQuery = useGetHrAttendanceOverviewQuery(
     { month },
     { skip: !canViewHrAttendance },
   );
+  const attendance = attendanceQuery.data;
+  const attendanceLoading = attendanceQuery.isFetching;
+  const attendanceAwaiting = isAwaitingFirstResult({
+    data: attendanceQuery.data,
+    isFetching: attendanceQuery.isFetching,
+    isLoading: attendanceQuery.isLoading,
+    isUninitialized: attendanceQuery.isUninitialized,
+    isError: attendanceQuery.isError,
+    skipped: !canViewHrAttendance,
+  });
   const { data: leaveStats, isFetching: leaveStatsLoading } = useGetHrLeaveStatsQuery(undefined, {
     skip: !canViewHrLeave,
   });
-  const { data: pendingCompensation, isFetching: pendingCompensationLoading } = useGetHrPendingCompensationQuery(
+  const pendingCompensationQuery = useGetHrPendingCompensationQuery(
     { month },
     { skip: !canViewPendingCompensation },
   );
+  const pendingCompensation = pendingCompensationQuery.data;
+  const pendingCompensationLoading = pendingCompensationQuery.isFetching;
+  const pendingCompensationAwaiting = isAwaitingFirstResult({
+    data: pendingCompensationQuery.data,
+    isFetching: pendingCompensationQuery.isFetching,
+    isLoading: pendingCompensationQuery.isLoading,
+    isUninitialized: pendingCompensationQuery.isUninitialized,
+    isError: pendingCompensationQuery.isError,
+    skipped: !canViewPendingCompensation,
+  });
 
-  const { data: activeEmployees, isFetching: activeEmployeesLoading } = useGetHrEmployeesPageQuery(
+  const activeEmployeesQuery = useGetHrEmployeesPageQuery(
     { limit: 1, offset: 0, status: 'ACTIVE' },
     { skip: !canViewHrEmployees },
   );
-  const { data: onLeaveEmployees, isFetching: onLeaveEmployeesLoading } = useGetHrEmployeesPageQuery(
+  const activeEmployees = activeEmployeesQuery.data;
+  const activeEmployeesLoading = activeEmployeesQuery.isFetching;
+  const onLeaveEmployeesQuery = useGetHrEmployeesPageQuery(
     { limit: 1, offset: 0, status: 'ON_LEAVE' },
     { skip: !canViewHrEmployees },
   );
-  const { data: suspendedEmployees, isFetching: suspendedEmployeesLoading } = useGetHrEmployeesPageQuery(
+  const onLeaveEmployees = onLeaveEmployeesQuery.data;
+  const onLeaveEmployeesLoading = onLeaveEmployeesQuery.isFetching;
+  const suspendedEmployeesQuery = useGetHrEmployeesPageQuery(
     { limit: 1, offset: 0, status: 'SUSPENDED' },
     { skip: !canViewHrEmployees },
   );
-  const { data: exitedEmployees, isFetching: exitedEmployeesLoading } = useGetHrEmployeesPageQuery(
+  const suspendedEmployees = suspendedEmployeesQuery.data;
+  const suspendedEmployeesLoading = suspendedEmployeesQuery.isFetching;
+  const exitedEmployeesQuery = useGetHrEmployeesPageQuery(
     { limit: 1, offset: 0, status: 'EXITED' },
     { skip: !canViewHrEmployees },
+  );
+  const exitedEmployees = exitedEmployeesQuery.data;
+  const exitedEmployeesLoading = exitedEmployeesQuery.isFetching;
+  const hrEmployeesAwaiting = [
+    activeEmployeesQuery,
+    onLeaveEmployeesQuery,
+    suspendedEmployeesQuery,
+    exitedEmployeesQuery,
+  ].some((query) =>
+    isAwaitingFirstResult({
+      data: query.data,
+      isFetching: query.isFetching,
+      isLoading: query.isLoading,
+      isUninitialized: query.isUninitialized,
+      isError: query.isError,
+      skipped: !canViewHrEmployees,
+    }),
   );
 
   const [materialsValueOpen, setMaterialsValueOpen] = useState(false);
@@ -527,7 +601,7 @@ function DashboardContent({
               title="Low stock"
               description="Active materials at or below their reorder level."
               emptyMessage="No materials are at or below their reorder level."
-              loading={stockStatsLoading && lowStockFeedItems.length === 0}
+              loading={stockStatsAwaiting}
               href="/stock/materials?stock=low"
               linkLabel="View all"
               items={lowStockFeedItems}
@@ -540,7 +614,7 @@ function DashboardContent({
                 title="Pending receipt corrections"
                 description="Requests waiting for approval before stock is updated."
                 emptyMessage="No pending receipt line corrections."
-                loading={stockApprovalsLoading && pendingReceiptCorrectionFeedItems.length === 0}
+                loading={stockApprovalsAwaiting}
                 href="/reports/stock-exceptions"
                 linkLabel="Open approval queue"
                 items={pendingReceiptCorrectionFeedItems}
@@ -549,7 +623,7 @@ function DashboardContent({
                 title="Approved receipt corrections"
                 description="Recently applied qty / unit-cost corrections."
                 emptyMessage="No approved receipt line corrections yet."
-                loading={stockApprovalsLoading && approvedReceiptCorrectionFeedItems.length === 0}
+                loading={stockApprovalsAwaiting}
                 href="/reports/stock-exceptions"
                 linkLabel="View all"
                 items={approvedReceiptCorrectionFeedItems}
@@ -562,7 +636,7 @@ function DashboardContent({
               title="Stock value by warehouse"
               description="Preferred valuation method split across warehouses."
               items={warehouseChartItems}
-              loading={valuationLoading && warehouseChartItems.length === 0}
+              loading={valuationAwaiting}
               emptyMessage="No warehouse balances recorded yet."
               valueFormatter={(value) => formatMoney(value, currencyCode)}
               headerAction={
@@ -583,7 +657,7 @@ function DashboardContent({
               title="Top materials by value"
               description="Highest-value items on hand right now."
               items={topMaterialsChartItems}
-              loading={valuationLoading && topMaterialsChartItems.length === 0}
+              loading={valuationAwaiting}
               emptyMessage="No valued materials yet."
               valueFormatter={(value) => formatMoney(value, currencyCode)}
               headerAction={
@@ -674,7 +748,7 @@ function DashboardContent({
               title="Set compensation"
               description="Employees with attendance this month but no active compensation package for payroll."
               emptyMessage="Everyone with attendance has an active compensation package."
-              loading={pendingCompensationLoading && pendingCompensationFeedItems.length === 0}
+              loading={pendingCompensationAwaiting}
               href="/hr/payroll/preview"
               linkLabel="Payroll preview"
               items={pendingCompensationFeedItems}
@@ -688,14 +762,14 @@ function DashboardContent({
                   title="Schedule fulfillment"
                   description="Published work schedules versus attendance captured this month."
                   items={attendanceSummaryItems}
-                  loading={attendanceLoading && attendanceSummaryItems.length === 0}
+                  loading={attendanceAwaiting}
                   emptyMessage="No published schedules this month."
                 />
                 <BarChartPanel
                   title="Daily attendance volume"
                   description="Attendance rows saved on recent working days."
                   items={attendanceDailyItems}
-                  loading={attendanceLoading && attendanceDailyItems.length === 0}
+                  loading={attendanceAwaiting}
                   emptyMessage="No attendance sheets saved this month yet."
                 />
               </>
@@ -705,7 +779,7 @@ function DashboardContent({
                 title="Workforce by status"
                 description="Headcount grouped by employee profile status."
                 items={employeeStatusItems}
-                loading={hrEmployeesLoading && employeeStatusItems.length === 0}
+                loading={hrEmployeesAwaiting}
                 emptyMessage="No employees in the directory."
               />
             ) : null}

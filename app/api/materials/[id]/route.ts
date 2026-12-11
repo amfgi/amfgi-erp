@@ -10,15 +10,7 @@ import {
   permanentlyDeleteMaterial,
 } from '@/lib/materials/permanentlyDeleteMaterial';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
-import {
-  changedAccountChoice,
-  materialLedgerStatus,
-  readAccountChoice,
-  removePrivateMaterialLeaf,
-  renameMaterialLedgerLeaves,
-  saveChangedMaterialLedgerChoices,
-  writeMaterialLedgerBatch,
-} from '@/lib/accounting/materialLedgers';
+import { materialLedgerStatus } from '@/lib/accounting/materialLedgers';
 import { AccountingError } from '@/lib/accounting/service';
 import { recalculateAssemblyAncestorsTx } from '@/lib/utils/materialAssembly';
 import { z }                 from 'zod';
@@ -85,8 +77,6 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   if (!owned || owned.companyId !== companyId) {
     return errorResponse('Material not found', 404);
   }
-
-  await writeMaterialLedgerBatch(prisma, companyId, { priorityMaterialIds: [id] });
 
   const material = await prisma.material.findUnique({
     where: { id },
@@ -260,35 +250,6 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
         }
       }
 
-      const incomeChoice = readAccountChoice((body as { incomeAccountId?: unknown }).incomeAccountId);
-      const cogsChoice = readAccountChoice((body as { cogsAccountId?: unknown }).cogsAccountId);
-      const incomeToSet = changedAccountChoice(incomeChoice, existing.incomeAccountId);
-      const cogsToSet = changedAccountChoice(cogsChoice, existing.cogsAccountId);
-      const nextName = parsed.data.name ?? existing.name;
-      if (nextName !== existing.name) {
-        await renameMaterialLedgerLeaves(tx, {
-          companyId,
-          materialId: id,
-          previousName: existing.name,
-          nextName,
-          keepAccountIds: [
-            incomeToSet ? null : existing.incomeAccountId,
-            cogsToSet ? null : existing.cogsAccountId,
-          ],
-        });
-      }
-      await saveChangedMaterialLedgerChoices(tx, {
-        companyId,
-        materialId: id,
-        incomeAccountId: incomeToSet,
-        cogsAccountId: cogsToSet,
-      });
-      if (incomeToSet) {
-        await removePrivateMaterialLeaf(tx, companyId, existing.incomeAccountId, existing.name);
-      }
-      if (cogsToSet) {
-        await removePrivateMaterialLeaf(tx, companyId, existing.cogsAccountId, existing.name);
-      }
     });
   } catch (e: unknown) {
     if (e instanceof AccountingError) return errorResponse(e.message, e.status);

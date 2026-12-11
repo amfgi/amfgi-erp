@@ -13,6 +13,7 @@ import {
   type CompanyProfile,
 } from '@/store/hooks';
 import toast from 'react-hot-toast';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 
 const labelClass = 'text-[11px] font-medium uppercase tracking-wide text-muted-foreground';
 
@@ -26,7 +27,22 @@ function autoSlug(value: string) {
 export default function AdminProfilesPage() {
   const [modal, setModal] = useState(false);
   const [formLoading, setFormLoading] = useState(false);
-  const { data: profiles = [], isLoading, isError, refetch } = useGetCompanyProfilesQuery();
+  const {
+    data: profilesData,
+    isLoading,
+    isFetching,
+    isUninitialized,
+    isError,
+    refetch,
+  } = useGetCompanyProfilesQuery();
+  const profiles = profilesData ?? [];
+  const profilesAwaiting = isAwaitingFirstResult({
+    data: profilesData,
+    isLoading,
+    isFetching,
+    isUninitialized,
+    isError,
+  });
   const [createProfile] = useCreateCompanyProfileMutation();
 
   const [name, setName] = useState('');
@@ -85,7 +101,7 @@ export default function AdminProfilesPage() {
             </CardDescription>
           </CardHeader>
         </Card>
-      ) : isLoading ? (
+      ) : profilesAwaiting ? (
         <p className="py-12 text-center text-sm text-muted-foreground">Loading…</p>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

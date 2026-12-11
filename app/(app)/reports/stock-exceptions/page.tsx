@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
 
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
@@ -85,7 +86,7 @@ function EventCategoryBadge({ label, severity }: { label: string; severity: stri
 }
 
 export default function StockExceptionsPage() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
   const canApproveReceiptCorrection =
@@ -96,16 +97,34 @@ export default function StockExceptionsPage() {
     perms.includes('transaction.receipt_correction.approve') ||
     perms.includes('transaction.receipt_correction.request');
 
-  const { data, isFetching, isError, refetch } = useGetStockExceptionsQuery(undefined, {
+  const { data, isFetching, isLoading, isUninitialized, isError, refetch } = useGetStockExceptionsQuery(undefined, {
     skip: !canView,
+  });
+  const eventsAwaiting = isAwaitingFirstResult({
+    data,
+    isFetching,
+    isLoading,
+    isUninitialized,
+    isError,
+    sessionLoading: status === 'loading',
   });
   const {
     data: approvalsData,
     isFetching: approvalsFetching,
+    isLoading: approvalsLoading,
+    isUninitialized: approvalsUninitialized,
     isError: approvalsError,
     refetch: refetchApprovals,
   } = useGetStockExceptionApprovalsQuery(undefined, {
     skip: !canView,
+  });
+  const approvalsAwaiting = isAwaitingFirstResult({
+    data: approvalsData,
+    isFetching: approvalsFetching,
+    isLoading: approvalsLoading,
+    isUninitialized: approvalsUninitialized,
+    isError: approvalsError,
+    sessionLoading: status === 'loading',
   });
   const { data: integrityData } = useGetStockIntegrityQuery(undefined, {
     skip: !canView,
@@ -232,7 +251,7 @@ export default function StockExceptionsPage() {
     }
   }
 
-  if (!canView) {
+  if (status !== 'loading' && !canView) {
     return (
       <div className="flex w-full min-w-0 flex-col gap-5">
         <Card>
@@ -449,7 +468,7 @@ export default function StockExceptionsPage() {
                 </tr>
               </thead>
               <tbody>
-                {approvalsFetching && filteredApprovalRows.length === 0 ? (
+                {approvalsAwaiting ? (
                   <tr>
                     <td colSpan={9} className="px-4 py-10 text-center text-muted-foreground">
                       Loading approval queue…
@@ -603,7 +622,7 @@ export default function StockExceptionsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {isFetching && filteredRows.length === 0 ? (
+                  {eventsAwaiting ? (
                     <tr>
                       <td colSpan={8} className="px-4 py-10 text-center text-muted-foreground">
                         Loading…

@@ -3,9 +3,11 @@ import {
   chequeBankProblem,
   isPostingTypeKey,
   isProtectedAccountKey,
+  planChartBackfill,
   planChartSeed,
   receivableControlProblem,
   salesPostingProblem,
+  sharedPostingParentProblem,
   vatPostingProblem,
   isContraType,
   oppositeSide,
@@ -105,7 +107,7 @@ describe('default chart matcher', () => {
       accounts: [account({ id: 'renamed', name: 'Product sales', accountTypeId: 't-income' })],
       scope: 'all',
     });
-    expect(actions).toContainEqual({ kind: 'insert-account', systemKey: 'sales', name: 'Sales', typeKey: 'income' });
+    expect(actions).toContainEqual({ kind: 'insert-account', systemKey: 'sales', name: 'Sales of Product Income', typeKey: 'income' });
     expect(actions.some((action) => action.kind === 'attach-account' && action.id === 'renamed')).toBe(false);
   });
 
@@ -139,7 +141,7 @@ describe('default chart matcher', () => {
       accounts: [account({ id: 'child', name: 'Bank', accountTypeId: 't-bank', parentId: 'parent' })],
       scope: 'all',
     });
-    expect(child).toContainEqual({ kind: 'insert-account', systemKey: 'bank', name: 'Bank', typeKey: 'bank' });
+    expect(child).toContainEqual({ kind: 'insert-account', systemKey: 'bank', name: 'Cash and cash equivalents', typeKey: 'bank' });
   });
 
   it('does not reuse a row that already has a different key', () => {
@@ -174,17 +176,38 @@ describe('default chart matcher', () => {
       accounts: [],
       scope: 'protected',
     });
-    expect(bank).toContainEqual({ kind: 'insert-account', systemKey: 'bank', name: 'Bank', typeKey: 'bank' });
+    expect(bank).toContainEqual({ kind: 'insert-account', systemKey: 'bank', name: 'Cash and cash equivalents', typeKey: 'bank' });
   });
 
-  it('restores Cost of Goods Sold on the protected pass and still skips Salaries', () => {
+  it('restores Cost of sales on the protected pass and still skips Salaries', () => {
     const actions = planChartSeed({ groups: [], types: [], accounts: [], scope: 'protected' });
     expect(actions).toEqual(expect.arrayContaining([
-      expect.objectContaining({ kind: 'insert-group', systemKey: 'cost_of_goods_sold', name: 'Cost of Goods Sold' }),
-      expect.objectContaining({ kind: 'insert-type', systemKey: 'cost_of_goods_sold', name: 'Cost of Goods Sold' }),
-      expect.objectContaining({ kind: 'insert-account', systemKey: 'cost_of_goods_sold', name: 'Cost of Goods Sold' }),
+      expect.objectContaining({ kind: 'insert-group', systemKey: 'cost_of_goods_sold', name: 'Cost of sales' }),
+      expect.objectContaining({ kind: 'insert-type', systemKey: 'cost_of_goods_sold', name: 'Cost of sales' }),
+      expect.objectContaining({ kind: 'insert-type', systemKey: 'current_assets', name: 'Current assets' }),
+      expect.objectContaining({ kind: 'insert-account', systemKey: 'cost_of_goods_sold', name: 'Cost of sales' }),
     ]));
     expect(actions.some((action) => action.kind === 'insert-account' && action.systemKey === 'salaries')).toBe(false);
+    expect(actions.some((action) => action.kind === 'insert-type' && action.systemKey === 'other_current_asset')).toBe(false);
+  });
+
+  it('attaches the old VAT and Inventory rows even when their type labels are old', () => {
+    const actions = planChartSeed({
+      groups: [group('g-asset', 'Asset', 'asset'), group('g-liability', 'Liability', 'liability')],
+      types: [
+        type('t-oca', 'Other Current Asset', 'g-asset'),
+        type('t-ocl', 'Other Current Liability', 'g-liability'),
+      ],
+      accounts: [
+        account({ id: 'vat', name: 'VAT', accountTypeId: 't-ocl' }),
+        account({ id: 'inventory', name: 'Inventory', accountTypeId: 't-oca' }),
+      ],
+      scope: 'all',
+    });
+    expect(actions).toContainEqual({ kind: 'attach-type', id: 't-ocl', systemKey: 'other_current_liability' });
+    expect(actions).toContainEqual({ kind: 'attach-account', id: 'vat', systemKey: 'vat' });
+    expect(actions).toContainEqual({ kind: 'attach-account', id: 'inventory', systemKey: 'inventory' });
+    expect(actions.some((action) => action.kind === 'attach-type' && action.id === 't-oca' && action.systemKey === 'current_assets')).toBe(false);
   });
 });
 
@@ -210,6 +233,13 @@ describe('posting side checks', () => {
   it('accepts Sales after the group is renamed when the sides stay right', () => {
     expect(salesPostingProblem(creditIncome)).toBeNull();
     expect(salesPostingProblem({ ...creditIncome, increaseSide: 'DEBIT' })).toMatch(/increase on credit/);
+  });
+
+  it('rejects a subaccount under Sales of Product Income and Cost of sales', () => {
+    expect(sharedPostingParentProblem({ name: 'Sales of Product Income', systemKey: 'sales' })).toMatch(/total/);
+    expect(sharedPostingParentProblem({ name: 'Cost of sales', systemKey: 'cost_of_goods_sold' })).toMatch(/total/);
+    expect(sharedPostingParentProblem({ name: 'Accounts Receivable', systemKey: 'accounts_receivable' })).toBeNull();
+    expect(sharedPostingParentProblem(null)).toBeNull();
   });
 
   it('reports an inactive VAT account as inactive', () => {
@@ -238,6 +268,44 @@ describe('posting side checks', () => {
     expect(cashAccountProblem({ ...cashFacts, accountKey: 'cheques_receivable' }, 'Cheques receivable')).toMatch(/cannot be the account/);
     expect(chequeBankProblem(cashFacts, 'Petty cash')).toMatch(/bank account/);
     expect(chequeBankProblem({ ...cashFacts, typeKey: 'bank', accountKey: 'bank' }, 'Bank')).toBeNull();
+  });
+
+  it('renames the mapped rows and moves Inventory onto Current assets', () => {
+    const actions = planChartBackfill({
+      groups: [group('g-cogs', 'Cost of Goods Sold', 'cost_of_goods_sold')],
+      types: [
+        type('t-bank', 'Bank', 'g-asset', 'bank'),
+        type('t-oca', 'Other Current Asset', 'g-asset', 'other_current_asset'),
+        type('t-current', 'Current assets', 'g-asset', 'current_assets'),
+      ],
+      accounts: [
+        account({ id: 'bank', name: 'Bank', accountTypeId: 't-bank', systemKey: 'bank' }),
+        account({ id: 'inventory', name: 'Inventory', accountTypeId: 't-oca', systemKey: 'inventory' }),
+        account({ id: 'petty', name: 'Petty cash', accountTypeId: 't-oca', systemKey: 'petty_cash' }),
+      ],
+    });
+    expect(actions).toContainEqual({ kind: 'rename-group', id: 'g-cogs', name: 'Cost of sales' });
+    expect(actions).toContainEqual({ kind: 'rename-type', id: 't-bank', name: 'Cash and cash equivalents' });
+    expect(actions).toContainEqual({ kind: 'rename-account', id: 'bank', name: 'Cash and cash equivalents' });
+    expect(actions).toContainEqual({ kind: 'move-account-type', id: 'inventory', accountTypeId: 't-current' });
+    expect(actions.some((action) => action.kind === 'rename-type' && action.id === 't-oca')).toBe(false);
+    expect(actions.some((action) => action.kind === 'move-account-type' && action.id === 'petty')).toBe(false);
+  });
+
+  it('leaves a system row alone when another row already uses the new name', () => {
+    const actions = planChartBackfill({
+      groups: [],
+      types: [
+        type('t-bank', 'Bank', 'g-asset', 'bank'),
+        type('t-cash', 'Cash and cash equivalents', 'g-asset'),
+      ],
+      accounts: [
+        account({ id: 'bank', name: 'Bank', accountTypeId: 't-bank', systemKey: 'bank' }),
+        account({ id: 'cash', name: 'Cash and cash equivalents', accountTypeId: 't-cash' }),
+      ],
+    });
+    expect(actions.some((action) => action.kind === 'rename-type' && action.id === 't-bank')).toBe(false);
+    expect(actions.some((action) => action.kind === 'rename-account' && action.id === 'bank')).toBe(false);
   });
 
   it('requires the receivable control to stay an active debit root', () => {

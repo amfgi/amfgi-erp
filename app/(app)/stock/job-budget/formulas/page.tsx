@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useMemo } from 'react';
 import { useSession } from 'next-auth/react';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Badge } from '@/components/ui/shadcn/badge';
@@ -48,13 +49,29 @@ function countRules(formulaConfig: unknown): FormulaRuleCounts {
 }
 
 export default function StockFormulaLibraryPage() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
   const canView = isSA || perms.includes('stock.formula.view');
   const canManage = isSA || perms.includes('settings.manage');
 
-  const { data: formulas = [], isLoading } = useGetFormulaLibrariesQuery(undefined, { skip: !canView });
+  const {
+    data: formulasData,
+    isLoading,
+    isFetching,
+    isUninitialized,
+    isError,
+  } = useGetFormulaLibrariesQuery(undefined, { skip: !canView });
+  const formulas = formulasData ?? [];
+  const formulasAwaiting = isAwaitingFirstResult({
+    data: formulasData,
+    isLoading,
+    isFetching,
+    isUninitialized,
+    isError,
+    sessionLoading: status === 'loading',
+    skipped: !canView,
+  });
   const [deleteFormula, { isLoading: deleting }] = useDeleteFormulaLibraryMutation();
 
   const grouped = useMemo(() => {
@@ -121,7 +138,7 @@ export default function StockFormulaLibraryPage() {
     }
   };
 
-  if (!canView) {
+  if (status !== 'loading' && !canView) {
     return (
       <div className="flex w-full min-w-0 flex-col gap-5">
         <Alert>
@@ -161,7 +178,7 @@ export default function StockFormulaLibraryPage() {
         </div>
       </header>
 
-      {isLoading ? (
+      {formulasAwaiting ? (
         <div className="flex h-64 items-center justify-center rounded-lg border border-border bg-card">
           <Spinner size="lg" />
         </div>

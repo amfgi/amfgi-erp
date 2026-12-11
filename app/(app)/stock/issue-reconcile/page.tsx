@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useDeferredValue, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
 
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
@@ -32,18 +33,39 @@ function formatMoney(value: number) {
 }
 
 export default function IssueReconcilePage() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const router = useRouter();
   const [historySearch, setHistorySearch] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_LIST_PAGE_SIZE);
   const deferredHistorySearch = useDeferredValue(historySearch);
 
-  const { data, isLoading } = useGetNonStockReconcileDataQuery({ omitHistory: true });
-  const { data: historyPage, isFetching: historyLoading } = useGetNonStockReconcileHistoryPageQuery({
+  const { data, isLoading, isFetching, isUninitialized, isError } = useGetNonStockReconcileDataQuery({ omitHistory: true });
+  const reconcileAwaiting = isAwaitingFirstResult({
+    data,
+    isLoading,
+    isFetching,
+    isUninitialized,
+    isError,
+    sessionLoading: status === 'loading',
+  });
+  const {
+    data: historyPage,
+    isFetching: historyFetching,
+    isLoading: historyIsLoading,
+    isUninitialized: historyUninitialized,
+    isError: historyError,
+  } = useGetNonStockReconcileHistoryPageQuery({
     limit: pageSize,
     offset: (page - 1) * pageSize,
     search: deferredHistorySearch,
+  });
+  const historyAwaiting = isAwaitingFirstResult({
+    data: historyPage,
+    isFetching: historyFetching,
+    isLoading: historyIsLoading,
+    isUninitialized: historyUninitialized,
+    isError: historyError,
   });
   const history = historyPage?.history ?? [];
   const historyTotal = historyPage?.historyTotal ?? 0;
@@ -62,7 +84,7 @@ export default function IssueReconcilePage() {
   const perms = (session?.user?.permissions ?? []) as string[];
   const canReconcile = (session?.user?.isSuperAdmin ?? false) || perms.includes('transaction.reconcile');
 
-  if (!canReconcile) {
+  if (status !== 'loading' && !canReconcile) {
     return (
       <div className="flex w-full min-w-0 flex-col gap-5">
         <Alert>
@@ -90,7 +112,7 @@ export default function IssueReconcilePage() {
     }
   };
 
-  if (isLoading && data == null) {
+  if (reconcileAwaiting) {
     return (
       <div className="flex w-full min-w-0 flex-col gap-5">
         <div className="h-24 animate-pulse rounded-lg border border-border bg-muted/30" />
@@ -208,7 +230,13 @@ export default function IssueReconcilePage() {
                   </td>
                 </tr>
               ))}
-              {!isLoading && !historyLoading && history.length === 0 ? (
+              {historyAwaiting ? (
+                <tr>
+                  <td colSpan={8} className="px-4 py-6 text-center text-sm text-muted-foreground">
+                    Loading…
+                  </td>
+                </tr>
+              ) : history.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-4 py-6 text-center text-sm text-muted-foreground">
                     No reconcile history yet.

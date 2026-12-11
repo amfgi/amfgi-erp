@@ -22,7 +22,6 @@ import {
   useGetMaterialAssemblyQuery,
   useGetCategoriesQuery,
   useGetMaterialByIdQuery,
-  useGetMaterialLedgerChoicesQuery,
   useGetMaterialLogsQuery,
   useGetMaterialsQuery,
   useGetPriceLogsQuery,
@@ -208,7 +207,6 @@ function MaterialEditor({
 
   const [updateMaterial, { isLoading: isUpdating }] = useUpdateMaterialMutation();
   const [createMaterial, { isLoading: isCreating }] = useCreateMaterialMutation();
-  const { data: ledgerChoices } = useGetMaterialLedgerChoicesQuery();
   const [createMaterialUom] = useCreateMaterialUomMutation();
   const [deleteMaterialUom] = useDeleteMaterialUomMutation();
   const [createUnit] = useCreateUnitMutation();
@@ -234,8 +232,6 @@ function MaterialEditor({
   const [stockType, setStockType] = useState(material?.stockType ?? '');
   const [allowNegativeConsumption, setAllowNegativeConsumption] = useState(material?.allowNegativeConsumption ?? false);
   const [externalItemName, setExternalItemName] = useState(material?.externalItemName ?? '');
-  const [incomeAccountId, setIncomeAccountId] = useState(material?.incomeAccountId ?? '');
-  const [cogsAccountId, setCogsAccountId] = useState(material?.cogsAccountId ?? '');
   const [reorderLevel, setReorderLevel] = useState(material?.reorderLevel?.toString() ?? '');
   const [unitCost, setUnitCost] = useState(material?.unitCost?.toString() ?? '');
   const [netWeight, setNetWeight] = useState(material?.netWeight?.toString() ?? '');
@@ -296,20 +292,6 @@ function MaterialEditor({
   const availableDerivedUnits = units.filter((entry) => !materialUoms.some((uom) => uom.unitId === entry.id));
   const latestPriceLog = priceLogs[0];
   const isStockAssembly = stockType === 'Stock Assembly';
-  const incomeAccountChoices = useMemo(() => {
-    const items = ledgerChoices?.income ?? [];
-    if (material?.incomeAccountId && !items.some((item) => item.id === material.incomeAccountId)) {
-      return [{ id: material.incomeAccountId, label: material.incomeAccountName || 'Current account' }, ...items];
-    }
-    return items;
-  }, [ledgerChoices, material]);
-  const cogsAccountChoices = useMemo(() => {
-    const items = ledgerChoices?.cost ?? [];
-    if (material?.cogsAccountId && !items.some((item) => item.id === material.cogsAccountId)) {
-      return [{ id: material.cogsAccountId, label: material.cogsAccountName || 'Current account' }, ...items];
-    }
-    return items;
-  }, [ledgerChoices, material]);
   const useAssemblyDynamicCost = isStockAssembly && assemblyUseDynamicCost;
 
   const { data: allMaterials = [] } = useGetMaterialsQuery(undefined, {
@@ -536,8 +518,6 @@ function MaterialEditor({
         assemblyOutputQuantity: parseFloat(assemblyOutputQuantity) || 1,
         assemblyOverheadPercent: parseFloat(assemblyOverheadPercent) || 0,
         assemblyUseDynamicCost: isStockAssembly ? assemblyUseDynamicCost : true,
-        incomeAccountId: incomeAccountId || null,
-        cogsAccountId: cogsAccountId || null,
       };
 
       if (isCreateMode) {
@@ -994,50 +974,10 @@ function MaterialEditor({
                 />
               </FieldShell>
 
-              <FieldShell
-                label="Income account"
-                hint="A purchase still posts to Inventory. Leave this empty to create an account for the later sale."
-                wide
-              >
-                <SearchSelect
-                  items={incomeAccountChoices}
-                  value={incomeAccountId}
-                  onChange={(next) => {
-                    if (!isCreateMode && !next) return;
-                    setIncomeAccountId(next);
-                  }}
-                  placeholder={isCreateMode ? 'Create one for this material' : 'Select income account'}
-                  openOnFocus
-                  minCharactersToSearch={0}
-                  dropdownInPortal
-                  inputProps={{ className: inputClassName() }}
-                />
-                {material?.incomeAccountProblem ? (
-                  <p className="mt-1 text-xs text-destructive">{material.incomeAccountProblem}</p>
-                ) : null}
-              </FieldShell>
-
-              <FieldShell
-                label="Cost of goods account"
-                hint="A purchase still posts to Inventory. Leave this empty to create an account for the later cost."
-                wide
-              >
-                <SearchSelect
-                  items={cogsAccountChoices}
-                  value={cogsAccountId}
-                  onChange={(next) => {
-                    if (!isCreateMode && !next) return;
-                    setCogsAccountId(next);
-                  }}
-                  placeholder={isCreateMode ? 'Create one for this material' : 'Select cost of goods account'}
-                  openOnFocus
-                  minCharactersToSearch={0}
-                  dropdownInPortal
-                  inputProps={{ className: inputClassName() }}
-                />
-                {material?.cogsAccountProblem ? (
-                  <p className="mt-1 text-xs text-destructive">{material.cogsAccountProblem}</p>
-                ) : null}
+              <FieldShell label="Accounts" wide>
+                <p className="rounded-xl border border-border bg-muted/40 px-3 py-2.5 text-sm text-foreground dark:border-border dark:bg-muted/30">
+                  Purchases post to Inventory, and sales post to Sales of Product Income.
+                </p>
               </FieldShell>
 
               {isCreateMode ? (

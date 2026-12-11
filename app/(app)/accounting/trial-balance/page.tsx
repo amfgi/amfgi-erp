@@ -19,19 +19,26 @@ export default function TrialBalancePage() {
   const [rows, setRows] = useState<Row[]>([]);
   const [debitFils, setDebitFils] = useState(0);
   const [creditFils, setCreditFils] = useState(0);
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void (async () => {
-        const res = await fetch('/api/accounting/trial-balance', { cache: 'no-store' });
-        const json = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          toast.error(json.error ?? 'Could not load the trial balance');
-          return;
+        try {
+          const res = await fetch('/api/accounting/trial-balance', { cache: 'no-store' });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            toast.error(json.error ?? 'Could not load the trial balance');
+            return;
+          }
+          setRows(json.data?.rows ?? []);
+          setDebitFils(json.data?.debitFils ?? 0);
+          setCreditFils(json.data?.creditFils ?? 0);
+        } catch {
+          toast.error('Could not load the trial balance');
+        } finally {
+          setReady(true);
         }
-        setRows(json.data?.rows ?? []);
-        setDebitFils(json.data?.debitFils ?? 0);
-        setCreditFils(json.data?.creditFils ?? 0);
       })();
     }, 0);
     return () => window.clearTimeout(timer);
@@ -57,7 +64,9 @@ export default function TrialBalancePage() {
               </tr>
             </thead>
             <tbody>
-              {rows.length === 0 ? (
+              {!ready ? (
+                <tr><td className="px-3 py-4 text-muted-foreground" colSpan={4}>Loading…</td></tr>
+              ) : rows.length === 0 ? (
                 <tr><td className="px-3 py-4 text-muted-foreground" colSpan={4}>No saved journal amounts yet.</td></tr>
               ) : rows.map((row) => (
                 <tr key={row.accountId} className="border-b border-border/70">

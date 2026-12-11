@@ -4,6 +4,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'rea
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
 
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
@@ -80,7 +81,7 @@ function parseJobContacts(value: unknown): Array<{ name: string; number?: string
 export default function DispatchPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const { openMenu: openContextMenu } = useGlobalContextMenu();
   const isSA = session?.user?.isSuperAdmin ?? false;
   const perms = (session?.user?.permissions ?? []) as string[];
@@ -163,14 +164,28 @@ export default function DispatchPage() {
     setPage(1);
   }, [filterType, selectedDate, noteTypeFilter, deferredSearch, pageSize]);
 
-  const { data: dispatchPage, isLoading, isFetching, refetch } = useGetDispatchEntriesPageQuery(listQueryArgs, {
+  const {
+    data: dispatchPage,
+    isLoading,
+    isFetching,
+    isUninitialized,
+    isError,
+    refetch,
+  } = useGetDispatchEntriesPageQuery(listQueryArgs, {
     skip: !canView,
     refetchOnMountOrArgChange: 300,
   });
 
   const entries = (dispatchPage?.entries ?? []) as Entry[];
   const totalEntries = dispatchPage?.total ?? 0;
-  const loading = isLoading;
+  const dispatchAwaiting = isAwaitingFirstResult({
+    data: dispatchPage,
+    isLoading,
+    isFetching,
+    isUninitialized,
+    isError,
+    sessionLoading: status === 'loading',
+  });
   const isRefreshing = isFetching && !isLoading;
 
   function entrySupportsPrint(entry: Entry): boolean {
@@ -625,7 +640,7 @@ export default function DispatchPage() {
     [],
   );
 
-  if (!canView) {
+  if (status !== 'loading' && !canView) {
     return (
       <div className="flex w-full min-w-0 flex-col gap-5">
         <Alert>
@@ -730,7 +745,7 @@ export default function DispatchPage() {
         <DataTable
           columns={columns}
           data={entries}
-          loading={loading && entries.length === 0}
+          loading={dispatchAwaiting}
           emptyText={
             noteTypeFilter === 'transit'
               ? 'No delivery notes with material still in transit.'

@@ -23,6 +23,7 @@ import {
   canViewWarehouseTransfer,
 } from '@/lib/permissions/stockModuleAccess';
 import { useGetStockIntegrityQuery, useGetStockValuationQuery } from '@/store/hooks';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import { useDeliveryNoteCreatesDispatch } from '@/hooks/useDeliveryNoteCreatesDispatch';
 
 function splitMoney(value: number, currencyCode: string) {
@@ -47,6 +48,7 @@ function formatCount(value: number) {
 
 function ValuationPanel({
   valuationLoading,
+  warehouseCoverageLoading,
   preferredMoney,
   preferredMethod,
   currentMoney,
@@ -55,6 +57,7 @@ function ValuationPanel({
   currencyCode,
 }: {
   valuationLoading: boolean;
+  warehouseCoverageLoading: boolean;
   preferredMoney: { currency: string; amount: string };
   preferredMethod: string;
   currentMoney: { currency: string; amount: string };
@@ -106,7 +109,9 @@ function ValuationPanel({
 
         <div className="border-t border-border pt-4">
           <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Warehouse coverage</p>
-          {warehouseBreakdown.length === 0 ? (
+          {warehouseCoverageLoading ? (
+            <p className="mt-2 text-sm text-muted-foreground">Loading…</p>
+          ) : warehouseBreakdown.length === 0 ? (
             <p className="mt-2 text-sm text-muted-foreground">
               {fallbackWarehouseName
                 ? `No warehouse balances yet. System reference: ${fallbackWarehouseName}.`
@@ -134,7 +139,7 @@ function ValuationPanel({
 }
 
 export default function StockPage() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
   const deliveryNoteCreatesDispatch = useDeliveryNoteCreatesDispatch();
@@ -164,8 +169,23 @@ export default function StockPage() {
     canSeeProductionLog;
   const canSeeMasterData = isSA || perms.includes('settings.manage') || perms.includes('material.view');
 
-  const { data: valuation, isFetching: valuationLoading } = useGetStockValuationQuery(undefined, {
+  const {
+    data: valuation,
+    isFetching: valuationLoading,
+    isLoading: valuationInitialLoading,
+    isUninitialized: valuationUninitialized,
+    isError: valuationError,
+  } = useGetStockValuationQuery(undefined, {
     skip: !canViewStock,
+  });
+  const warehouseCoverageLoading = isAwaitingFirstResult({
+    data: valuation,
+    isFetching: valuationLoading,
+    isLoading: valuationInitialLoading,
+    isUninitialized: valuationUninitialized,
+    isError: valuationError,
+    sessionLoading: status === 'loading',
+    skipped: !canViewStock,
   });
   const { data: stockIntegrity, isFetching: integrityLoading } = useGetStockIntegrityQuery(undefined, {
     skip: !canViewStock,
@@ -446,6 +466,10 @@ export default function StockPage() {
   const linkModuleCount =
     quickActions.length + sections.reduce((n, s) => n + s.links.length, 0);
 
+  if (status === 'loading') {
+    return <p className="text-sm text-muted-foreground">Loading…</p>;
+  }
+
   if (!canViewStock) {
     return (
       <Card>
@@ -470,6 +494,7 @@ export default function StockPage() {
 
       <ValuationPanel
         valuationLoading={valuationLoading}
+        warehouseCoverageLoading={warehouseCoverageLoading}
         preferredMoney={preferredMoney}
         preferredMethod={preferredMethod}
         currentMoney={currentMoney}

@@ -41,6 +41,7 @@ function statusLabel(status: ChequeStatus): string {
 export default function ChequesPage() {
   const [rows, setRows] = useState<ChequeRow[]>([]);
   const [banks, setBanks] = useState<BankOption[]>([]);
+  const [listReady, setListReady] = useState(false);
   const [type, setType] = useState<ChequeType>('PAYABLE');
   const [bankId, setBankId] = useState('');
   const [selected, setSelected] = useState<ChequeRow | null>(null);
@@ -63,19 +64,26 @@ export default function ChequesPage() {
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      setRows([]);
-      setBanks([]);
+      setListReady(false);
       void load(type).then((result) => {
         if (cancelled) return;
         if (!result) {
           setRows([]);
           setBanks([]);
           setBankId('');
+          setListReady(true);
           return;
         }
         setRows(result.rows);
         setBanks(result.banks);
         setBankId((current) => (current && result.banks.some((bank) => bank.id === current) ? current : ''));
+        setListReady(true);
+      }).catch(() => {
+        if (cancelled) return;
+        toast.error('Could not load cheques');
+        setRows([]);
+        setBanks([]);
+        setListReady(true);
       });
     }, 0);
     return () => {
@@ -160,7 +168,9 @@ export default function ChequesPage() {
               </tr>
             </thead>
             <tbody>
-              {visibleRows.length === 0 ? (
+              {!listReady ? (
+                <tr><td className="px-3 py-4 text-muted-foreground" colSpan={7}>Loading…</td></tr>
+              ) : visibleRows.length === 0 ? (
                 <tr><td className="px-3 py-4 text-muted-foreground" colSpan={7}>No cheques yet.</td></tr>
               ) : visibleRows.map((row) => (
                 <tr

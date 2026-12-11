@@ -118,6 +118,7 @@ export default function JournalWorkspace() {
   const viewKey = openedId ? `id:${openedId}` : creating ? 'new' : 'list';
   const [screen, setScreen] = useState<'list' | 'entry'>('list');
   const [journalRows, setJournalRows] = useState<JournalEntry[]>([]);
+  const [journalListReady, setJournalListReady] = useState(false);
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
   const [entry, setEntry] = useState<JournalEntry | null>(null);
   const [nextNumber, setNextNumber] = useState<number | null>(null);
@@ -192,13 +193,19 @@ export default function JournalWorkspace() {
   }, []);
 
   const loadJournalList = useCallback(async () => {
-    const res = await fetch('/api/accounting/journals', { cache: 'no-store' });
-    const json = await readJson(res);
-    if (!res.ok) {
-      toast.error(json.error ?? 'Could not load journals');
-      return;
+    try {
+      const res = await fetch('/api/accounting/journals', { cache: 'no-store' });
+      const json = await readJson(res);
+      if (!res.ok) {
+        toast.error(json.error ?? 'Could not load journals');
+        return;
+      }
+      setJournalRows((json.data as JournalEntry[]) ?? []);
+    } catch {
+      toast.error('Could not load journals');
+    } finally {
+      setJournalListReady(true);
     }
-    setJournalRows((json.data as JournalEntry[]) ?? []);
   }, []);
 
   useEffect(() => {
@@ -580,7 +587,11 @@ export default function JournalWorkspace() {
                 </tr>
               </thead>
               <tbody>
-                {journalRows.length === 0 ? (
+                {!journalListReady ? (
+                  <tr>
+                    <td className="px-3 py-6 text-muted-foreground" colSpan={4}>Loading…</td>
+                  </tr>
+                ) : journalRows.length === 0 ? (
                   <tr>
                     <td className="px-3 py-6 text-muted-foreground" colSpan={4}>No journals yet.</td>
                   </tr>

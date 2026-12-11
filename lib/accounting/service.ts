@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Prisma, type AccountNormalSide, type FinancialStatementSection } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
-import { filsToDecimalString, isContraType, isCostOfGoodsStructureKey, isPostingTypeKey, isProtectedAccountKey, parseMoney } from '@/lib/accounting/rules';
+import { filsToDecimalString, isContraType, isCostOfGoodsStructureKey, isPostingTypeKey, isProtectedAccountKey, parseMoney, sharedPostingParentProblem } from '@/lib/accounting/rules';
 import { prepareJournalLines, type JournalLineInput } from '@/lib/accounting/posting';
 import { nextSerialFromHighest, normalizeDocumentSerialSettings } from '@/lib/sales/documentSerialSettings';
 import { highestIssuedJournalNumber } from '@/lib/sales/nextDocumentSerial';
@@ -418,6 +418,8 @@ export async function createAccount(input: {
       where: { id: parentId, companyId: input.companyId },
     });
     if (!parent) throw new AccountingError('Parent account not found.', 404);
+    const sharedParent = sharedPostingParentProblem(parent);
+    if (sharedParent) throw new AccountingError(sharedParent);
     if (parent.accountTypeId !== accountType.id) {
       throw new AccountingError('A subaccount must use the same account type as its parent.');
     }
@@ -476,6 +478,8 @@ export async function updateAccount(input: {
       where: { id: parentId, companyId: input.companyId },
     });
     if (!parent) throw new AccountingError('Parent account not found.', 404);
+    const sharedParent = sharedPostingParentProblem(parent);
+    if (sharedParent) throw new AccountingError(sharedParent);
     if (parent.accountTypeId !== accountType.id) parentId = null;
   }
   const typeChanged = accountType.id !== current.accountTypeId;

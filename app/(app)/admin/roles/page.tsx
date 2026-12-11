@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/shadcn/input';
 import DataTable from '@/components/ui/DataTable';
 import Modal from '@/components/ui/Modal';
 import { cn } from '@/lib/utils';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import { PERMISSION_GROUPS, ROLE_PRESET_LABELS, ROLE_PRESETS } from '@/lib/permissions';
 import type { Column } from '@/components/ui/DataTable';
 import {
@@ -34,8 +35,22 @@ export default function AdminRolesPage() {
   const [modal, setModal] = useState(false);
   const [editing, setEditing] = useState<Role | null>(null);
   const [formLoading, setFormLoading] = useState(false);
-  const { data: roles = [], isFetching: loading } = useGetRolesQuery(undefined, {
+  const {
+    data: rolesData,
+    isFetching,
+    isLoading,
+    isUninitialized,
+    isError,
+  } = useGetRolesQuery(undefined, {
     refetchOnMountOrArgChange: 30,
+  });
+  const roles = rolesData ?? [];
+  const rolesAwaiting = isAwaitingFirstResult({
+    data: rolesData,
+    isFetching,
+    isLoading,
+    isUninitialized,
+    isError,
   });
   const [createRole] = useCreateRoleMutation();
   const [updateRole] = useUpdateRoleMutation();
@@ -179,7 +194,7 @@ export default function AdminRolesPage() {
         </Button>
       </header>
 
-      <DataTable columns={columns} data={roles} loading={loading} emptyText="No roles found." searchKeys={['name']} />
+      <DataTable columns={columns} data={roles} loading={rolesAwaiting} emptyText="No roles found." searchKeys={['name']} />
 
       <Modal isOpen={modal} onClose={() => !formLoading && setModal(false)} title={editing ? 'Edit role' : 'Create role'} size="lg">
         <form onSubmit={handleSave} className="space-y-5">

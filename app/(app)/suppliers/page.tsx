@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
 
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
@@ -194,7 +195,7 @@ function deleteModalCopy(check: DeleteCheck | null) {
 
 export default function SuppliersPage() {
   const router = useRouter();
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const { openMenu: openContextMenu } = useGlobalContextMenu();
   const user = session?.user;
   const canCreate = user ? canCreateSuppliers(user) : false;
@@ -214,6 +215,9 @@ export default function SuppliersPage() {
   const {
     data: suppliersPage,
     isFetching,
+    isLoading,
+    isUninitialized,
+    isError,
     error,
   } = useGetSuppliersPageQuery(
     {
@@ -224,6 +228,14 @@ export default function SuppliersPage() {
     },
     { refetchOnMountOrArgChange: 30 },
   );
+  const suppliersAwaiting = isAwaitingFirstResult({
+    data: suppliersPage,
+    isFetching,
+    isLoading,
+    isUninitialized,
+    isError,
+    sessionLoading: status === 'loading',
+  });
   const suppliers = suppliersPage?.items ?? [];
   const totalSuppliers = suppliersPage?.total ?? 0;
 
@@ -400,7 +412,7 @@ export default function SuppliersPage() {
           </p>
         </div>
         <p className="shrink-0 text-xs tabular-nums text-muted-foreground">
-          {compactNumber(totalSuppliers)} supplier{totalSuppliers === 1 ? '' : 's'}
+          {suppliersAwaiting ? '…' : `${compactNumber(totalSuppliers)} supplier${totalSuppliers === 1 ? '' : 's'}`}
         </p>
       </header>
 
@@ -477,7 +489,7 @@ export default function SuppliersPage() {
         <Alert variant="destructive">
           <AlertDescription>Failed to load suppliers. Please try again.</AlertDescription>
         </Alert>
-      ) : isFetching && suppliers.length === 0 ? (
+      ) : suppliersAwaiting ? (
         <section className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
           <div className="overflow-x-auto">
             <table className="min-w-full text-left text-sm">

@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
@@ -23,13 +24,28 @@ function formatDate(value: string) {
 type LedgerRow = FactoryProductionEntry & { materialSummary: string };
 
 export default function FactoryProductionListPage() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSuperAdmin = session?.user?.isSuperAdmin ?? false;
   const canView = isSuperAdmin || perms.includes('transaction.stock_in') || perms.includes('material.view');
   const canPost = isSuperAdmin || perms.includes('transaction.stock_in');
 
-  const { data: entries = [], isLoading, isFetching } = useGetFactoryProductionsQuery(undefined, { skip: !canView });
+  const {
+    data: entriesData,
+    isLoading,
+    isFetching,
+    isUninitialized,
+    isError,
+  } = useGetFactoryProductionsQuery(undefined, { skip: !canView });
+  const entries = entriesData ?? [];
+  const productionsAwaiting = isAwaitingFirstResult({
+    data: entriesData,
+    isLoading,
+    isFetching,
+    isUninitialized,
+    isError,
+    sessionLoading: status === 'loading',
+  });
   const [viewEntry, setViewEntry] = useState<FactoryProductionEntry | null>(null);
   const rows = useMemo<LedgerRow[]>(
     () =>
@@ -120,7 +136,7 @@ export default function FactoryProductionListPage() {
     []
   );
 
-  if (!canView) {
+  if (status !== 'loading' && !canView) {
     return (
       <div className="flex w-full min-w-0 flex-col gap-5">
         <header className="border-b border-border pb-4">
@@ -175,7 +191,7 @@ export default function FactoryProductionListPage() {
           <DataTable
             columns={columns}
             data={rows}
-            loading={isLoading || (isFetching && entries.length === 0)}
+            loading={productionsAwaiting}
             emptyText="No factory production has been received yet."
             searchKeys={['productionDate', 'warehouseName', 'notes', 'createdByName', 'materialSummary']}
             enableColumnDisplayOptions

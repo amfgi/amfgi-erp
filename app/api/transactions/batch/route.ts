@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { auth } from '@/auth';
+import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
 import { postReceiptVendorBill } from '@/lib/accounting/supplierPayables';
 import {
   documentDateProblem,
@@ -414,6 +415,7 @@ export async function POST(req: Request) {
       }
     }
 
+    await ensureAccountingDefaults(prisma, companyId);
     const result = await prisma.$transaction(async (tx) => {
       const created: string[] = [];
       const materialCostById = new Map<string, number>();

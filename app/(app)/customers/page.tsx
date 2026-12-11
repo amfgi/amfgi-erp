@@ -3,6 +3,7 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/shadcn/alert';
@@ -237,7 +238,7 @@ function CustomerReadOnlyDetails({ customer }: { customer: Customer }) {
 
 export default function CustomersPage() {
   const router = useRouter();
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const { openMenu: openContextMenu } = useGlobalContextMenu();
   const [fetchCustomersForExport] = useLazyGetCustomersForExportQuery();
   const [createCustomer, { isLoading: isCreating }] = useCreateCustomerMutation();
@@ -293,6 +294,9 @@ export default function CustomersPage() {
   const {
     data: customersPage,
     isFetching: isFetchingCustomers,
+    isLoading: customersLoading,
+    isUninitialized: customersUninitialized,
+    isError: customersIsError,
     error: customersError,
   } = useGetCustomersPageQuery(
     {
@@ -423,7 +427,15 @@ export default function CustomersPage() {
     return (jobsByCustomer.get(selectedCustomer.id) ?? []).length;
   }, [jobsByCustomer, selectedCustomer]);
 
-  const directoryLoading = isFetchingCustomers || isFetchingJobs;
+  const directoryLoading = isAwaitingFirstResult({
+    data: customersPage,
+    isFetching: isFetchingCustomers,
+    isLoading: customersLoading,
+    isUninitialized: customersUninitialized,
+    isError: customersIsError,
+    sessionLoading: status === 'loading',
+    skipped: !canView,
+  });
   const saveLoading = isCreating || isUpdating;
 
   const openCreate = () => {
@@ -687,7 +699,7 @@ export default function CustomersPage() {
         </div>
         <div className="shrink-0 text-xs text-muted-foreground">
           <span className="tabular-nums">
-            {compactNumber(totalCustomers)} customer{totalCustomers === 1 ? '' : 's'}
+            {directoryLoading ? '…' : `${compactNumber(totalCustomers)} customer${totalCustomers === 1 ? '' : 's'}`}
           </span>
         </div>
       </header>

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useSession } from 'next-auth/react';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Badge } from '@/components/ui/shadcn/badge';
@@ -99,13 +100,21 @@ const SESSION_TABLE_ROW =
   'border-b border-border odd:bg-background even:bg-muted/20 transition-colors hover:bg-muted/40';
 
 export default function StockCountSessionsReportPage() {
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
   const canView = isSA || perms.includes('report.view');
 
-  const { data, isFetching, isError, refetch } = useGetStockCountSessionsReportQuery(undefined, {
+  const { data, isFetching, isLoading, isUninitialized, isError, refetch } = useGetStockCountSessionsReportQuery(undefined, {
     skip: !canView,
+  });
+  const reportAwaiting = isAwaitingFirstResult({
+    data,
+    isFetching,
+    isLoading,
+    isUninitialized,
+    isError,
+    sessionLoading: sessionStatus === 'loading',
   });
 
   const [search, setSearch] = useState('');
@@ -139,7 +148,7 @@ export default function StockCountSessionsReportPage() {
     });
   }, [rows, search, status, varianceOnly]);
 
-  if (!canView) {
+  if (sessionStatus !== 'loading' && !canView) {
     return (
       <div className="flex w-full min-w-0 flex-col gap-5">
         <Card>
@@ -251,7 +260,7 @@ export default function StockCountSessionsReportPage() {
                 </tr>
               </thead>
               <tbody>
-                {isFetching && filteredRows.length === 0 ? (
+                {reportAwaiting ? (
                   <tr>
                     <td colSpan={10} className="px-4 py-10 text-center text-muted-foreground">
                       Loading…

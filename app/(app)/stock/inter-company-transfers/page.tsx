@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { buttonVariants } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
@@ -29,7 +30,7 @@ function formatDate(value: string | Date) {
 }
 
 export default function InterCompanyTransfersPage() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
   const canView = isSA || perms.includes('transaction.transfer');
@@ -39,7 +40,7 @@ export default function InterCompanyTransfersPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearch = useDeferredValue(searchQuery);
 
-  const { data: transfersPage, isFetching } = useGetTransferLedgerPageQuery(
+  const { data: transfersPage, isFetching, isLoading, isUninitialized, isError } = useGetTransferLedgerPageQuery(
     {
       limit: pageSize,
       offset: (page - 1) * pageSize,
@@ -50,6 +51,14 @@ export default function InterCompanyTransfersPage() {
       refetchOnMountOrArgChange: 30,
     },
   );
+  const transfersAwaiting = isAwaitingFirstResult({
+    data: transfersPage,
+    isFetching,
+    isLoading,
+    isUninitialized,
+    isError,
+    sessionLoading: status === 'loading',
+  });
   const transfers = transfersPage?.items ?? [];
   const totalTransfers = transfersPage?.total ?? 0;
 
@@ -138,7 +147,7 @@ export default function InterCompanyTransfersPage() {
     },
   ];
 
-  if (!canView) {
+  if (status !== 'loading' && !canView) {
     return (
       <div className="flex w-full min-w-0 flex-col gap-5">
         <header className="border-b border-border pb-4">
@@ -223,7 +232,7 @@ export default function InterCompanyTransfersPage() {
         <DataTable
           columns={columns}
           data={transfers}
-          loading={isFetching && transfers.length === 0}
+          loading={transfersAwaiting}
           emptyText="No inter-company transfers found."
           serverPagination={{
             page,

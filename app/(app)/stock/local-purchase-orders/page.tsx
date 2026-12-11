@@ -10,6 +10,7 @@ import LpoRowActions from '@/components/stock/LpoRowActions';
 import LpoViewModal from '@/components/stock/LpoViewModal';
 import { TooltipProvider } from '@/components/ui/shadcn/tooltip';
 import { downloadQuotationPdf } from '@/lib/sales/downloadQuotationPdf';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import {
   useGetOpenLocalPurchaseOrdersQuery,
   type LocalPurchaseOrderDetail,
@@ -18,7 +19,22 @@ import {
 export default function LocalPurchaseOrdersPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { data: orders = [], isLoading, error } = useGetOpenLocalPurchaseOrdersQuery();
+  const {
+    data: ordersData,
+    isLoading,
+    isFetching,
+    isUninitialized,
+    isError,
+    error,
+  } = useGetOpenLocalPurchaseOrdersQuery();
+  const orders = ordersData ?? [];
+  const ordersAwaiting = isAwaitingFirstResult({
+    data: ordersData,
+    isLoading,
+    isFetching,
+    isUninitialized,
+    isError,
+  });
   const [printOrder, setPrintOrder] = useState<LocalPurchaseOrderDetail | null>(null);
   const [printing, setPrinting] = useState(false);
   const [viewOrderId, setViewOrderId] = useState<string | null>(null);
@@ -61,9 +77,9 @@ export default function LocalPurchaseOrdersPage() {
             New LPO
           </Link>
         </header>
-        {isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
+        {ordersAwaiting ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
         {error ? <p className="text-sm text-destructive">{(error as { data?: { error?: string } }).data?.error ?? 'Could not load local purchase orders.'}</p> : null}
-        {!isLoading && !error && orders.length === 0 ? <p className="text-sm text-muted-foreground">No open local purchase orders.</p> : null}
+        {!ordersAwaiting && !error && orders.length === 0 ? <p className="text-sm text-muted-foreground">No open local purchase orders.</p> : null}
         {orders.length > 0 ? (
           <div className="overflow-x-auto rounded-lg border border-border">
             <table className="w-full min-w-[720px] text-sm">

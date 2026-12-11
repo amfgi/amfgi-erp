@@ -3,6 +3,7 @@
 import { useState, useCallback, useEffect, Suspense } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
@@ -41,7 +42,7 @@ const MASTER_TABS = [
 type MasterTabId = (typeof MASTER_TABS)[number]['id'];
 
 function StockMasterDataContent() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const router = useRouter();
   const searchParams = useSearchParams();
   const { openMenu: openContextMenu } = useGlobalContextMenu();
@@ -53,9 +54,24 @@ function StockMasterDataContent() {
 
   const [activeTab, setActiveTab] = useState<MasterTabId>('units');
 
-  const { data: units = [], isFetching: unitsFetching } = useGetUnitsQuery(undefined, {
+  const {
+    data: unitsData,
+    isFetching: unitsFetching,
+    isLoading: unitsLoading,
+    isUninitialized: unitsUninitialized,
+    isError: unitsError,
+  } = useGetUnitsQuery(undefined, {
     skip: !canUse,
     refetchOnMountOrArgChange: 30,
+  });
+  const units = unitsData ?? [];
+  const unitsAwaiting = isAwaitingFirstResult({
+    data: unitsData,
+    isFetching: unitsFetching,
+    isLoading: unitsLoading,
+    isUninitialized: unitsUninitialized,
+    isError: unitsError,
+    sessionLoading: status === 'loading',
   });
   const [createUnit] = useCreateUnitMutation();
   const [updateUnit] = useUpdateUnitMutation();
@@ -68,9 +84,24 @@ function StockMasterDataContent() {
     linkedCount: 0,
   });
 
-  const { data: categories = [], isFetching: categoriesFetching } = useGetCategoriesQuery(undefined, {
+  const {
+    data: categoriesData,
+    isFetching: categoriesFetching,
+    isLoading: categoriesLoading,
+    isUninitialized: categoriesUninitialized,
+    isError: categoriesError,
+  } = useGetCategoriesQuery(undefined, {
     skip: !canUse,
     refetchOnMountOrArgChange: 30,
+  });
+  const categories = categoriesData ?? [];
+  const categoriesAwaiting = isAwaitingFirstResult({
+    data: categoriesData,
+    isFetching: categoriesFetching,
+    isLoading: categoriesLoading,
+    isUninitialized: categoriesUninitialized,
+    isError: categoriesError,
+    sessionLoading: status === 'loading',
   });
   const [createCategory] = useCreateCategoryMutation();
   const [updateCategory] = useUpdateCategoryMutation();
@@ -83,9 +114,24 @@ function StockMasterDataContent() {
     linkedCount: 0,
   });
 
-  const { data: warehouses = [], isFetching: warehousesFetching } = useGetWarehousesQuery(undefined, {
+  const {
+    data: warehousesData,
+    isFetching: warehousesFetching,
+    isLoading: warehousesLoading,
+    isUninitialized: warehousesUninitialized,
+    isError: warehousesError,
+  } = useGetWarehousesQuery(undefined, {
     skip: !canUse,
     refetchOnMountOrArgChange: 30,
+  });
+  const warehouses = warehousesData ?? [];
+  const warehousesAwaiting = isAwaitingFirstResult({
+    data: warehousesData,
+    isFetching: warehousesFetching,
+    isLoading: warehousesLoading,
+    isUninitialized: warehousesUninitialized,
+    isError: warehousesError,
+    sessionLoading: status === 'loading',
   });
   const [createWarehouse] = useCreateWarehouseMutation();
   const [updateWarehouse] = useUpdateWarehouseMutation();
@@ -423,7 +469,7 @@ function StockMasterDataContent() {
 
   const activeTabMeta = MASTER_TABS.find((tab) => tab.id === activeTab) ?? MASTER_TABS[0];
 
-  if (!canUse) {
+  if (status !== 'loading' && !canUse) {
     return (
       <div className="flex w-full min-w-0 flex-col gap-5">
         <Alert>
@@ -495,7 +541,7 @@ function StockMasterDataContent() {
               <span className="font-medium text-foreground">base unit</span> (stock unit), then add conversions under
               Materials → edit material.
             </p>
-            {unitsFetching && units.length === 0 ? (
+            {unitsAwaiting ? (
               <div className="overflow-x-auto rounded-lg border border-border">
                 <table className="w-full">
                   <tbody>
@@ -507,7 +553,7 @@ function StockMasterDataContent() {
               <DataTable
                 columns={unitColumns}
                 data={units}
-                loading={unitsFetching && units.length === 0}
+                loading={unitsAwaiting}
                 emptyText="No units found. Create one to get started."
                 searchKeys={['name']}
                 onRowContextMenu={handleUnitContextMenu}
@@ -531,7 +577,7 @@ function StockMasterDataContent() {
                 Add category
               </Button>
             </div>
-            {categoriesFetching && categories.length === 0 ? (
+            {categoriesAwaiting ? (
               <div className="overflow-x-auto rounded-lg border border-border">
                 <table className="w-full">
                   <tbody>
@@ -543,7 +589,7 @@ function StockMasterDataContent() {
               <DataTable
                 columns={categoryColumns}
                 data={categories}
-                loading={categoriesFetching && categories.length === 0}
+                loading={categoriesAwaiting}
                 emptyText="No categories found. Create one to get started."
                 searchKeys={['name']}
                 onRowContextMenu={handleCategoryContextMenu}
@@ -570,7 +616,7 @@ function StockMasterDataContent() {
             <div className="rounded-lg border border-border bg-muted/40 p-4 text-sm text-muted-foreground">
               <p>Warehouse tracking is required. Every stock movement must select a warehouse.</p>
             </div>
-            {warehousesFetching && warehouses.length === 0 ? (
+            {warehousesAwaiting ? (
               <div className="overflow-x-auto rounded-lg border border-border">
                 <table className="w-full">
                   <tbody>
@@ -582,7 +628,7 @@ function StockMasterDataContent() {
               <DataTable
                 columns={warehouseColumns}
                 data={warehouses}
-                loading={warehousesFetching && warehouses.length === 0}
+                loading={warehousesAwaiting}
                 emptyText="No warehouses found. Create one to get started."
                 searchKeys={['name', 'location']}
                 onRowContextMenu={handleWarehouseContextMenu}

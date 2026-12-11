@@ -55,6 +55,7 @@ export default function PayBillPage() {
   const searchParams = useSearchParams();
   const receipt = searchParams.get('receipt') ?? '';
   const [options, setOptions] = useState<ReceiptOption[]>([]);
+  const [receiptsReady, setReceiptsReady] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [cashAccounts, setCashAccounts] = useState<AccountOption[]>([]);
   const [bankAccounts, setBankAccounts] = useState<AccountOption[]>([]);
@@ -107,10 +108,14 @@ export default function PayBillPage() {
   }, [receipt, loadPreview]);
 
   const searchReceipts = useCallback(async (query: string) => {
-    const res = await fetch(`/api/accounting/pay-bills?q=${encodeURIComponent(query)}`, { cache: 'no-store' });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) return;
-    setOptions(json.data ?? []);
+    try {
+      const res = await fetch(`/api/accounting/pay-bills?q=${encodeURIComponent(query)}`, { cache: 'no-store' });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) return;
+      setOptions(json.data ?? []);
+    } finally {
+      setReceiptsReady(true);
+    }
   }, []);
 
   useEffect(() => {
@@ -246,7 +251,11 @@ export default function PayBillPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleReceipts.length === 0 ? (
+                  {!receiptsReady ? (
+                    <tr>
+                      <td className="px-3 py-4 text-muted-foreground" colSpan={10}>Loading…</td>
+                    </tr>
+                  ) : visibleReceipts.length === 0 ? (
                     <tr>
                       <td className="px-3 py-4 text-muted-foreground" colSpan={10}>
                         {billFilter === 'paid' ? 'No paid bills.' : billFilter === 'all' ? 'No bills.' : 'No unpaid bills.'}

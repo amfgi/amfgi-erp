@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useDeferredValue, useEffect, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
 import { DEFAULT_LIST_PAGE_SIZE, LIST_PAGE_SIZE_OPTIONS } from '@/lib/pagination/serverList';
 import { useGetStockIntegrityPageQuery } from '@/store/hooks';
@@ -19,7 +20,7 @@ function formatExceptionLabel(value: string) {
 }
 
 export default function StockIntegrityPage() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
   const canView =
@@ -38,7 +39,7 @@ export default function StockIntegrityPage() {
     setPage(1);
   }, [deferredSearch, filter, pageSize]);
 
-  const { data, isFetching, isError, refetch } = useGetStockIntegrityPageQuery(
+  const { data, isFetching, isLoading, isUninitialized, isError, refetch } = useGetStockIntegrityPageQuery(
     {
       limit: pageSize,
       offset: (page - 1) * pageSize,
@@ -48,6 +49,14 @@ export default function StockIntegrityPage() {
     { skip: !canView },
   );
 
+  const integrityAwaiting = isAwaitingFirstResult({
+    data,
+    isFetching,
+    isLoading,
+    isUninitialized,
+    isError,
+    sessionLoading: status === 'loading',
+  });
   const rows = data?.rows ?? [];
   const summary = data?.summary;
   const totalRows = data?.total ?? 0;
@@ -55,7 +64,7 @@ export default function StockIntegrityPage() {
   const pageStart = totalRows === 0 ? 0 : (page - 1) * pageSize + 1;
   const pageEnd = Math.min(page * pageSize, totalRows);
 
-  if (!canView) {
+  if (status !== 'loading' && !canView) {
     return (
       <div className="space-y-6">
         <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Stock integrity</h1>
@@ -170,7 +179,7 @@ export default function StockIntegrityPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {isFetching && rows.length === 0 ? (
+                  {integrityAwaiting ? (
                     <tr>
                       <td colSpan={11} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
                         Loading...

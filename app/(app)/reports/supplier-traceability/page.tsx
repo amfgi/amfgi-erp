@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useSession } from 'next-auth/react';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Button } from '@/components/ui/shadcn/button';
@@ -55,13 +56,21 @@ function SummaryTile({
 }
 
 export default function SupplierTraceabilityPage() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
   const canView = isSA || perms.includes('report.view');
 
-  const { data, isFetching, isError, refetch } = useGetSupplierTraceabilityQuery(undefined, {
+  const { data, isFetching, isLoading, isUninitialized, isError, refetch } = useGetSupplierTraceabilityQuery(undefined, {
     skip: !canView,
+  });
+  const reportAwaiting = isAwaitingFirstResult({
+    data,
+    isFetching,
+    isLoading,
+    isUninitialized,
+    isError,
+    sessionLoading: status === 'loading',
   });
 
   const [search, setSearch] = useState('');
@@ -95,7 +104,7 @@ export default function SupplierTraceabilityPage() {
     });
   }, [focus, rows, search]);
 
-  if (!canView) {
+  if (status !== 'loading' && !canView) {
     return (
       <div className="flex w-full min-w-0 flex-col gap-5">
         <Card>
@@ -192,7 +201,7 @@ export default function SupplierTraceabilityPage() {
                 </tr>
               </thead>
               <tbody>
-                {isFetching && filteredRows.length === 0 ? (
+                {reportAwaiting ? (
                   <tr>
                     <td colSpan={12} className="px-4 py-10 text-center text-muted-foreground">
                       Loading…

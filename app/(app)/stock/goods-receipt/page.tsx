@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
@@ -108,7 +109,7 @@ function SectionShell({
 export default function GoodsReceiptPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const { openMenu: openContextMenu } = useGlobalContextMenu();
 
   const perms = (session?.user?.permissions ?? []) as string[];
@@ -254,7 +255,7 @@ export default function GoodsReceiptPage() {
     [filterType, router],
   );
 
-  const { data: entriesPage, isFetching } = useGetReceiptEntriesPageQuery(
+  const { data: entriesPage, isFetching, isLoading, isUninitialized, isError } = useGetReceiptEntriesPageQuery(
     {
       filterType,
       date: selectedDate,
@@ -264,6 +265,14 @@ export default function GoodsReceiptPage() {
     },
     { skip: !canView, refetchOnMountOrArgChange: 30 },
   );
+  const receiptsAwaiting = isAwaitingFirstResult({
+    data: entriesPage,
+    isFetching,
+    isLoading,
+    isUninitialized,
+    isError,
+    sessionLoading: status === 'loading',
+  });
   const entries = entriesPage?.items ?? [];
   const totalEntries = entriesPage?.total ?? 0;
 
@@ -606,7 +615,7 @@ export default function GoodsReceiptPage() {
     [currencyCode]
   );
 
-  if (!canView) {
+  if (status !== 'loading' && !canView) {
     return (
       <div className="flex w-full min-w-0 flex-col gap-5">
         <header className="border-b border-border pb-4">
@@ -745,7 +754,7 @@ export default function GoodsReceiptPage() {
         <DataTable
           columns={columns}
           data={entries}
-          loading={isFetching && entries.length === 0}
+          loading={receiptsAwaiting}
           emptyText="No receipts found."
           enableColumnDisplayOptions
           preferenceKey="stock-goods-receipt-table"

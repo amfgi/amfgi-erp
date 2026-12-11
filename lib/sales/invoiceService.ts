@@ -482,7 +482,7 @@ async function chosenReceivable(tx: Tx, companyId: string, customerId: string, r
 async function requireSalesAccount(tx: Tx, companyId: string) {
   const row = await accountForPosting(tx, companyId, 'sales');
   const problem = salesAccountProblem(postingFacts(row));
-  if (problem || !row) throw new SalesError(problem ?? 'The Sales account is missing on the chart. Add it before converting this invoice.');
+  if (problem || !row) throw new SalesError(problem ?? 'The Sales of Product Income account is missing on the chart. Add it before converting this invoice.');
   return row.id;
 }
 
@@ -631,6 +631,7 @@ export async function convertProforma(input: {
   const entryDate = parseUtcDate(input.date);
   assertNotAfterToday(input.date);
   try {
+    await ensureAccountingDefaults(prisma, input.companyId);
     await prisma.$transaction(async (tx) => {
       await lockInvoice(tx, input.companyId, input.id);
       const invoice = await tx.salesInvoice.findFirst({
@@ -715,6 +716,7 @@ export async function issueInvoice(input: ProformaInput & {
 
   const id = randomUUID();
   try {
+    await ensureAccountingDefaults(prisma, input.companyId);
     await prisma.$transaction(async (tx) => {
       const issued = directInvoiceIdentity();
       const posted = await postInvoiceBooks(tx, {

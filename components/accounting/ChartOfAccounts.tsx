@@ -132,17 +132,22 @@ export default function ChartOfAccounts() {
   const [reportLoading, setReportLoading] = useState(false);
 
   const load = useCallback(async () => {
-    const [typeRes, accountRes] = await Promise.all([
-      fetch('/api/accounting/account-types', { cache: 'no-store' }),
-      fetch('/api/accounting/accounts', { cache: 'no-store' }),
-    ]);
-    const typeJson = await readJson(typeRes);
-    const accountJson = await readJson(accountRes);
-    if (!typeRes.ok) toast.error(typeJson.error ?? 'Could not load account types');
-    else setTypes((typeJson.data as AccountTypeRow[]) ?? []);
-    if (!accountRes.ok) toast.error(accountJson.error ?? 'Could not load accounts');
-    else setAccounts((accountJson.data as AccountRow[]) ?? []);
-    setAccountsReady(true);
+    try {
+      const [typeRes, accountRes] = await Promise.all([
+        fetch('/api/accounting/account-types', { cache: 'no-store' }),
+        fetch('/api/accounting/accounts', { cache: 'no-store' }),
+      ]);
+      const typeJson = await readJson(typeRes);
+      const accountJson = await readJson(accountRes);
+      if (!typeRes.ok) toast.error(typeJson.error ?? 'Could not load account types');
+      else setTypes((typeJson.data as AccountTypeRow[]) ?? []);
+      if (!accountRes.ok) toast.error(accountJson.error ?? 'Could not load accounts');
+      else setAccounts((accountJson.data as AccountRow[]) ?? []);
+    } catch {
+      toast.error('Could not load accounts');
+    } finally {
+      setAccountsReady(true);
+    }
   }, []);
 
   useEffect(() => {
@@ -513,7 +518,11 @@ export default function ChartOfAccounts() {
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleRows.length === 0 ? (
+                  {!accountsReady ? (
+                    <tr>
+                      <td className="px-3 py-6 text-muted-foreground" colSpan={4}>Loading…</td>
+                    </tr>
+                  ) : visibleRows.length === 0 ? (
                     <tr>
                       <td className="px-3 py-6 text-muted-foreground" colSpan={4}>No accounts match.</td>
                     </tr>

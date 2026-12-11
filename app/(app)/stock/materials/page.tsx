@@ -17,6 +17,7 @@ import type { ContextMenuOption } from '@/components/ui/ContextMenu';
 import { useGlobalContextMenu } from '@/providers/ContextMenuProvider';
 import { DEFAULT_MATERIAL_LIST_SORT } from '@/lib/pagination/materialListSort';
 import { DEFAULT_LIST_PAGE_SIZE } from '@/lib/pagination/serverList';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import {
   useDeleteMaterialMutation,
   useDeactivateMaterialMutation,
@@ -92,7 +93,7 @@ export default function MaterialsPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const lowStockOnly = searchParams.get('stock') === 'low';
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_LIST_PAGE_SIZE);
   const [searchQuery, setSearchQuery] = useState('');
@@ -112,8 +113,16 @@ export default function MaterialsPage() {
     [deferredSearch, lowStockOnly, page, pageSize, sortDir, sortKey],
   );
 
-  const { data: pageData, isFetching } = useGetMaterialsPageQuery(listQueryArgs, {
+  const { data: pageData, isFetching, isLoading, isUninitialized, isError } = useGetMaterialsPageQuery(listQueryArgs, {
     refetchOnMountOrArgChange: 30,
+  });
+  const materialsAwaiting = isAwaitingFirstResult({
+    data: pageData,
+    isFetching,
+    isLoading,
+    isUninitialized,
+    isError,
+    sessionLoading: status === 'loading',
   });
   const materials = pageData?.items ?? [];
   const totalMaterials = pageData?.total ?? 0;
@@ -577,7 +586,9 @@ export default function MaterialsPage() {
         </div>
         <div className="flex shrink-0 flex-col gap-3 sm:items-end">
           <p className="text-xs tabular-nums text-muted-foreground sm:text-right">
-            {`${formatCount(totalMaterials)} ${lowStockOnly ? 'low stock' : 'active'} material${totalMaterials === 1 ? '' : 's'}`}
+            {materialsAwaiting
+              ? '…'
+              : `${formatCount(totalMaterials)} ${lowStockOnly ? 'low stock' : 'active'} material${totalMaterials === 1 ? '' : 's'}`}
           </p>
           <div className="flex flex-wrap gap-2 sm:justify-end">
             {canEdit ? (
@@ -621,7 +632,7 @@ export default function MaterialsPage() {
         <DataTable
           columns={columns}
           data={materials}
-          loading={isFetching && materials.length === 0}
+          loading={materialsAwaiting}
           emptyText="No materials found. Add your first material."
           enableColumnDisplayOptions
           preferenceKey="stock-materials-table"

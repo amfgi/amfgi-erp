@@ -15,17 +15,24 @@ type Row = {
 
 export default function AccountingReportsPage() {
   const [rows, setRows] = useState<Row[]>([]);
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void (async () => {
-        const res = await fetch('/api/accounting/reports/supplier-balances', { cache: 'no-store' });
-        const json = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          toast.error(json.error ?? 'Could not load supplier balances');
-          return;
+        try {
+          const res = await fetch('/api/accounting/reports/supplier-balances', { cache: 'no-store' });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            toast.error(json.error ?? 'Could not load supplier balances');
+            return;
+          }
+          setRows(json.data ?? []);
+        } catch {
+          toast.error('Could not load supplier balances');
+        } finally {
+          setReady(true);
         }
-        setRows(json.data ?? []);
       })();
     }, 0);
     return () => window.clearTimeout(timer);
@@ -51,7 +58,9 @@ export default function AccountingReportsPage() {
               </tr>
             </thead>
             <tbody>
-              {rows.length === 0 ? (
+              {!ready ? (
+                <tr><td className="px-3 py-4 text-muted-foreground" colSpan={2}>Loading…</td></tr>
+              ) : rows.length === 0 ? (
                 <tr><td className="px-3 py-4 text-muted-foreground" colSpan={2}>No supplier ledgers yet. A ledger opens when that supplier is billed.</td></tr>
               ) : rows.map((row) => (
                 <tr key={row.accountId} className="border-b border-border/70">

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
 import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
 import ResponsiveDialog from '@/components/ui/ResponsiveDialog';
@@ -46,7 +47,7 @@ function systemDateStamp(date = new Date()) {
 }
 
 export default function InventoryByWarehousePage() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
   const canView =
@@ -68,7 +69,7 @@ export default function InventoryByWarehousePage() {
     setPage(1);
   }, [deferredSearch, warehouseFilter, pageSize]);
 
-  const { data, isFetching, isError, refetch } = useGetInventoryByWarehousePageQuery(
+  const { data, isFetching, isLoading, isUninitialized, isError, refetch } = useGetInventoryByWarehousePageQuery(
     {
       limit: pageSize,
       offset: (page - 1) * pageSize,
@@ -78,6 +79,14 @@ export default function InventoryByWarehousePage() {
     { skip: !canView },
   );
 
+  const stocklistAwaiting = isAwaitingFirstResult({
+    data,
+    isFetching,
+    isLoading,
+    isUninitialized,
+    isError,
+    sessionLoading: status === 'loading',
+  });
   const warehouseColumns = data?.warehouseColumns ?? [];
   const rows = data?.rows ?? [];
   const totalRows = data?.total ?? 0;
@@ -153,7 +162,7 @@ export default function InventoryByWarehousePage() {
   const pageValue = roundMoney(tableLines.reduce((sum, line) => sum + line.value, 0));
   const columnCount = 5 + visibleWarehouses.length;
 
-  if (!canView) {
+  if (status !== 'loading' && !canView) {
     return (
       <div className="space-y-6">
         <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Inventory by warehouse</h1>
@@ -248,7 +257,7 @@ export default function InventoryByWarehousePage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {isFetching && tableLines.length === 0 ? (
+                  {stocklistAwaiting ? (
                     <tr>
                       <td
                         colSpan={columnCount}

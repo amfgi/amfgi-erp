@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils';
 import type { Column } from '@/components/ui/DataTable';
 import type { User } from '@/store/api/adminEndpoints/users';
 import { DEFAULT_LIST_PAGE_SIZE } from '@/lib/pagination/serverList';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import {
   useGetUsersPageQuery,
   useGetCompaniesQuery,
@@ -121,7 +122,7 @@ const formSelectClass =
   'flex-1 min-h-9 rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50';
 
 export default function AdminUsersPage() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const currentUserId = session?.user?.id;
   const [modal, setModal] = useState(false);
   const [editing, setEditing] = useState<User | null>(null);
@@ -134,7 +135,13 @@ export default function AdminUsersPage() {
   const [pageSize, setPageSize] = useState(DEFAULT_LIST_PAGE_SIZE);
   const deferredSearch = useDeferredValue(searchQuery);
 
-  const { data: usersPage, isLoading: usersLoading } = useGetUsersPageQuery(
+  const {
+    data: usersPage,
+    isLoading: usersLoading,
+    isFetching: usersFetching,
+    isUninitialized: usersUninitialized,
+    isError: usersError,
+  } = useGetUsersPageQuery(
     {
       limit: pageSize,
       offset: (page - 1) * pageSize,
@@ -151,18 +158,52 @@ export default function AdminUsersPage() {
   useEffect(() => {
     setPage(1);
   }, [deferredSearch, statusFilter, companyFilter, userTab, pageSize]);
-  const { data: companies = [], isLoading: companiesInitialLoading } = useGetCompaniesQuery(undefined, {
+  const {
+    data: companiesData,
+    isLoading: companiesInitialLoading,
+    isFetching: companiesFetching,
+    isUninitialized: companiesUninitialized,
+    isError: companiesError,
+  } = useGetCompaniesQuery(undefined, {
     refetchOnMountOrArgChange: 30,
   });
-  const { data: roles = [], isLoading: rolesInitialLoading } = useGetRolesQuery(undefined, {
+  const companies = companiesData ?? [];
+  const {
+    data: rolesData,
+    isLoading: rolesInitialLoading,
+    isFetching: rolesFetching,
+    isUninitialized: rolesUninitialized,
+    isError: rolesError,
+  } = useGetRolesQuery(undefined, {
     refetchOnMountOrArgChange: 30,
   });
+  const roles = rolesData ?? [];
   const [createUser] = useCreateUserMutation();
   const [updateUser] = useUpdateUserMutation();
   const [deleteUser] = useDeleteUserMutation();
-  /** `isFetching` would flip true on background refetch and swap the whole table for a skeleton — use first-load only. */
-  const dataTableLoading = usersLoading;
-  const filtersDisabled = (companiesInitialLoading && companies.length === 0) || (rolesInitialLoading && roles.length === 0);
+  const dataTableLoading = isAwaitingFirstResult({
+    data: usersPage,
+    isLoading: usersLoading,
+    isFetching: usersFetching,
+    isUninitialized: usersUninitialized,
+    isError: usersError,
+    sessionLoading: status === 'loading',
+  });
+  const filtersDisabled =
+    isAwaitingFirstResult({
+      data: companiesData,
+      isLoading: companiesInitialLoading,
+      isFetching: companiesFetching,
+      isUninitialized: companiesUninitialized,
+      isError: companiesError,
+    }) ||
+    isAwaitingFirstResult({
+      data: rolesData,
+      isLoading: rolesInitialLoading,
+      isFetching: rolesFetching,
+      isUninitialized: rolesUninitialized,
+      isError: rolesError,
+    });
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');

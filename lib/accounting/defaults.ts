@@ -1,9 +1,14 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import { AccountingError } from '@/lib/accounting/service';
+import { applyPostingAccountFold, postingParentsHaveDescendants } from '@/lib/accounting/foldPostingAccounts';
 import {
+  CHART_DEFAULTS_VERSION,
+  planChartBackfill,
   planChartSeed,
   POSTING_TYPE_KEYS,
   PROTECTED_ACCOUNT_KEYS,
+  type ChartBackfillAction,
   type ChartGroupKey,
   type ChartTypeKey,
   type SeedAction,
@@ -151,12 +156,43 @@ async function rememberKey(
   }
 }
 
+async function applyBackfill(db: Prisma.TransactionClient, companyId: string): Promise<void> {
+  const [groups, types, accounts] = await Promise.all([
+    db.ledgerStatementGroup.findMany({ where: { companyId }, select: { id: true, name: true, systemKey: true } }),
+    db.ledgerAccountType.findMany({ where: { companyId }, select: { id: true, name: true, systemKey: true, statementGroupId: true } }),
+    db.ledgerAccount.findMany({
+      where: { companyId },
+      select: { id: true, name: true, systemKey: true, accountTypeId: true },
+    }),
+  ]);
+  const actions = planChartBackfill({ groups, types, accounts });
+  for (const action of actions) {
+    try {
+      await applyBackfillAction(db, action);
+    } catch (error) {
+      if (!isUniqueConflict(error)) throw error;
+    }
+  }
+}
+
+async function applyBackfillAction(db: Prisma.TransactionClient, action: ChartBackfillAction): Promise<void> {
+  if (action.kind === 'rename-group') {
+    await db.ledgerStatementGroup.update({ where: { id: action.id }, data: { name: action.name } });
+  } else if (action.kind === 'rename-type') {
+    await db.ledgerAccountType.update({ where: { id: action.id }, data: { name: action.name } });
+  } else if (action.kind === 'rename-account') {
+    await db.ledgerAccount.update({ where: { id: action.id }, data: { name: action.name } });
+  } else {
+    await db.ledgerAccount.update({ where: { id: action.id }, data: { accountTypeId: action.accountTypeId } });
+  }
+}
+
 async function seedAccountingChart(db: Prisma.TransactionClient, companyId: string): Promise<void> {
   const version = await versionOf(db, companyId);
-  if (version >= 1 && await protectedChartReady(db, companyId)) return;
+  if (version >= CHART_DEFAULTS_VERSION && await protectedChartReady(db, companyId)) return;
   await db.$queryRaw`SELECT id FROM "Company" WHERE id = ${companyId} FOR UPDATE`;
   const lockedVersion = await versionOf(db, companyId);
-  if (lockedVersion >= 1 && await protectedChartReady(db, companyId)) return;
+  if (lockedVersion >= CHART_DEFAULTS_VERSION && await protectedChartReady(db, companyId)) return;
 
   const [groups, types, accounts] = await Promise.all([
     db.ledgerStatementGroup.findMany({
@@ -185,24 +221,41 @@ async function seedAccountingChart(db: Prisma.TransactionClient, companyId: stri
     groups,
     types,
     accounts,
-    scope: lockedVersion >= 1 ? 'protected' : 'all',
+    scope: lockedVersion >= CHART_DEFAULTS_VERSION ? 'protected' : 'all',
   });
   await applySeed(db, companyId, actions);
-  if (lockedVersion < 1) {
+  if (lockedVersion < CHART_DEFAULTS_VERSION) {
+    await applyBackfill(db, companyId);
     await db.company.update({
       where: { id: companyId },
-      data: { accountingDefaultsVersion: 1 },
+      data: { accountingDefaultsVersion: CHART_DEFAULTS_VERSION },
     });
   }
 }
 
-/** Fills the default chart once. Later calls only restore protected keys and never rewrite existing rows. */
-export async function ensureAccountingDefaults(db: Db, companyId: string): Promise<void> {
+async function postingChartReady(db: Db, companyId: string): Promise<boolean> {
   const version = await versionOf(db, companyId);
-  if (version >= 1 && await protectedChartReady(db, companyId)) return;
+  if (version < CHART_DEFAULTS_VERSION) return false;
+  if (!await protectedChartReady(db, companyId)) return false;
+  return !(await postingParentsHaveDescendants(db, companyId));
+}
+
+async function preparePostingChart(db: Prisma.TransactionClient, companyId: string): Promise<void> {
+  await db.$queryRaw`SELECT id FROM "Company" WHERE id = ${companyId} FOR UPDATE`;
+  await seedAccountingChart(db, companyId);
+  if (!(await postingParentsHaveDescendants(db, companyId))) return;
+  await applyPostingAccountFold(db, companyId);
+  if (await postingParentsHaveDescendants(db, companyId)) {
+    throw new AccountingError('Sales of Product Income or Cost of sales still has a subaccount. Move it before posting.');
+  }
+}
+
+/** Fills the default chart, then folds material subaccounts into the two shared posting accounts. */
+export async function ensureAccountingDefaults(db: Db, companyId: string): Promise<void> {
+  if (await postingChartReady(db, companyId)) return;
   if (isRootClient(db)) {
-    await db.$transaction((tx) => seedAccountingChart(tx, companyId));
+    await db.$transaction((tx) => preparePostingChart(tx, companyId));
     return;
   }
-  await seedAccountingChart(db, companyId);
+  await preparePostingChart(db, companyId);
 }

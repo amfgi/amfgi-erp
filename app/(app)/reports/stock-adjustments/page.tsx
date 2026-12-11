@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useSession } from 'next-auth/react';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Badge } from '@/components/ui/shadcn/badge';
@@ -92,13 +93,21 @@ function SummaryTile({
 }
 
 export default function StockAdjustmentsPage() {
-  const { data: session } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
   const canView = isSA || perms.includes('report.view');
 
-  const { data, isFetching, isError, refetch } = useGetStockAdjustmentsQuery(undefined, {
+  const { data, isFetching, isLoading, isUninitialized, isError, refetch } = useGetStockAdjustmentsQuery(undefined, {
     skip: !canView,
+  });
+  const reportAwaiting = isAwaitingFirstResult({
+    data,
+    isFetching,
+    isLoading,
+    isUninitialized,
+    isError,
+    sessionLoading: sessionStatus === 'loading',
   });
 
   const [search, setSearch] = useState('');
@@ -129,7 +138,7 @@ export default function StockAdjustmentsPage() {
     });
   }, [evidenceType, rows, search, status]);
 
-  if (!canView) {
+  if (sessionStatus !== 'loading' && !canView) {
     return (
       <div className="flex w-full min-w-0 flex-col gap-5">
         <Card>
@@ -237,7 +246,7 @@ export default function StockAdjustmentsPage() {
                 </tr>
               </thead>
               <tbody>
-                {isFetching && filteredRows.length === 0 ? (
+                {reportAwaiting ? (
                   <tr>
                     <td colSpan={12} className="px-4 py-10 text-center text-muted-foreground">
                       Loading…

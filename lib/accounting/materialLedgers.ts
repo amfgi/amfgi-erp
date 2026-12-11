@@ -1,14 +1,11 @@
-import { randomUUID } from 'crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
 import {
-  MATERIAL_LEDGER_BATCH,
   materialAccountProblem,
   materialChoiceConflict,
   materialParentProblem,
   planMaterialLeaves,
-  type MaterialLeafAction,
   type MaterialLedgerAccountSnapshot,
   type MaterialLedgerSide,
   type MaterialLinkSnapshot,
@@ -118,74 +115,13 @@ async function loadRows(db: Db, companyId: string) {
   };
 }
 
-function sideData(side: MaterialLedgerSide, accountId: string) {
-  return side === 'income' ? { incomeAccountId: accountId } : { cogsAccountId: accountId };
-}
-
-async function applyActions(db: Prisma.TransactionClient, companyId: string, actions: MaterialLeafAction[]) {
-  for (const action of actions) {
-    if (action.kind === 'insert') {
-      const id = randomUUID();
-      await db.ledgerAccount.create({
-        data: {
-          id,
-          companyId,
-          name: action.name,
-          parentId: action.parentId,
-          accountTypeId: action.accountTypeId,
-          isActive: true,
-        },
-      });
-      await db.material.update({
-        where: { id: action.materialId },
-        data: sideData(action.side, id),
-      });
-    } else {
-      await db.material.update({
-        where: { id: action.materialId },
-        data: sideData(action.side, action.accountId),
-      });
-    }
-  }
-}
-
-async function planBatch(db: Db, companyId: string, options?: { priorityMaterialIds?: string[]; limit?: number }) {
-  const loaded = await loadRows(db, companyId);
-  return planMaterialLeaves({
-    materials: loaded.materials,
-    accounts: loaded.accounts,
-    incomeParent: loaded.incomeParent,
-    costParent: loaded.costParent,
-    ownedAccountIds: loaded.ownedAccountIds,
-    priorityMaterialIds: options?.priorityMaterialIds,
-    limit: options?.limit ?? MATERIAL_LEDGER_BATCH,
-  });
-}
-
-async function writeLocked(
-  db: Prisma.TransactionClient,
-  companyId: string,
-  options?: { priorityMaterialIds?: string[]; limit?: number },
-) {
-  await db.$queryRaw`SELECT id FROM "Company" WHERE id = ${companyId} FOR UPDATE`;
-  const actions = await planBatch(db, companyId, options);
-  await applyActions(db, companyId, actions);
-  return actions.length;
-}
-
-/** Fills one batch of empty material links. Returns how many links were written. */
+/** Materials share Sales of Product Income and Cost of sales. This no longer inserts a ledger per material. */
 export async function writeMaterialLedgerBatch(
-  db: Db,
-  companyId: string,
-  options?: { priorityMaterialIds?: string[]; limit?: number },
+  _db: Db,
+  _companyId: string,
+  _options?: { priorityMaterialIds?: string[]; limit?: number },
 ): Promise<number> {
-  await ensureAccountingDefaults(db, companyId);
-  const preview = await planBatch(db, companyId, options);
-  if (preview.length === 0) return 0;
-  if (isRootClient(db)) {
-    return db.$transaction((tx) => writeLocked(tx, companyId, options));
-  }
-  return writeLocked(db, companyId, options);
+  return 0;
 }
 
 /** Used after import. Each batch commits on its own. */
@@ -245,49 +181,6 @@ export async function attachMaterialLedgerChoices(
   if (conflict) throw new AccountingError(conflict, 422);
   assertChoice('income', input.incomeAccountId, loaded);
   assertChoice('cost', input.cogsAccountId, loaded);
-
-  const needsWrite = input.incomeAccountId == null || input.cogsAccountId == null;
-  if (needsWrite) {
-    const material: MaterialLinkSnapshot = {
-      id: input.materialId,
-      name: input.materialName,
-      incomeAccountId: input.incomeAccountId,
-      cogsAccountId: input.cogsAccountId,
-    };
-    const preview = planMaterialLeaves({
-      materials: [material],
-      accounts: loaded.accounts,
-      incomeParent: loaded.incomeParent,
-      costParent: loaded.costParent,
-      ownedAccountIds: loaded.ownedAccountIds,
-      priorityMaterialIds: [input.materialId],
-      limit: 1,
-    });
-    if (preview.length > 0) {
-      await db.$queryRaw`SELECT id FROM "Company" WHERE id = ${input.companyId} FOR UPDATE`;
-      const fresh = await loadRows(db, input.companyId);
-      const row = await db.material.findFirst({
-        where: { id: input.materialId, companyId: input.companyId },
-        select: { name: true },
-      });
-      const lockedMaterial: MaterialLinkSnapshot = {
-        id: input.materialId,
-        name: row?.name ?? input.materialName,
-        incomeAccountId: input.incomeAccountId,
-        cogsAccountId: input.cogsAccountId,
-      };
-      const actions = planMaterialLeaves({
-        materials: [lockedMaterial],
-        accounts: fresh.accounts,
-        incomeParent: fresh.incomeParent,
-        costParent: fresh.costParent,
-        ownedAccountIds: fresh.ownedAccountIds,
-        priorityMaterialIds: [input.materialId],
-        limit: 1,
-      });
-      await applyActions(db, input.companyId, actions);
-    }
-  }
 
   if (input.incomeAccountId || input.cogsAccountId) {
     await db.material.update({
