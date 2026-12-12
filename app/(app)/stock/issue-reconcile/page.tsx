@@ -14,6 +14,7 @@ import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
 import Modal from '@/components/ui/Modal';
 import { DEFAULT_LIST_PAGE_SIZE, LIST_PAGE_SIZE_OPTIONS } from '@/lib/pagination/serverList';
 import { cn } from '@/lib/utils';
+import { formatDate, formatDateTime } from '@/lib/utils/formatters';
 import {
   useDeleteTransactionMutation,
   useGetNonStockReconcileDataQuery,
@@ -201,7 +202,7 @@ export default function IssueReconcilePage() {
             <tbody className="divide-y divide-border text-muted-foreground">
               {history.map((entry) => (
                 <tr key={entry.id} className="transition-colors hover:bg-muted/40">
-                  <td className="px-4 py-3">{new Date(entry.date).toLocaleDateString()}</td>
+                  <td className="px-4 py-3">{formatDate(entry.date)}</td>
                   <td className="px-4 py-3 font-medium text-foreground">{entry.materialName}</td>
                   <td className="px-4 py-3">
                     <div className="text-foreground">{entry.jobNumber}</div>
@@ -294,7 +295,7 @@ export default function IssueReconcilePage() {
         {viewEntry ? (
           <div className="space-y-3 text-sm text-muted-foreground">
             <div>
-              <span className="font-medium text-foreground">Date:</span> {new Date(viewEntry.date).toLocaleString()}
+              <span className="font-medium text-foreground">Date:</span> {formatDateTime(viewEntry.date)}
             </div>
             <div>
               <span className="font-medium text-foreground">Material:</span> {viewEntry.materialName}

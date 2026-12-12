@@ -2,11 +2,12 @@
 
 import { Badge } from '@/components/ui/Badge';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
+import { formatDateTime as formatCalendarDateTime } from '@/lib/utils/formatters';
 import { useGetReceiptCorrectionHistoryQuery } from '@/store/hooks';
 
 function formatDateTime(value: string | Date | null | undefined) {
   if (!value) return '—';
-  return new Date(value).toLocaleString();
+  return formatCalendarDateTime(value) || '—';
 }
 
 function statusVariant(status: string) {

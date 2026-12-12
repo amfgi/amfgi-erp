@@ -24,6 +24,8 @@ export interface ReceiptMaterial {
   displayUnitCost?: number;
   /** Quantity on the supplier invoice. Missing on older receipts, which were billed for the received quantity. */
   billQuantity?: number;
+  /** Purchase unit name typed on the receipt. */
+  displayUnit?: string;
 }
 
 export interface ReceiptEntry {

@@ -17,6 +17,7 @@ import SearchSelect from '@/components/ui/SearchSelect';
 import { deductFromBalanceFromRules, parseLeaveTypeRules } from '@/lib/hr/leaveTypeRules';
 import { resolveDefaultHrCompanyId, writeHrPreferredCompanyId } from '@/lib/hr/hrCompanyPreference';
 import { cn } from '@/lib/utils';
+import { formatDate } from '@/lib/utils/formatters';
 import { readApiJson } from '@/lib/utils/readApiResponse';
 
 type LeaveRow = {
@@ -96,7 +97,9 @@ function employeeName(employee: EmployeeOption | LeaveRow['employee']) {
 function formatDateRange(start: string, end: string) {
   const s = String(start).slice(0, 10);
   const e = String(end).slice(0, 10);
-  return s === e ? s : `${s} → ${e}`;
+  const left = formatDate(s) || s;
+  const right = formatDate(e) || e;
+  return s === e ? left : `${left} → ${right}`;
 }
 
 function leaveTypeDeductsBalance(type: LeaveTypeOption | undefined): boolean {

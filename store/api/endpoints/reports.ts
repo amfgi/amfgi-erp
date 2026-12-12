@@ -434,14 +434,15 @@ export const reportsApi = appApi.injectEndpoints({
 
     getInventoryByWarehousePage: builder.query<
       InventoryByWarehouseResponse & { total: number },
-      { limit: number; offset: number; search?: string; warehouseId?: string }
+      { limit: number; offset: number; search?: string; warehouseId?: string; asOf?: string }
     >({
-      query: ({ limit, offset, search, warehouseId }) => {
+      query: ({ limit, offset, search, warehouseId, asOf }) => {
         const params = new URLSearchParams();
         params.set('limit', String(limit));
         params.set('offset', String(offset));
         if (search?.trim()) params.set('search', search.trim());
         if (warehouseId && warehouseId !== 'all') params.set('warehouseId', warehouseId);
+        if (asOf) params.set('asOf', asOf);
         return `/reports/inventory-by-warehouse?${params.toString()}`;
       },
       transformResponse: (r: {

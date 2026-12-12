@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useBreadcrumbLabel } from '@/components/layout/BreadcrumbLabel';
 import toast from 'react-hot-toast';
+import { formatDateTime } from '@/lib/utils/formatters';
 import { Badge } from '@/components/ui/Badge';
 import SearchSelect from '@/components/ui/SearchSelect';
 import { Button } from '@/components/ui/shadcn/button';
@@ -314,7 +315,7 @@ export default function SupplierEditor({
                 <div>
                   <dt className="text-xs text-slate-500">externalSyncedAt</dt>
                   <dd className="mt-1 text-sm font-medium text-slate-900 dark:text-white">
-                    {supplier?.externalSyncedAt ? new Date(supplier.externalSyncedAt).toLocaleString() : 'Never'}
+                    {supplier?.externalSyncedAt ? formatDateTime(supplier.externalSyncedAt) : 'Never'}
                   </dd>
                 </div>
               </dl>

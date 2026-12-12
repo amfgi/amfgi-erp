@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/shadcn/badge';
 import { Button } from '@/components/ui/shadcn/button';
 import Spinner from '@/components/ui/Spinner';
 import { groupQuotationDocuments } from '@/lib/sales/quotationDocumentList';
+import { formatDateTime } from '@/lib/utils/formatters';
 import { driveStoredUrlToOpenUrl } from '@/lib/utils/googleDriveUrl';
 import { cn } from '@/lib/utils';
 import {
@@ -26,12 +27,7 @@ const INPUT_CLASS =
 const LABEL_CLASS = 'text-xs font-semibold uppercase tracking-wide text-muted-foreground';
 
 function formatDocumentTime(value: string) {
-  return new Date(value).toLocaleString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return formatDateTime(value);
 }
 
 function apiError(error: unknown): string {

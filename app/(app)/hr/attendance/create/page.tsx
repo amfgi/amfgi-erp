@@ -44,6 +44,7 @@ import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import Modal from '@/components/ui/Modal';
 import SearchSelect from '@/components/ui/SearchSelect';
 import { cn } from '@/lib/utils';
+import { formatWeekdayDate } from '@/lib/utils/formatters';
 import { Redo2, Undo2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -206,9 +207,7 @@ function todayYmd() {
 }
 
 function formatWorkDateLabel(ymd: string): string {
-  const d = new Date(`${ymd}T12:00:00`);
-  if (Number.isNaN(d.getTime())) return ymd;
-  return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  return formatWeekdayDate(ymd) || ymd;
 }
 
 function cloneDraftRows(rows: AttendanceDraftRow[]): AttendanceDraftRow[] {

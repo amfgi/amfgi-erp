@@ -19,6 +19,32 @@ export interface PriceLog {
   billId?: string;
   notes?: string;
   timestamp: Date;
+  enteredPrice?: number | string | null;
+  enteredUnit?: string | null;
+}
+
+export interface SupplierLogSupply {
+  receiptNumber: string;
+  warehouseName: string | null;
+  receivedDate: string;
+  quantity: number;
+  price: number;
+  totalCost: number;
+  unit: string | null;
+}
+
+export interface SupplierLogSupplier {
+  supplierId: string | null;
+  supplierName: string;
+  lastSuppliedAt: string;
+  lastPrice: number;
+  lastQuantity: number;
+  lastUnit: string | null;
+  supplies: SupplierLogSupply[];
+}
+
+export interface MaterialSupplierLog {
+  suppliers: SupplierLogSupplier[];
 }
 
 export const materialLogsApi = appApi.injectEndpoints({
@@ -39,6 +65,13 @@ export const materialLogsApi = appApi.injectEndpoints({
         result
           ? [{ type: 'PriceLog', id: materialId }]
           : [{ type: 'PriceLog', id: materialId }],
+    }),
+
+    getMaterialSupplierLog: builder.query<MaterialSupplierLog, string>({
+      query: (materialId) => `/materials/${encodeURIComponent(materialId)}/supplier-log`,
+      transformResponse: (r: { data?: { suppliers?: SupplierLogSupplier[] } }) => ({
+        suppliers: r.data?.suppliers ?? [],
+      }),
     }),
 
     createMaterialLog: builder.mutation<MaterialLog, any>({
@@ -67,6 +100,7 @@ export const materialLogsApi = appApi.injectEndpoints({
 export const {
   useGetMaterialLogsQuery,
   useGetPriceLogsQuery,
+  useGetMaterialSupplierLogQuery,
   useCreateMaterialLogMutation,
   useCreatePriceLogMutation,
 } = materialLogsApi;

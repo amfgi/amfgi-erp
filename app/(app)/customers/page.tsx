@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
+import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/shadcn/alert';
 import { Badge } from '@/components/ui/shadcn/badge';
@@ -56,9 +57,7 @@ function matchesText(value: string | null | undefined, query: string) {
 
 function formatDate(value: string | Date | null | undefined) {
   if (!value) return 'Not set';
-  const parsed = typeof value === 'string' ? new Date(value) : value;
-  if (Number.isNaN(parsed.getTime())) return 'Not set';
-  return parsed.toLocaleDateString();
+  return formatCalendarDate(value) || 'Not set';
 }
 
 function compactNumber(value: number) {

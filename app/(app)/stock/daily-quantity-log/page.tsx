@@ -11,6 +11,7 @@ import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
 import Modal from '@/components/ui/Modal';
 import Spinner from '@/components/ui/Spinner';
 import { cn } from '@/lib/utils';
+import { formatDateTime, formatWeekdayDate } from '@/lib/utils/formatters';
 import { DEFAULT_LIST_PAGE_SIZE, LIST_PAGE_SIZE_OPTIONS } from '@/lib/pagination/serverList';
 import { useGetDailyQuantityLogPendingPageQuery } from '@/store/hooks';
 
@@ -30,16 +31,12 @@ function todayYmd() {
 }
 
 function formatLongDate(ymd: string) {
-  const d = new Date(`${ymd}T12:00:00.000Z`);
-  if (Number.isNaN(d.getTime())) return ymd;
-  return d.toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
+  return formatWeekdayDate(ymd) || ymd;
 }
 
 function formatRelative(value: string | Date | null) {
   if (!value) return '';
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  return formatDateTime(value);
 }
 
 export default function DailyQuantityLogLandingPage() {

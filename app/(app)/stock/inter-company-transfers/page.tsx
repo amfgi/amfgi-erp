@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/shadcn/input';
 import DataTable from '@/components/ui/DataTable';
 import type { Column } from '@/components/ui/DataTable';
 import { cn } from '@/lib/utils';
+import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
 import { DEFAULT_LIST_PAGE_SIZE } from '@/lib/pagination/serverList';
 import {
   useGetTransferLedgerPageQuery,
@@ -26,7 +27,7 @@ function formatQty(value: number) {
 }
 
 function formatDate(value: string | Date) {
-  return new Date(value).toLocaleDateString();
+  return formatCalendarDate(value);
 }
 
 export default function InterCompanyTransfersPage() {

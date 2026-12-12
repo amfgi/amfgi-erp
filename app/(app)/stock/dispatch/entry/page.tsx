@@ -11,6 +11,7 @@ import DispatchLineGrid from '@/components/stock/DispatchLineGrid';
 import { documentDateProblem, dubaiTomorrowYmd, THROUGH_TOMORROW_MESSAGE } from '@/lib/documents/documentDateLimit';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
 import { cn } from '@/lib/utils';
+import { formatDateTime } from '@/lib/utils/formatters';
 import toast from 'react-hot-toast';
 import {
   useGetMaterialsQuery,
@@ -213,7 +214,7 @@ function stripOverrideReason(notesText: string) {
 
 function formatDispatchRevisionTime(iso: string) {
   try {
-    return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    return formatDateTime(iso);
   } catch {
     return iso;
   }

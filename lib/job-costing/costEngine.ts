@@ -282,7 +282,7 @@ export async function calculateJobCostEngine(params: {
         materialId: { in: materialIds.length > 0 ? materialIds : ['__none__'] },
         timestamp: { lte: postingDate },
       },
-      orderBy: [{ materialId: 'asc' }, { timestamp: 'desc' }],
+      orderBy: [{ materialId: 'asc' }, { timestamp: 'desc' }, { id: 'desc' }],
       select: {
         materialId: true,
         currentPrice: true,

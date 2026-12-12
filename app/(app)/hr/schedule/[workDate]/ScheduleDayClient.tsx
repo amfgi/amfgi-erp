@@ -33,6 +33,7 @@ import TimeEntryInput from '@/components/hr/TimeEntryInput';
 import Modal from '@/components/ui/Modal';
 import SearchSelect from '@/components/ui/SearchSelect';
 import { cn } from '@/lib/utils';
+import { formatDate, formatWeekdayDate } from '@/lib/utils/formatters';
 import { startScheduleDragPreview } from '@/lib/hr/schedulePointerDragPreview';
 import {
   computeTeamColumnShift,
@@ -1465,18 +1466,7 @@ export default function HrScheduleDayPage() {
     }
     return { label: 'Draft', className: 'border-sky-600/40 bg-sky-500/15 text-sky-950 dark:text-sky-100' };
   })();
-  const workDateLabel = useMemo(() => {
-    try {
-      return new Date(`${workDate}T00:00:00`).toLocaleDateString('en-GB', {
-        weekday: 'short',
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-      });
-    } catch {
-      return workDate;
-    }
-  }, [workDate]);
+  const workDateLabel = useMemo(() => formatWeekdayDate(workDate) || workDate, [workDate]);
 
   const recentTemplateSchedules = useMemo(
     () =>
@@ -4293,11 +4283,7 @@ export default function HrScheduleDayPage() {
       schedule: {
         title: 'Daily Work Schedule',
         workDate,
-        workDateLabel: new Date(`${workDate}T00:00:00`).toLocaleDateString('en-GB', {
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric',
-        }),
+        workDateLabel: formatDate(workDate) || workDate,
         status: status || 'DRAFT',
         groupCount: drafts.length,
         assignedWorkerCount: scheduleSummary.workers,
@@ -4456,11 +4442,7 @@ export default function HrScheduleDayPage() {
         driverName: row.guestDriverName || (row.driverEmployeeId ? empName(row.driverEmployeeId) : ''),
         tripOrder: row.routeText,
       })),
-      today: new Date().toLocaleDateString('en-GB', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-      }),
+      today: formatDate(new Date()),
     };
   };
 

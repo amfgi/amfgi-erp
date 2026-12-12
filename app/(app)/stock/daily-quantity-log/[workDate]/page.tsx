@@ -12,6 +12,7 @@ import { Card, CardContent } from '@/components/ui/shadcn/card';
 import SearchSelect from '@/components/ui/SearchSelect';
 import Spinner from '@/components/ui/Spinner';
 import { cn } from '@/lib/utils';
+import { formatWeekdayDate } from '@/lib/utils/formatters';
 import {
   useAddJobItemProgressEntryMutation,
   useAddJobTrackingItemMutation,
@@ -629,12 +630,7 @@ export default function DailyQuantityLogEntryPage() {
     );
   }
 
-  const displayDate = new Date(`${workDateParam}T12:00:00.000Z`).toLocaleDateString(undefined, {
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  });
+  const displayDate = formatWeekdayDate(workDateParam, 'long') || workDateParam;
 
   const totalChangeCount = draftedAcrossAll + editChangeCount;
   const invalidQuantityCount = invalidDraftCount + invalidEditCount;

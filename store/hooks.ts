@@ -372,8 +372,10 @@ export {
 export {
   useGetMaterialLogsQuery,
   useGetPriceLogsQuery,
+  useGetMaterialSupplierLogQuery,
   useCreateMaterialLogMutation,
   useCreatePriceLogMutation,
+  type SupplierLogSupplier,
 } from './api/endpoints/materialLogs';
 
 export {

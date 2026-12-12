@@ -66,6 +66,7 @@ import {
 import { tenureLabel } from '@/lib/hr/employeeTenure';
 import { useGlobalContextMenu } from '@/providers/ContextMenuProvider';
 import { cn } from '@/lib/utils';
+import { formatDateTime } from '@/lib/utils/formatters';
 import { driveStoredUrlToOpenUrl } from '@/lib/utils/googleDriveUrl';
 import toast from 'react-hot-toast';
 
@@ -2144,11 +2145,11 @@ export function EmployeeProfileView({ employeeId }: { employeeId: string }) {
             <dl className="mt-4 space-y-3 text-sm">
               <div>
                 <dt className="text-slate-500">Created</dt>
-                <dd className="font-mono text-xs text-slate-300">{new Date(emp.createdAt).toLocaleString()}</dd>
+                <dd className="font-mono text-xs text-slate-300">{formatDateTime(emp.createdAt)}</dd>
               </div>
               <div>
                 <dt className="text-slate-500">Last updated</dt>
-                <dd className="font-mono text-xs text-slate-300">{new Date(emp.updatedAt).toLocaleString()}</dd>
+                <dd className="font-mono text-xs text-slate-300">{formatDateTime(emp.updatedAt)}</dd>
               </div>
               <div>
                 <dt className="text-slate-500">Documents on file</dt>

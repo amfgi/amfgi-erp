@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
+import { formatDate as formatCalendarDate, formatDateTime as formatCalendarDateTime } from '@/lib/utils/formatters';
 
 import Modal from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/shadcn/badge';
@@ -93,30 +94,12 @@ function formatMoney(value: number | null | undefined) {
 
 function formatDate(ymd: string | null | undefined) {
   if (!ymd) return '—';
-  try {
-    return new Date(`${ymd}T00:00:00`).toLocaleDateString('en-GB', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-    });
-  } catch {
-    return ymd;
-  }
+  return formatCalendarDate(ymd) || ymd;
 }
 
 function formatDateTime(iso: string | null | undefined) {
   if (!iso) return '—';
-  try {
-    return new Date(iso).toLocaleString('en-GB', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return iso;
-  }
+  return formatCalendarDateTime(iso) || iso;
 }
 
 function formatDelta(delta: number | null) {

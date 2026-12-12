@@ -8,6 +8,7 @@ import toast from 'react-hot-toast';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import { cn } from '@/lib/utils';
+import { formatDate, formatDateTime } from '@/lib/utils/formatters';
 import Modal from '@/components/ui/Modal';
 import SearchSelect from '@/components/ui/SearchSelect';
 import Spinner from '@/components/ui/Spinner';
@@ -330,13 +331,13 @@ function JobExecutionScheduleEditor({
           <div>
             <span className="block font-medium text-muted-foreground">Planned start</span>
             <span className="mt-1 block text-sm font-semibold text-foreground">
-              {job?.startDate ? new Date(job.startDate).toLocaleDateString() : '—'}
+              {job?.startDate ? formatDate(job.startDate) : '—'}
             </span>
           </div>
           <div>
             <span className="block font-medium text-muted-foreground">Planned end</span>
             <span className="mt-1 block text-sm font-semibold text-foreground">
-              {job?.endDate ? new Date(job.endDate).toLocaleDateString() : '—'}
+              {job?.endDate ? formatDate(job.endDate) : '—'}
             </span>
           </div>
         </div>
@@ -2027,7 +2028,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
   };
 
   const removeProgressEntry = async (entry: JobProgressEntryListRow | JobItemProgressEntry) => {
-    if (!window.confirm(`Delete tracked progress entry from ${new Date(entry.entryDate).toLocaleDateString()}?`)) return;
+    if (!window.confirm(`Delete tracked progress entry from ${formatDate(entry.entryDate)}?`)) return;
     try {
       await deleteProgressEntry({
         jobId,
@@ -2371,8 +2372,8 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
         {activeTab === 'overview' && selectedSnapshotData ? (
           <div className="mt-4 rounded-2xl border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm text-cyan-900 dark:border-cyan-500/20 dark:bg-cyan-500/10 dark:text-cyan-100">
             Viewing saved cost version {selectedSnapshotData.snapshot.versionNumber} from{' '}
-            {new Date(selectedSnapshotData.snapshot.createdAt).toLocaleString()} using posting date{' '}
-            {new Date(selectedSnapshotData.snapshot.postingDate).toLocaleDateString()}.
+            {formatDateTime(selectedSnapshotData.snapshot.createdAt)} using posting date{' '}
+            {formatDate(selectedSnapshotData.snapshot.postingDate)}.
             <button
               type="button"
               onClick={() => setSelectedSnapshotId(null)}
@@ -2385,7 +2386,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
 
         {activeTab === 'snapshots' && !selectedSnapshotData ? (
           <div className="mt-4 rounded-2xl border border-border bg-muted/40 px-4 py-3 text-sm text-muted-foreground dark:border-border dark:bg-muted/30">
-            Live calculation uses posting date {new Date(activePostingDate).toLocaleDateString()}. Save a cost version to freeze this price basis and compare it later.
+            Live calculation uses posting date {formatDate(activePostingDate)}. Save a cost version to freeze this price basis and compare it later.
           </div>
         ) : null}
 
@@ -2397,7 +2398,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                   Execution baseline: version {comparisonBaseline.snapshot.versionNumber}
                 </p>
                 <p className="mt-1 text-xs text-emerald-800 dark:text-emerald-200">
-                  Approved baseline posting date {new Date(comparisonBaseline.snapshot.postingDate).toLocaleDateString()}.
+                  Approved baseline posting date {formatDate(comparisonBaseline.snapshot.postingDate)}.
                   Use this to compare what was approved for execution vs what the live costing says now.
                 </p>
               </div>
@@ -2515,7 +2516,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                     </span>
                   </p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Posting date {new Date(snapshot.postingDate).toLocaleDateString()} · saved {new Date(snapshot.createdAt).toLocaleString()}
+                    Posting date {formatDate(snapshot.postingDate)} · saved {formatDateTime(snapshot.createdAt)}
                   </p>
                   <div className="mt-2 flex flex-wrap gap-2">
                     <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] ${
@@ -2529,7 +2530,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                     </span>
                     {snapshot.approvedAt ? (
                       <span className="text-[11px] text-muted-foreground">
-                        approved {new Date(snapshot.approvedAt).toLocaleString()}
+                        approved {formatDateTime(snapshot.approvedAt)}
                       </span>
                     ) : null}
                   </div>
@@ -3178,7 +3179,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                     <tbody>
                       {jobProgressEntries.map((entry) => (
                         <tr key={entry.id} className="border-t border-border dark:border-border">
-                          <td className="px-3 py-2.5 text-foreground">{new Date(entry.entryDate).toLocaleDateString()}</td>
+                          <td className="px-3 py-2.5 text-foreground">{formatDate(entry.entryDate)}</td>
                           <td className="px-3 py-2.5 font-medium text-foreground">{entry.jobItemName}</td>
                           <td className="px-3 py-2.5 text-foreground">{entry.trackerLabel}</td>
                           <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(entry.quantity)}</td>
