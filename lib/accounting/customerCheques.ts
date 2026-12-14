@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 
+import { chequeDocumentLabel, voidBatchDecision } from '@/lib/accounting/batchPayment';
 import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
 import {
   chequeBankProblem,
@@ -178,7 +179,8 @@ export async function clearCustomerCheque(
   if (clearedOn < cheque.chequeDate) throw new AccountingError('The statement date cannot be before the cheque date.');
   await ensureAccountingDefaults(tx, input.companyId);
   const clearing = await clearingAccount(tx, input.companyId);
-  const memo = `Cheque ${cheque.chequeNumber} · ${cheque.invoice.invoiceNumber}`;
+  const documentNumber = await customerChequeDocuments(tx, input.companyId, cheque.receiptId, cheque.invoice.invoiceNumber);
+  const memo = `Cheque ${cheque.chequeNumber} · ${documentNumber}`;
   const amount = filsToDecimalString(toFils(decimalToNumberOrZero(cheque.amount)));
   const journalId = await insertSavedJournalTx(tx, {
     companyId: input.companyId,
@@ -194,6 +196,111 @@ export async function clearCustomerCheque(
     where: { id: cheque.id },
     data: { status: 'CLEARED', clearedOn, clearJournalEntryId: journalId },
   });
+}
+
+async function customerChequeDocuments(tx: Reader, companyId: string, receiptId: string | null, fallback: string) {
+  if (!receiptId) return fallback;
+  const receipt = await tx.salesInvoiceReceipt.findFirst({
+    where: { id: receiptId, companyId },
+    select: { batchKey: true },
+  });
+  if (!receipt?.batchKey) return fallback;
+  const slices = await tx.salesInvoiceReceipt.findMany({
+    where: { companyId, batchKey: receipt.batchKey },
+    select: { invoice: { select: { invoiceNumber: true } } },
+  });
+  return chequeDocumentLabel(slices.map((slice) => slice.invoice.invoiceNumber)) || fallback;
+}
+
+async function reverseJournalOnce(
+  tx: Tx,
+  input: { companyId: string; userId: string | null; sourceId: string; idempotencyKey: string; entryDate: Date },
+) {
+  const existing = await tx.journalEntry.findFirst({
+    where: { companyId: input.companyId, idempotencyKey: input.idempotencyKey },
+    select: { id: true },
+  });
+  if (existing) return existing.id;
+  const source = await tx.journalEntry.findFirst({
+    where: { id: input.sourceId, companyId: input.companyId },
+    select: { reversedById: true },
+  });
+  if (!source) throw new AccountingError('Journal entry not found.', 404);
+  if (source.reversedById) return source.reversedById;
+  return insertSavedReversalTx(tx, input);
+}
+
+/** Cheque first, then every invoice in the batch. Cash never comes through here. */
+export async function closeCustomerChequeBatch(
+  tx: Tx,
+  input: {
+    companyId: string;
+    userId: string | null;
+    batchKey: string;
+    entryDate: Date;
+    mode: 'VOID' | 'BOUNCED';
+  },
+): Promise<boolean> {
+  const batchKey = input.batchKey.trim();
+  if (!batchKey) return false;
+  const owner = await tx.salesInvoiceReceipt.findFirst({
+    where: { companyId: input.companyId, batchKey, cheque: { isNot: null } },
+    select: { cheque: { select: { id: true } } },
+  });
+  if (!owner?.cheque) return false;
+  await tx.$queryRaw`SELECT id FROM "CustomerCheque" WHERE id = ${owner.cheque.id} AND "companyId" = ${input.companyId} FOR UPDATE`;
+  const cheque = await tx.customerCheque.findFirst({
+    where: { id: owner.cheque.id, companyId: input.companyId },
+    select: { id: true, status: true },
+  });
+  if (!cheque) return false;
+  const slices = await tx.salesInvoiceReceipt.findMany({
+    where: { companyId: input.companyId, batchKey },
+    select: { id: true, invoiceId: true, journalEntryId: true, voidedAt: true },
+    orderBy: { invoiceId: 'asc' },
+  });
+  const live = slices.filter((slice) => !slice.voidedAt);
+  const decision = voidBatchDecision({
+    method: 'CHEQUE',
+    chequeStatus: cheque.status,
+    liveSliceCount: live.length,
+  });
+  if (decision === 'refuse') throw new AccountingError('A cleared cheque cannot be voided here.');
+  if (decision === 'single') return true;
+  const invoiceIds = [...new Set(slices.map((slice) => slice.invoiceId))].sort();
+  for (const invoiceId of invoiceIds) {
+    await lockInvoiceRow(tx, input.companyId, invoiceId);
+  }
+  let firstReversal: string | null = null;
+  if (decision === 'reverse-all') {
+    for (const slice of [...live].sort((a, b) => a.invoiceId.localeCompare(b.invoiceId))) {
+      const reversalId = await reverseJournalOnce(tx, {
+        companyId: input.companyId,
+        userId: input.userId,
+        sourceId: slice.journalEntryId,
+        idempotencyKey: `sales-invoice-receipt-void:${slice.id}`,
+        entryDate: input.entryDate,
+      });
+      firstReversal ??= reversalId;
+      await tx.salesInvoiceReceipt.update({
+        where: { id: slice.id },
+        data: { voidedAt: new Date(), voidJournalEntryId: reversalId },
+      });
+    }
+  }
+  if (cheque.status === 'PENDING') {
+    await tx.customerCheque.update({
+      where: { id: cheque.id },
+      data: input.mode === 'BOUNCED'
+        ? {
+            status: 'BOUNCED',
+            bouncedOn: input.entryDate,
+            ...(firstReversal ? { bounceJournalEntryId: firstReversal } : {}),
+          }
+        : { status: 'VOID' },
+    });
+  }
+  return true;
 }
 
 async function lockInvoiceRow(tx: Tx, companyId: string, invoiceId: string) {
@@ -212,7 +319,6 @@ export async function bounceCustomerCheque(
     select: { id: true, invoiceId: true },
   });
   if (!cheque) throw new AccountingError('Cheque not found.', 404);
-  await lockInvoiceRow(tx, input.companyId, cheque.invoiceId);
   await tx.$queryRaw`SELECT id FROM "CustomerCheque" WHERE id = ${cheque.id} AND "companyId" = ${input.companyId} FOR UPDATE`;
   const current = await tx.customerCheque.findFirst({
     where: { id: cheque.id, companyId: input.companyId },
@@ -221,6 +327,17 @@ export async function bounceCustomerCheque(
   if (!current || current.status !== 'PENDING') throw new AccountingError('Only a pending cheque can be marked bounced.');
   const bouncedOn = parseIsoDate(input.bouncedOn);
   if (bouncedOn < current.chequeDate) throw new AccountingError('The date cannot be before the cheque date.');
+  if (current.receipt?.batchKey && current.receipt.method === 'CHEQUE') {
+    await closeCustomerChequeBatch(tx, {
+      companyId: input.companyId,
+      userId: input.userId,
+      batchKey: current.receipt.batchKey,
+      entryDate: bouncedOn,
+      mode: 'BOUNCED',
+    });
+    return;
+  }
+  await lockInvoiceRow(tx, input.companyId, cheque.invoiceId);
   if (current.receiptId) {
     if (!current.receipt || current.receipt.voidedAt) throw new AccountingError('This payment is already void.');
     const reversalId = await insertSavedReversalTx(tx, {
@@ -290,6 +407,22 @@ export async function listCustomerCheques(db: Reader, companyId: string): Promis
     },
     orderBy: [{ chequeDate: 'desc' }, { createdAt: 'desc' }],
   });
+  const keys = [...new Set(rows.flatMap((row) => (row.receipt?.batchKey ? [row.receipt.batchKey] : [])))];
+  const labels = new Map<string, string>();
+  if (keys.length > 0) {
+    const slices = await db.salesInvoiceReceipt.findMany({
+      where: { companyId, batchKey: { in: keys } },
+      select: { batchKey: true, invoice: { select: { invoiceNumber: true } } },
+    });
+    const grouped = new Map<string, string[]>();
+    for (const slice of slices) {
+      if (!slice.batchKey) continue;
+      const list = grouped.get(slice.batchKey) ?? [];
+      list.push(slice.invoice.invoiceNumber);
+      grouped.set(slice.batchKey, list);
+    }
+    for (const [key, numbers] of grouped) labels.set(key, chequeDocumentLabel(numbers));
+  }
   return rows.map((row) => ({
     id: row.id,
     type: 'RECEIVABLE' as const,
@@ -302,7 +435,9 @@ export async function listCustomerCheques(db: Reader, companyId: string): Promis
     issuedAt: row.createdAt.toISOString(),
     chequeNumber: row.chequeNumber,
     partyName: row.invoice.customer.name,
-    documentNumber: row.invoice.invoiceNumber,
+    documentNumber: row.receipt?.batchKey
+      ? (labels.get(row.receipt.batchKey) ?? row.invoice.invoiceNumber)
+      : row.invoice.invoiceNumber,
     bankAccountId: row.bankAccountId,
     bankName: row.bankAccount.name,
     amountFils: toFils(decimalToNumberOrZero(row.amount)),

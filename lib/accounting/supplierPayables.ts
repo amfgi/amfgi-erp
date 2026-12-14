@@ -1,6 +1,19 @@
 import { randomUUID } from 'crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 
+import {
+  BatchPaymentError,
+  assertDocumentsOpen,
+  assertOneParty,
+  batchReplay,
+  chequeDocumentLabel,
+  dedupeDocumentIds,
+  requireBatchKey,
+  sumFils,
+  supplierDocumentSteps,
+  supplierSliceJournal,
+  voidBatchDecision,
+} from '@/lib/accounting/batchPayment';
 import { rememberPaymentAccount } from '@/lib/accounting/paymentAccountMemory';
 import { insertSavedJournalTx, insertSavedReversalTx, AccountingError } from '@/lib/accounting/service';
 import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
@@ -634,6 +647,289 @@ export async function paySupplierBill(
   return { paymentId };
 }
 
+async function lockReceiptBatches(tx: Tx, companyId: string, receiptNumber: string) {
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM "StockBatch"
+    WHERE "companyId" = ${companyId} AND "receiptNumber" = ${receiptNumber}
+    ORDER BY id
+    FOR UPDATE
+  `;
+  if (rows.length === 0) throw new AccountingError('Receipt not found.', 404);
+}
+
+function asBatchError(error: unknown): never {
+  if (error instanceof BatchPaymentError) throw new AccountingError(error.message, error.status);
+  throw error;
+}
+
+export async function paySupplierBills(
+  tx: Tx,
+  input: {
+    companyId: string;
+    userId: string | null;
+    receiptNumbers: string[];
+    batchKey: string;
+    method: 'CASH' | 'CHEQUE';
+    paymentDate: string;
+    cashAccountId?: string | null;
+    bankAccountId?: string | null;
+    chequeNumber?: string | null;
+    chequeDate?: string | null;
+  },
+): Promise<void> {
+  let batchKey = '';
+  let receiptNumbers: string[] = [];
+  try {
+    batchKey = requireBatchKey(input.batchKey);
+    receiptNumbers = dedupeDocumentIds(input.receiptNumbers);
+  } catch (error) {
+    asBatchError(error);
+  }
+  const laterDay = documentDateProblem(input.paymentDate, dubaiTodayYmd(), EARLIER_OR_TODAY_MESSAGE);
+  if (laterDay) throw new AccountingError(laterDay);
+  const paymentDate = parseIsoDate(input.paymentDate);
+  await ensureAccountingDefaults(tx, input.companyId);
+  for (const receiptNumber of receiptNumbers) {
+    await lockReceiptBatches(tx, input.companyId, receiptNumber);
+    const batches = await loadReceiptBatches(tx, input.companyId, receiptNumber);
+    if (batches.some((batch) => parseReceiptCancellationMetadata(batch.notes).isCancelled)) {
+      throw new AccountingError('A cancelled receipt cannot be billed.');
+    }
+    let bill = await activeBill(tx, input.companyId, receiptNumber);
+    const steps = supplierDocumentSteps(Boolean(bill));
+    if (steps.includes('bill')) {
+      const figures = figuresFromBatches(batches);
+      if (!figures || figures.totalFils <= 0) throw new AccountingError('This receipt has nothing to pay.');
+      await postBillFromFigures(tx, {
+        companyId: input.companyId,
+        userId: input.userId,
+        receiptNumber,
+        figures,
+      });
+      bill = await activeBill(tx, input.companyId, receiptNumber);
+    }
+    if (!bill) throw new AccountingError('This receipt has nothing to pay.');
+  }
+  const bills = await tx.supplierBill.findMany({
+    where: { companyId: input.companyId, receiptNumber: { in: receiptNumbers }, voidedAt: null },
+    select: { id: true, receiptNumber: true },
+  });
+  if (bills.length !== receiptNumbers.length) throw new AccountingError('This receipt has nothing to pay.');
+  const billIds = bills.map((bill) => bill.id).sort();
+  for (const billId of billIds) {
+    await tx.$queryRaw`SELECT id FROM "SupplierBill" WHERE id = ${billId} AND "companyId" = ${input.companyId} FOR UPDATE`;
+  }
+  const stored = await tx.supplierPayment.findMany({
+    where: { companyId: input.companyId, batchKey },
+    select: { bill: { select: { receiptNumber: true } } },
+  });
+  try {
+    if (batchReplay(stored.length > 0 ? stored.map((row) => row.bill.receiptNumber) : null, receiptNumbers) === 'replay') return;
+  } catch (error) {
+    asBatchError(error);
+  }
+  const opened: Array<{
+    billId: string;
+    receiptNumber: string;
+    supplierId: string;
+    payableAccountId: string;
+    openFils: number;
+    memo: string;
+    partyName: string | null;
+  }> = [];
+  for (const bill of bills) {
+    const fresh = await tx.supplierBill.findFirst({
+      where: { id: bill.id, companyId: input.companyId },
+      include: { payments: true, supplier: { select: { name: true } } },
+    });
+    if (!fresh || fresh.voidedAt) throw new AccountingError('This bill is not open.');
+    if (paymentDate < fresh.billDate) throw new AccountingError('The payment date cannot be before the bill date.');
+    const open = toFils(decimalToNumberOrZero(fresh.total)) - paidFils(fresh.payments);
+    if (open <= 0) throw new AccountingError('One of these documents is no longer open.');
+    opened.push({
+      billId: fresh.id,
+      receiptNumber: fresh.receiptNumber,
+      supplierId: fresh.supplierId,
+      payableAccountId: fresh.payableAccountId,
+      openFils: open,
+      memo: [fresh.receiptNumber, fresh.supplierInvoiceNumber].filter(Boolean).join(' · '),
+      partyName: fresh.supplier.name,
+    });
+  }
+  try {
+    assertDocumentsOpen(opened.map((row) => row.openFils));
+    assertOneParty(opened.map((row) => row.supplierId), 'supplier');
+  } catch (error) {
+    asBatchError(error);
+  }
+  opened.sort((a, b) => a.billId.localeCompare(b.billId));
+  let creditAccountId = '';
+  let bankAccountId = '';
+  let chequeNumber = '';
+  let chequeDate: Date | null = null;
+  if (input.method === 'CASH') {
+    const cashId = input.cashAccountId?.trim() ?? '';
+    if (!cashId) throw new AccountingError('Choose the account the money leaves.');
+    for (const row of opened) {
+      const cash = await assertCashAccount(tx, input.companyId, cashId, row.payableAccountId);
+      creditAccountId = cash.id;
+    }
+  } else {
+    bankAccountId = input.bankAccountId?.trim() ?? '';
+    chequeNumber = input.chequeNumber?.trim() ?? '';
+    if (!bankAccountId) throw new AccountingError('Choose a bank account.');
+    if (!chequeNumber) throw new AccountingError('Enter the cheque number.');
+    if (!input.chequeDate?.trim()) throw new AccountingError('Enter the cheque date.');
+    await assertBankAccount(tx, input.companyId, bankAccountId);
+    chequeDate = parseIsoDate(input.chequeDate.trim());
+    const duplicate = await tx.supplierCheque.findFirst({
+      where: {
+        companyId: input.companyId,
+        status: { in: ['PENDING', 'CLEARED'] },
+        chequeNumber: { equals: chequeNumber, mode: 'insensitive' },
+      },
+      select: { id: true },
+    });
+    if (duplicate) throw new AccountingError('That cheque number is already pending or cleared.');
+    creditAccountId = (await accountByKey(tx, input.companyId, 'cheques_payable')).id;
+  }
+  const posted: Array<{ paymentId: string; openFils: number }> = [];
+  for (const row of opened) {
+    const paymentId = randomUUID();
+    const journalEntryId = await insertSavedJournalTx(tx, {
+      companyId: input.companyId,
+      userId: input.userId,
+      entryDate: paymentDate,
+      idempotencyKey: `supplier-payment:${paymentId}`,
+      lines: supplierSliceJournal({
+        openFils: row.openFils,
+        payableAccountId: row.payableAccountId,
+        creditAccountId,
+        memo: row.memo,
+        partyName: row.partyName,
+      }),
+    });
+    await tx.supplierPayment.create({
+      data: {
+        id: paymentId,
+        companyId: input.companyId,
+        billId: row.billId,
+        journalEntryId,
+        paymentDate,
+        amount: filsToDecimalString(row.openFils),
+        method: input.method,
+        cashAccountId: input.method === 'CASH' ? creditAccountId : null,
+        batchKey,
+      },
+    });
+    posted.push({ paymentId, openFils: row.openFils });
+  }
+  if (input.method === 'CHEQUE' && posted[0] && chequeDate) {
+    await tx.supplierCheque.create({
+      data: {
+        id: randomUUID(),
+        companyId: input.companyId,
+        paymentId: posted[0].paymentId,
+        chequeNumber,
+        bankAccountId,
+        chequeDate,
+        amount: filsToDecimalString(sumFils(posted.map((row) => row.openFils))),
+        status: 'PENDING',
+      },
+    });
+  }
+  await rememberPaymentAccount(tx, {
+    userId: input.userId,
+    companyId: input.companyId,
+    method: input.method,
+    accountId: input.method === 'CASH' ? creditAccountId : bankAccountId,
+  });
+}
+
+async function reverseSupplierJournalOnce(
+  tx: Tx,
+  input: { companyId: string; userId: string | null; sourceId: string; idempotencyKey: string; entryDate: Date },
+) {
+  const existing = await tx.journalEntry.findFirst({
+    where: { companyId: input.companyId, idempotencyKey: input.idempotencyKey },
+    select: { id: true },
+  });
+  if (existing) return existing.id;
+  const source = await tx.journalEntry.findFirst({
+    where: { id: input.sourceId, companyId: input.companyId },
+    select: { reversedById: true },
+  });
+  if (!source) throw new AccountingError('Journal entry not found.', 404);
+  if (source.reversedById) return source.reversedById;
+  return insertSavedReversalTx(tx, input);
+}
+
+export async function closeSupplierChequeBatch(
+  tx: Tx,
+  input: {
+    companyId: string;
+    userId: string | null;
+    batchKey: string;
+    entryDate: Date;
+    mode: 'VOID' | 'BOUNCED';
+  },
+): Promise<boolean> {
+  const batchKey = input.batchKey.trim();
+  if (!batchKey) return false;
+  const owner = await tx.supplierPayment.findFirst({
+    where: { companyId: input.companyId, batchKey, cheque: { isNot: null } },
+    select: { cheque: { select: { id: true } } },
+  });
+  if (!owner?.cheque) return false;
+  await tx.$queryRaw`SELECT id FROM "SupplierCheque" WHERE id = ${owner.cheque.id} AND "companyId" = ${input.companyId} FOR UPDATE`;
+  const cheque = await tx.supplierCheque.findFirst({
+    where: { id: owner.cheque.id, companyId: input.companyId },
+    select: { id: true, status: true },
+  });
+  if (!cheque) return false;
+  const slices = await tx.supplierPayment.findMany({
+    where: { companyId: input.companyId, batchKey },
+    select: { id: true, billId: true, journalEntryId: true, voidedAt: true },
+    orderBy: { billId: 'asc' },
+  });
+  const live = slices.filter((slice) => !slice.voidedAt);
+  const decision = voidBatchDecision({
+    method: 'CHEQUE',
+    chequeStatus: cheque.status,
+    liveSliceCount: live.length,
+  });
+  if (decision === 'refuse') throw new AccountingError('A cleared cheque cannot be voided here.');
+  if (decision === 'single') return true;
+  const billIds = [...new Set(slices.map((slice) => slice.billId))].sort();
+  for (const billId of billIds) {
+    await tx.$queryRaw`SELECT id FROM "SupplierBill" WHERE id = ${billId} AND "companyId" = ${input.companyId} FOR UPDATE`;
+  }
+  if (decision === 'reverse-all') {
+    for (const slice of [...live].sort((a, b) => a.billId.localeCompare(b.billId))) {
+      const reversalId = await reverseSupplierJournalOnce(tx, {
+        companyId: input.companyId,
+        userId: input.userId,
+        sourceId: slice.journalEntryId,
+        idempotencyKey: `supplier-payment-void:${slice.id}`,
+        entryDate: input.entryDate,
+      });
+      await tx.supplierPayment.update({
+        where: { id: slice.id },
+        data: { voidedAt: new Date(), voidJournalEntryId: reversalId },
+      });
+    }
+  }
+  if (cheque.status === 'PENDING') {
+    await tx.supplierCheque.update({
+      where: { id: cheque.id },
+      data: input.mode === 'BOUNCED'
+        ? { status: 'BOUNCED', bouncedOn: input.entryDate }
+        : { status: 'VOID' },
+    });
+  }
+  return true;
+}
+
 export async function voidSupplierPayment(
   tx: Tx,
   input: { companyId: string; userId: string | null; paymentId: string },
@@ -643,6 +939,16 @@ export async function voidSupplierPayment(
     include: { cheque: true },
   });
   if (!payment) throw new AccountingError('Payment not found.', 404);
+  if (payment.method === 'CHEQUE' && payment.batchKey) {
+    const handled = await closeSupplierChequeBatch(tx, {
+      companyId: input.companyId,
+      userId: input.userId,
+      batchKey: payment.batchKey,
+      entryDate: dubaiToday(),
+      mode: 'VOID',
+    });
+    if (handled) return;
+  }
   if (payment.voidedAt) throw new AccountingError('This payment is already void.');
   if (payment.cheque?.status === 'CLEARED') {
     throw new AccountingError('A cleared cheque cannot be voided here.');
@@ -675,12 +981,18 @@ export async function clearSupplierCheque(
     include: { payment: { include: { bill: true } }, bankAccount: true },
   });
   if (!cheque) throw new AccountingError('Cheque not found.', 404);
-  if (cheque.status !== 'PENDING') throw new AccountingError('Only a pending cheque can be marked cleared.');
+  await tx.$queryRaw`SELECT id FROM "SupplierCheque" WHERE id = ${cheque.id} AND "companyId" = ${input.companyId} FOR UPDATE`;
+  const current = await tx.supplierCheque.findFirst({
+    where: { id: cheque.id, companyId: input.companyId },
+    select: { status: true },
+  });
+  if (current?.status !== 'PENDING') throw new AccountingError('Only a pending cheque can be marked cleared.');
   const clearedOn = parseIsoDate(input.clearedOn);
   if (clearedOn < cheque.chequeDate) throw new AccountingError('The statement date cannot be before the cheque date.');
   await ensureAccountingDefaults(tx, input.companyId);
   const clearing = await accountByKey(tx, input.companyId, 'cheques_payable');
-  const memo = `Cheque ${cheque.chequeNumber} · ${cheque.payment.bill.receiptNumber}`;
+  const documentNumber = await supplierChequeDocuments(tx, input.companyId, cheque.payment.batchKey, cheque.payment.bill.receiptNumber);
+  const memo = `Cheque ${cheque.chequeNumber} · ${documentNumber}`;
   const journalId = await insertSavedJournalTx(tx, {
     companyId: input.companyId,
     userId: input.userId,
@@ -697,6 +1009,15 @@ export async function clearSupplierCheque(
   });
 }
 
+async function supplierChequeDocuments(tx: Tx, companyId: string, batchKey: string | null, fallback: string) {
+  if (!batchKey) return fallback;
+  const slices = await tx.supplierPayment.findMany({
+    where: { companyId, batchKey },
+    select: { bill: { select: { receiptNumber: true } } },
+  });
+  return chequeDocumentLabel(slices.map((slice) => slice.bill.receiptNumber)) || fallback;
+}
+
 export async function bounceSupplierCheque(
   tx: Tx,
   input: { companyId: string; userId: string | null; chequeId: string; bouncedOn: string },
@@ -706,7 +1027,24 @@ export async function bounceSupplierCheque(
     include: { payment: true },
   });
   if (!cheque) throw new AccountingError('Cheque not found.', 404);
-  if (cheque.status !== 'PENDING') throw new AccountingError('Only a pending cheque can be marked bounced.');
+  await tx.$queryRaw`SELECT id FROM "SupplierCheque" WHERE id = ${cheque.id} AND "companyId" = ${input.companyId} FOR UPDATE`;
+  const current = await tx.supplierCheque.findFirst({
+    where: { id: cheque.id, companyId: input.companyId },
+    select: { status: true },
+  });
+  if (current?.status !== 'PENDING') throw new AccountingError('Only a pending cheque can be marked bounced.');
+  if (cheque.payment.batchKey) {
+    const bouncedOn = parseIsoDate(input.bouncedOn);
+    if (bouncedOn < cheque.chequeDate) throw new AccountingError('The date cannot be before the cheque date.');
+    await closeSupplierChequeBatch(tx, {
+      companyId: input.companyId,
+      userId: input.userId,
+      batchKey: cheque.payment.batchKey,
+      entryDate: bouncedOn,
+      mode: 'BOUNCED',
+    });
+    return;
+  }
   if (cheque.payment.voidedAt) throw new AccountingError('This payment is already void.');
   const bouncedOn = parseIsoDate(input.bouncedOn);
   if (bouncedOn < cheque.chequeDate) throw new AccountingError('The date cannot be before the cheque date.');
@@ -747,8 +1085,51 @@ export type PayBillPreview = {
     method: 'CASH' | 'CHEQUE';
     voided: boolean;
     cheque: { id: string; number: string; status: string; bankName: string } | null;
+    batchCheque: boolean;
   }>;
 };
+
+async function paymentViews(
+  db: Reader,
+  companyId: string,
+  payments: Array<{
+    id: string;
+    paymentDate: Date;
+    amount: Prisma.Decimal;
+    method: 'CASH' | 'CHEQUE';
+    voidedAt: Date | null;
+    batchKey: string | null;
+    cheque: { id: string; chequeNumber: string; status: string; bankAccount: { name: string } } | null;
+  }>,
+) {
+  const missing = [...new Set(payments.flatMap((payment) => (
+    payment.batchKey && payment.method === 'CHEQUE' && !payment.cheque ? [payment.batchKey] : []
+  )))];
+  const shared = new Map<string, NonNullable<(typeof payments)[number]['cheque']>>();
+  if (missing.length > 0) {
+    const owners = await db.supplierPayment.findMany({
+      where: { companyId, batchKey: { in: missing }, cheque: { isNot: null } },
+      include: { cheque: { include: { bankAccount: { select: { name: true } } } } },
+    });
+    for (const owner of owners) {
+      if (owner.batchKey && owner.cheque) shared.set(owner.batchKey, owner.cheque);
+    }
+  }
+  return payments.map((payment) => {
+    const cheque = payment.cheque ?? (payment.batchKey ? shared.get(payment.batchKey) ?? null : null);
+    return {
+      id: payment.id,
+      date: dateKey(payment.paymentDate),
+      amountFils: toFils(decimalToNumberOrZero(payment.amount)),
+      method: payment.method,
+      voided: Boolean(payment.voidedAt),
+      cheque: cheque
+        ? { id: cheque.id, number: cheque.chequeNumber, status: cheque.status, bankName: cheque.bankAccount.name }
+        : null,
+      batchCheque: Boolean(payment.batchKey && payment.method === 'CHEQUE' && cheque),
+    };
+  });
+}
 
 export async function previewReceiptBill(
   db: Reader,
@@ -781,21 +1162,7 @@ export async function previewReceiptBill(
       openFils: Math.max(0, total - paid),
       cancelled,
       hasBill: true,
-      payments: bill.payments.map((payment) => ({
-        id: payment.id,
-        date: dateKey(payment.paymentDate),
-        amountFils: toFils(decimalToNumberOrZero(payment.amount)),
-        method: payment.method,
-        voided: Boolean(payment.voidedAt),
-        cheque: payment.cheque
-          ? {
-              id: payment.cheque.id,
-              number: payment.cheque.chequeNumber,
-              status: payment.cheque.status,
-              bankName: payment.cheque.bankAccount.name,
-            }
-          : null,
-      })),
+      payments: await paymentViews(db, companyId, bill.payments),
     };
   }
   if (cancelled) {
@@ -880,11 +1247,13 @@ export async function listUnpaidReceipts(db: Reader, companyId: string, query: s
     totalFils: number;
     paidFils: number;
     openFils: number;
+    supplierId: string | null;
   }> = [];
   for (const [receiptNumber, receiptBatches] of grouped) {
     if (receiptBatches.some((batch) => parseReceiptCancellationMetadata(batch.notes).isCancelled)) continue;
     const bill = billByReceipt.get(receiptNumber);
     const headerInvoice = parseReceiptHeaderMetadata(receiptBatches[0]?.meta).supplierInvoiceNumber ?? '';
+    let supplierId = receiptBatches.find((batch) => batch.supplierId)?.supplierId ?? null;
     let supplierName = receiptBatches.find((batch) => batch.supplier)?.supplier ?? '';
     let billDate = dateKey(utcDateOnly(receiptBatches[0].receivedDate));
     let subtotalFils = 0;
@@ -896,6 +1265,7 @@ export async function listUnpaidReceipts(db: Reader, companyId: string, query: s
       taxFils = toFils(decimalToNumberOrZero(bill.taxAmount));
       totalFils = toFils(decimalToNumberOrZero(bill.total));
       paid = paidFils(bill.payments);
+      supplierId = bill.supplierId;
       supplierName = bill.supplier.name;
       billDate = dateKey(bill.billDate);
     } else {
@@ -906,6 +1276,7 @@ export async function listUnpaidReceipts(db: Reader, companyId: string, query: s
         taxFils = figures.taxFils;
         totalFils = figures.totalFils;
         billDate = dateKey(figures.billDate);
+        supplierId = figures.supplierId;
         supplierName = figures.supplierName || supplierName;
       } catch {
         continue;
@@ -929,6 +1300,7 @@ export async function listUnpaidReceipts(db: Reader, companyId: string, query: s
       totalFils,
       paidFils: paid,
       openFils: open,
+      supplierId,
     });
   }
   rows.sort((a, b) => b.billDate.localeCompare(a.billDate) || b.id.localeCompare(a.id));
@@ -964,6 +1336,22 @@ export async function listCheques(db: Reader, companyId: string) {
     },
     orderBy: [{ chequeDate: 'desc' }, { createdAt: 'desc' }],
   });
+  const keys = [...new Set(rows.flatMap((row) => (row.payment.batchKey ? [row.payment.batchKey] : [])))];
+  const labels = new Map<string, string>();
+  if (keys.length > 0) {
+    const slices = await db.supplierPayment.findMany({
+      where: { companyId, batchKey: { in: keys } },
+      select: { batchKey: true, bill: { select: { receiptNumber: true } } },
+    });
+    const grouped = new Map<string, string[]>();
+    for (const slice of slices) {
+      if (!slice.batchKey) continue;
+      const list = grouped.get(slice.batchKey) ?? [];
+      list.push(slice.bill.receiptNumber);
+      grouped.set(slice.batchKey, list);
+    }
+    for (const [key, numbers] of grouped) labels.set(key, chequeDocumentLabel(numbers));
+  }
   return rows.map((row) => ({
     id: row.id,
     paymentId: row.paymentId,
@@ -972,7 +1360,9 @@ export async function listCheques(db: Reader, companyId: string) {
     issuedAt: row.payment.createdAt.toISOString(),
     chequeNumber: row.chequeNumber,
     supplierName: row.payment.bill.supplier.name,
-    receiptNumber: row.payment.bill.receiptNumber,
+    receiptNumber: row.payment.batchKey
+      ? (labels.get(row.payment.batchKey) ?? row.payment.bill.receiptNumber)
+      : row.payment.bill.receiptNumber,
     bankAccountId: row.bankAccountId,
     bankName: row.bankAccount.name,
     amountFils: toFils(decimalToNumberOrZero(row.amount)),

@@ -54,6 +54,7 @@ export type SalesInvoiceView = {
     method: 'CASH' | 'CHEQUE';
     voided: boolean;
     cheque: { number: string; status: 'PENDING' | 'CLEARED' | 'VOID' | 'BOUNCED' } | null;
+    batchCheque?: boolean;
   }>;
 };
 
@@ -516,6 +517,11 @@ export default function InvoiceDocumentModal({
 
   async function voidReceipt(receiptId: string) {
     if (!invoice || busy) return;
+    const receipt = invoice.receipts.find((row) => row.id === receiptId);
+    if (receipt?.batchCheque && receipt.method === 'CHEQUE') {
+      const confirmed = window.confirm('This cheque covers every document in this payment. Voiding it voids all of them.');
+      if (!confirmed) return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -1000,9 +1006,11 @@ export default function InvoiceDocumentModal({
         )}
       >
         <p className="text-sm text-foreground">
-          {liveReceipt || invoice?.paymentJournalEntryId
-            ? 'The receipts are reversed first, then the invoice. The customer ledger, sales, and VAT go back to where they were.'
-            : 'A reversal is saved. The customer ledger, sales, and VAT go back to where they were before this invoice.'}
+          {(invoice?.receipts ?? []).some((receipt) => !receipt.voided && receipt.batchCheque)
+            ? 'This cheque covers every document in this payment. Voiding it voids all of them. This invoice is voided after that. The other invoices stay.'
+            : liveReceipt || invoice?.paymentJournalEntryId
+              ? 'The receipts are reversed first, then the invoice. The customer ledger, sales, and VAT go back to where they were.'
+              : 'A reversal is saved. The customer ledger, sales, and VAT go back to where they were before this invoice.'}
         </p>
       </Modal>
 

@@ -1,8 +1,19 @@
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 
+import {
+  BatchPaymentError,
+  assertDocumentsOpen,
+  assertOneParty,
+  batchReplay,
+  creditCheckJournalIds,
+  customerSliceJournal,
+  dedupeDocumentIds,
+  requireBatchKey,
+  sumFils,
+} from '@/lib/accounting/batchPayment';
 import { AccountingError, insertSavedJournalTx, insertSavedReversalTx } from '@/lib/accounting/service';
-import { insertCustomerCheque, prepareCustomerCheque } from '@/lib/accounting/customerCheques';
+import { closeCustomerChequeBatch, insertCustomerCheque, prepareCustomerCheque } from '@/lib/accounting/customerCheques';
 import { convertChoiceProblem, receivableLinksForCustomers, resolveReceivableForPosting } from '@/lib/customers/customerReceivable';
 import { readVatHundredths } from '@/lib/accounting/companyVat';
 import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
@@ -70,6 +81,7 @@ export type SalesInvoiceReceiptView = {
   method: 'CASH' | 'CHEQUE';
   voided: boolean;
   cheque: { number: string; status: 'PENDING' | 'CLEARED' | 'VOID' | 'BOUNCED' } | null;
+  batchCheque: boolean;
 };
 
 export type SalesInvoiceView = {
@@ -149,6 +161,7 @@ function parseUtcDate(value: string): Date {
 
 function asSalesError(error: unknown): never {
   if (error instanceof SalesError) throw error;
+  if (error instanceof BatchPaymentError) throw new SalesError(error.message, error.status);
   if (error instanceof AccountingError) throw new SalesError(error.message, error.status);
   if (error instanceof Error && error.message) throw new SalesError(error.message);
   throw new SalesError('Something went wrong', 500);
@@ -158,7 +171,9 @@ function moneyNumber(value: { toString(): string } | number): number {
   return Number(value.toString());
 }
 
-function present(invoice: InvoiceRow): SalesInvoiceView {
+type SharedCheque = { number: string; status: 'PENDING' | 'CLEARED' | 'VOID' | 'BOUNCED' };
+
+function present(invoice: InvoiceRow, shared: Map<string, SharedCheque> = new Map()): SalesInvoiceView {
   const status = invoice.status as InvoiceStatusName;
   const totalFils = decimalToFils(invoice.subtotal) + decimalToFils(invoice.vatAmount);
   const receiptPaidFils = invoice.receipts
@@ -200,16 +215,24 @@ function present(invoice: InvoiceRow): SalesInvoiceView {
       unitPrice: moneyNumber(line.unitPrice),
       lineTotal: moneyNumber(line.lineTotal),
     })),
-    receipts: invoice.receipts.map((receipt) => ({
-      id: receipt.id,
-      date: dateInput(receipt.receiptDate),
-      amountFils: decimalToFils(receipt.amount),
-      method: receipt.method,
-      voided: Boolean(receipt.voidedAt),
-      cheque: receipt.cheque
+    receipts: invoice.receipts.map((receipt) => {
+      const own = receipt.cheque
         ? { number: receipt.cheque.chequeNumber, status: receipt.cheque.status }
-        : null,
-    })),
+        : null;
+      const sharedCheque = !own && receipt.batchKey && receipt.method === 'CHEQUE'
+        ? shared.get(receipt.batchKey) ?? null
+        : null;
+      const cheque = own ?? sharedCheque;
+      return {
+        id: receipt.id,
+        date: dateInput(receipt.receiptDate),
+        amountFils: decimalToFils(receipt.amount),
+        method: receipt.method,
+        voided: Boolean(receipt.voidedAt),
+        cheque,
+        batchCheque: Boolean(receipt.batchKey && receipt.method === 'CHEQUE' && cheque),
+      };
+    }),
   };
 }
 
@@ -223,13 +246,40 @@ function readReceiptAmount(raw: string | null, openFils: number): number {
   return parsed.fils;
 }
 
+async function sharedCheques(companyId: string, rows: InvoiceRow[]) {
+  const keys = new Set<string>();
+  for (const row of rows) {
+    for (const receipt of row.receipts) {
+      if (receipt.batchKey && receipt.method === 'CHEQUE' && !receipt.cheque) keys.add(receipt.batchKey);
+    }
+  }
+  const shared = new Map<string, SharedCheque>();
+  if (keys.size === 0) return shared;
+  const owners = await prisma.salesInvoiceReceipt.findMany({
+    where: { companyId, batchKey: { in: [...keys] }, cheque: { isNot: null } },
+    include: { cheque: { select: { chequeNumber: true, status: true } } },
+  });
+  for (const owner of owners) {
+    if (owner.batchKey && owner.cheque) {
+      shared.set(owner.batchKey, { number: owner.cheque.chequeNumber, status: owner.cheque.status });
+    }
+  }
+  return shared;
+}
+
+async function presentMany(companyId: string, rows: InvoiceRow[]) {
+  const shared = await sharedCheques(companyId, rows);
+  return rows.map((row) => present(row, shared));
+}
+
 async function invoiceOrThrow(companyId: string, id: string): Promise<SalesInvoiceView> {
   const invoice = await prisma.salesInvoice.findFirst({
     where: { id, companyId },
     include: invoiceInclude,
   });
   if (!invoice) throw new SalesError('Invoice not found.', 404);
-  return present(invoice);
+  const [view] = await presentMany(companyId, [invoice]);
+  return view;
 }
 
 async function lockInvoice(tx: Tx, companyId: string, id: string) {
@@ -335,7 +385,7 @@ export async function listInvoices(companyId: string, scope: InvoiceListScope): 
     orderBy: { createdAt: 'desc' },
     take: 200,
   });
-  return rows.map(present);
+  return presentMany(companyId, rows);
 }
 
 export function getInvoice(companyId: string, id: string) {
@@ -984,6 +1034,131 @@ export async function receiveInvoicePayment(input: {
   return invoiceOrThrow(input.companyId, input.id);
 }
 
+export async function receiveInvoiceBatch(input: {
+  companyId: string;
+  userId: string;
+  invoiceIds: string[];
+  batchKey: string;
+  date: string;
+  paymentAccountId: string;
+  method?: 'CASH' | 'CHEQUE' | null;
+  bankAccountId?: string | null;
+  chequeNumber?: string | null;
+  chequeDate?: string | null;
+}) {
+  try {
+    const batchKey = requireBatchKey(input.batchKey);
+    const invoiceIds = dedupeDocumentIds(input.invoiceIds);
+    const method = input.method === 'CHEQUE' ? 'CHEQUE' : 'CASH';
+    const entryDate = method === 'CHEQUE' ? dubaiDate() : parseUtcDate(input.date);
+    const dateKey = dateInput(entryDate);
+    if (method === 'CASH') assertNotAfterToday(input.date);
+    await prisma.$transaction(async (tx) => {
+      for (const id of invoiceIds) await lockInvoice(tx, input.companyId, id);
+      const stored = await tx.salesInvoiceReceipt.findMany({
+        where: { companyId: input.companyId, batchKey },
+        select: { invoiceId: true },
+      });
+      if (batchReplay(stored.length > 0 ? stored.map((row) => row.invoiceId) : null, invoiceIds) === 'replay') return;
+      const invoices = await tx.salesInvoice.findMany({
+        where: { id: { in: invoiceIds }, companyId: input.companyId },
+        include: {
+          customer: { select: { id: true, name: true } },
+          receipts: { where: { voidedAt: null }, select: { amount: true } },
+        },
+      });
+      if (invoices.length !== invoiceIds.length) throw new SalesError('Invoice not found.', 404);
+      assertOneParty(invoices.map((invoice) => invoice.customer.id), 'customer');
+      const opens: Array<{ invoice: (typeof invoices)[number]; openFils: number }> = [];
+      for (const invoice of invoices) {
+        if (invoice.paymentJournalEntryId) throw new SalesError('This invoice was already paid and cannot be included.');
+        if (invoice.status === 'VOID') throw new SalesError('A void invoice cannot take a receipt.');
+        if (invoice.status !== 'ISSUED' || !invoice.receivableAccountId || !invoice.journalEntryId) {
+          throw new SalesError('Receive payment after the invoice is posted.');
+        }
+        try {
+          assertReceiptOnOrAfterInvoice(dateInput(invoice.invoiceDate), dateKey);
+        } catch (error) {
+          asSalesError(error);
+        }
+        const totalFils = decimalToFils(invoice.subtotal) + decimalToFils(invoice.vatAmount);
+        const paidFils = invoice.receipts.reduce((sum, receipt) => sum + decimalToFils(receipt.amount), 0);
+        const openFils = Math.max(0, totalFils - paidFils);
+        if (openFils <= 0) throw new SalesError('One of these documents is no longer open.');
+        opens.push({ invoice, openFils });
+      }
+      assertDocumentsOpen(opens.map((row) => row.openFils));
+      opens.sort((a, b) => a.invoice.id.localeCompare(b.invoice.id));
+      const cheque = method === 'CHEQUE'
+        ? await prepareCustomerCheque(tx, {
+          companyId: input.companyId,
+          invoiceId: opens[0].invoice.id,
+          bankAccountId: input.bankAccountId,
+          chequeNumber: input.chequeNumber,
+          chequeDate: input.chequeDate,
+        })
+        : null;
+      const paymentAccountId = cheque
+        ? cheque.clearingAccountId
+        : await assertCashAccount(tx, input.companyId, input.paymentAccountId);
+      const posted: Array<{ id: string; journalEntryId: string; amountFils: number }> = [];
+      for (const { invoice, openFils } of opens) {
+        const receiptId = randomUUID();
+        const journalEntryId = await insertSavedJournalTx(tx, {
+          companyId: input.companyId,
+          userId: input.userId,
+          entryDate,
+          idempotencyKey: `sales-invoice-receipt:${receiptId}`,
+          lines: customerSliceJournal({
+            openFils,
+            paymentAccountId,
+            receivableAccountId: invoice.receivableAccountId!,
+            memo: `Invoice ${invoice.invoiceNumber}`,
+            partyName: invoice.customer.name,
+          }),
+        });
+        await tx.salesInvoiceReceipt.create({
+          data: {
+            id: receiptId,
+            companyId: input.companyId,
+            invoiceId: invoice.id,
+            journalEntryId,
+            receiptDate: entryDate,
+            amount: filsToDecimalString(openFils),
+            method,
+            cashAccountId: cheque ? null : paymentAccountId,
+            batchKey,
+          },
+        });
+        await assertReceivableNotInCredit(
+          tx,
+          input.companyId,
+          invoice.receivableAccountId!,
+          creditCheckJournalIds(invoice.journalEntryId!, journalEntryId),
+        );
+        posted.push({ id: receiptId, journalEntryId, amountFils: openFils });
+      }
+      if (cheque && posted[0]) {
+        await insertCustomerCheque(tx, {
+          ...cheque,
+          companyId: input.companyId,
+          invoiceId: opens[0].invoice.id,
+          amountFils: sumFils(posted.map((row) => row.amountFils)),
+          receiptId: posted[0].id,
+        });
+      }
+      await rememberPaymentAccount(tx, {
+        userId: input.userId,
+        companyId: input.companyId,
+        method,
+        accountId: cheque?.bankAccountId ?? paymentAccountId,
+      });
+    });
+  } catch (error) {
+    asSalesError(error);
+  }
+}
+
 async function reverseSaved(tx: Tx, input: {
   companyId: string;
   userId: string;
@@ -1026,6 +1201,27 @@ function clearedChequeError(cheques: Array<{ status: string }>) {
 
 export async function voidInvoiceReceipt(input: { companyId: string; id: string; receiptId: string; userId: string }) {
   const entryDate = dubaiDate();
+  const peek = await prisma.salesInvoiceReceipt.findFirst({
+    where: { id: input.receiptId, companyId: input.companyId, invoiceId: input.id },
+    select: { voidedAt: true, method: true, batchKey: true },
+  });
+  if (!peek) throw new SalesError('Receipt not found.', 404);
+  if (peek.method === 'CHEQUE' && peek.batchKey) {
+    try {
+      const handled = await prisma.$transaction((tx) => closeCustomerChequeBatch(tx, {
+        companyId: input.companyId,
+        userId: input.userId,
+        batchKey: peek.batchKey!,
+        entryDate,
+        mode: 'VOID',
+      }));
+      if (handled || peek.voidedAt) return invoiceOrThrow(input.companyId, input.id);
+    } catch (error) {
+      asSalesError(error);
+    }
+  } else if (peek.voidedAt) {
+    return invoiceOrThrow(input.companyId, input.id);
+  }
   try {
     await prisma.$transaction(async (tx) => {
       await lockInvoice(tx, input.companyId, input.id);
@@ -1075,6 +1271,20 @@ export async function voidInvoice(input: { companyId: string; id: string; userId
   const entryDate = dubaiDate();
   try {
     await prisma.$transaction(async (tx) => {
+      const batchReceipts = await tx.salesInvoiceReceipt.findMany({
+        where: { companyId: input.companyId, invoiceId: input.id, method: 'CHEQUE', batchKey: { not: null } },
+        select: { batchKey: true },
+      });
+      const batchKeys = [...new Set(batchReceipts.flatMap((receipt) => (receipt.batchKey ? [receipt.batchKey] : [])))];
+      for (const batchKey of batchKeys) {
+        await closeCustomerChequeBatch(tx, {
+          companyId: input.companyId,
+          userId: input.userId,
+          batchKey,
+          entryDate,
+          mode: 'VOID',
+        });
+      }
       await lockInvoice(tx, input.companyId, input.id);
       const invoice = await tx.salesInvoice.findFirst({
         where: { id: input.id, companyId: input.companyId },

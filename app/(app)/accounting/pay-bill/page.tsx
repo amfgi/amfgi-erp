@@ -1,9 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Layers } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
 
+import BatchPaymentModal from '@/components/accounting/BatchPaymentModal';
 import PaymentDocuments from '@/components/accounting/PaymentDocuments';
 import SearchSelect from '@/components/ui/SearchSelect';
 import { Badge } from '@/components/ui/shadcn/badge';
@@ -31,6 +33,7 @@ type ReceiptOption = {
   totalFils: number;
   paidFils: number;
   openFils: number;
+  supplierId: string | null;
 };
 type PaymentRow = {
   id: string;
@@ -39,6 +42,7 @@ type PaymentRow = {
   method: 'CASH' | 'CHEQUE';
   voided: boolean;
   cheque: { id: string; number: string; status: string; bankName: string } | null;
+  batchCheque?: boolean;
 };
 type Preview = {
   receiptNumber: string;
@@ -119,6 +123,8 @@ export default function PayBillPage() {
   const [saving, setSaving] = useState(false);
   const [listQuery, setListQuery] = useState('');
   const [billFilter, setBillFilter] = useState<'unpaid' | 'paid' | 'all'>('unpaid');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchOpen, setBatchOpen] = useState(false);
   const paymentChoiceDirty = useRef(false);
   const accountsMemoryApplied = useRef(false);
 
@@ -205,6 +211,18 @@ export default function PayBillPage() {
     });
   }, [billFilter, listQuery, options]);
 
+  useEffect(() => {
+    setSelectedIds([]);
+    setBatchOpen(false);
+  }, [listQuery, billFilter]);
+
+  const picked = useMemo(
+    () => options.filter((row) => selectedIds.includes(row.id)),
+    [options, selectedIds],
+  );
+  const oneSupplier = picked.length >= 2 && new Set(picked.map((row) => row.supplierId).filter(Boolean)).size === 1;
+  const mixedSuppliers = picked.length >= 2 && !oneSupplier;
+
   async function submit() {
     if (!preview || preview.cancelled || preview.openFils <= 0) return;
     const paymentDate = date;
@@ -246,8 +264,12 @@ export default function PayBillPage() {
     }
   }
 
-  async function voidPayment(paymentId: string) {
-    const res = await fetch(`/api/accounting/payments/${paymentId}/void`, { method: 'POST' });
+  async function voidPayment(payment: PaymentRow) {
+    if (payment.batchCheque && payment.method === 'CHEQUE') {
+      const confirmed = window.confirm('This cheque covers every document in this payment. Voiding it voids all of them.');
+      if (!confirmed) return;
+    }
+    const res = await fetch(`/api/accounting/payments/${payment.id}/void`, { method: 'POST' });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
       toast.error(json.error ?? 'Could not void the payment');
@@ -255,6 +277,7 @@ export default function PayBillPage() {
     }
     toast.success('Payment voided');
     if (preview) await loadPreview(preview.receiptNumber);
+    await searchReceipts('');
   }
 
   return (
@@ -289,11 +312,31 @@ export default function PayBillPage() {
                   onChange={(event) => setListQuery(event.target.value)}
                 />
               </label>
+              {oneSupplier || mixedSuppliers ? (
+                <div className="ml-auto flex h-9 items-center">
+                  {oneSupplier ? (
+                    <Button
+                      type="button"
+                      className="h-9 gap-2 rounded-lg px-3.5 shadow-[0_1px_0_rgba(255,255,255,0.12)_inset,0_8px_18px_rgba(0,0,0,0.28)]"
+                      onClick={() => setBatchOpen(true)}
+                    >
+                      <Layers className="size-4" />
+                      Open Bills
+                      <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary-foreground/15 px-1.5 text-xs font-semibold tabular-nums">
+                        {picked.length}
+                      </span>
+                    </Button>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">Select bills for one supplier.</p>
+                  )}
+                </div>
+              ) : null}
             </div>
             <div className="overflow-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border text-left text-muted-foreground">
+                    <th className="w-10 px-3 py-2" />
                     <th className="px-3 py-2 font-medium">Receipt</th>
                     <th className="px-3 py-2 font-medium">Supplier</th>
                     <th className="px-3 py-2 font-medium">Invoice</th>
@@ -307,11 +350,11 @@ export default function PayBillPage() {
                 <tbody>
                   {!receiptsReady ? (
                     <tr>
-                      <td className="px-3 py-4 text-muted-foreground" colSpan={8}>Loading…</td>
+                      <td className="px-3 py-4 text-muted-foreground" colSpan={9}>Loading…</td>
                     </tr>
                   ) : visibleReceipts.length === 0 ? (
                     <tr>
-                      <td className="px-3 py-4 text-muted-foreground" colSpan={8}>
+                      <td className="px-3 py-4 text-muted-foreground" colSpan={9}>
                         {billFilter === 'paid' ? 'No paid bills.' : billFilter === 'all' ? 'No bills.' : 'No unpaid bills.'}
                       </td>
                     </tr>
@@ -321,6 +364,22 @@ export default function PayBillPage() {
                       className="cursor-pointer border-b border-border/70 hover:bg-muted/40"
                       onClick={() => router.push(`/accounting/pay-bill?receipt=${encodeURIComponent(row.id)}`)}
                     >
+                      <td className="px-3 py-2" onClick={(event) => event.stopPropagation()}>
+                        {row.openFils > 0 && row.supplierId ? (
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${row.id}`}
+                            checked={selectedIds.includes(row.id)}
+                            onChange={(event) => {
+                              setSelectedIds((current) => (
+                                event.target.checked
+                                  ? [...current, row.id]
+                                  : current.filter((id) => id !== row.id)
+                              ));
+                            }}
+                          />
+                        ) : null}
+                      </td>
                       <td className="px-3 py-2 font-medium">{row.id}</td>
                       <td className="px-3 py-2">{row.supplierName}</td>
                       <td className="px-3 py-2">{row.invoice || '—'}</td>
@@ -481,7 +540,7 @@ export default function PayBillPage() {
                       </td>
                       <td className="px-3 py-2 text-right">
                         {!payment.voided && payment.cheque?.status !== 'CLEARED' ? (
-                          <Button type="button" variant="outline" size="sm" onClick={() => void voidPayment(payment.id)}>Void</Button>
+                          <Button type="button" variant="outline" size="sm" onClick={() => void voidPayment(payment)}>Void</Button>
                         ) : null}
                       </td>
                     </tr>
@@ -500,6 +559,25 @@ export default function PayBillPage() {
             ) : null}
           </CardContent>
         </Card>
+      ) : null}
+      {batchOpen && oneSupplier && picked[0]?.supplierId ? (
+        <BatchPaymentModal
+          kind="bills"
+          partyName={picked[0].supplierName}
+          rows={picked.map((row) => ({
+            id: row.id,
+            primary: row.id,
+            secondary: [row.invoice, row.billDate].filter(Boolean).join(' · '),
+            openFils: row.openFils,
+            documentDate: row.billDate.slice(0, 10),
+          }))}
+          onClose={() => setBatchOpen(false)}
+          onSaved={() => {
+            setBatchOpen(false);
+            setSelectedIds([]);
+            void searchReceipts('');
+          }}
+        />
       ) : null}
     </div>
   );

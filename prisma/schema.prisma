@@ -3237,6 +3237,7 @@ model SupplierPayment {
   amount             Decimal               @db.Decimal(18, 2)
   method             SupplierPaymentMethod
   cashAccountId      String?
+  batchKey           String?
   voidedAt           DateTime?
   voidJournalEntryId String?
   createdAt          DateTime              @default(now())
@@ -3249,6 +3250,7 @@ model SupplierPayment {
   cheque       SupplierCheque?
 
   @@index([companyId, billId])
+  @@index([companyId, batchKey])
   @@index([voidJournalEntryId])
 }
 
@@ -3315,6 +3317,7 @@ model SalesInvoiceReceipt {
   amount             Decimal                   @db.Decimal(18, 2)
   method             SalesInvoiceReceiptMethod
   cashAccountId      String?
+  batchKey           String?
   voidedAt           DateTime?
   voidJournalEntryId String?
   createdAt          DateTime                  @default(now())
@@ -3327,5 +3330,6 @@ model SalesInvoiceReceipt {
   cheque       CustomerCheque?
 
   @@index([companyId, invoiceId])
+  @@index([companyId, batchKey])
   @@index([voidJournalEntryId])
 }
