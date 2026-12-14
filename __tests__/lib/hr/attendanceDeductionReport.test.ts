@@ -109,6 +109,7 @@ function report(): EmployeeHistoryReport {
           effectiveTo: null,
           monthlyBasic: 1600,
           dailyRate: null,
+          totalMonthly: 1600,
           deductions: [],
         },
       ],
@@ -193,6 +194,75 @@ describe('attendance deduction report', () => {
     expect(absentBlock?.headers).toEqual(['Absent date', 'Note']);
     expect(absentBlock?.rows).toEqual([['2026-08-18', 'Absent without inform']]);
     expect(absent.some((block) => block.headers.includes('Kind'))).toBe(false);
+  });
+
+  it('shows the package total, not only the basic', () => {
+    const withComponents = report();
+    withComponents.salaryStructure = {
+      packages: [
+        {
+          id: 'pay',
+          payTypeName: 'Monthly',
+          effectiveFrom: '2026-07-18',
+          effectiveTo: null,
+          monthlyBasic: 1600,
+          dailyRate: null,
+          totalMonthly: 1900,
+          deductions: [{ name: 'Other', amount: 100, applicationMode: 'FIXED_MONTHLY' }],
+        },
+      ],
+    };
+    const draft = buildAttendanceReportDraft({
+      report: withComponents,
+      sections: ['salary'],
+      today,
+    });
+    expect(draft.currentSalary).toBe('1900 AED.');
+    expect(attendanceSummaryRows(withComponents, draft, ['salary'])).toEqual([
+      { label: 'Salary', value: '1900 AED.' },
+    ]);
+
+    const componentsOnly = report();
+    componentsOnly.salaryStructure = {
+      packages: [
+        {
+          id: 'pay',
+          payTypeName: 'Monthly',
+          effectiveFrom: '2026-07-18',
+          effectiveTo: null,
+          monthlyBasic: null,
+          dailyRate: null,
+          totalMonthly: 400,
+          deductions: [],
+        },
+      ],
+    };
+    expect(buildAttendanceReportDraft({
+      report: componentsOnly,
+      sections: ['salary'],
+      today,
+    }).currentSalary).toBe('400 AED.');
+
+    const dailyOnly = report();
+    dailyOnly.salaryStructure = {
+      packages: [
+        {
+          id: 'pay',
+          payTypeName: 'Daily',
+          effectiveFrom: '2026-07-18',
+          effectiveTo: null,
+          monthlyBasic: null,
+          dailyRate: 120,
+          totalMonthly: 0,
+          deductions: [],
+        },
+      ],
+    };
+    expect(buildAttendanceReportDraft({
+      report: dailyOnly,
+      sections: ['salary'],
+      today,
+    }).currentSalary).toBe('');
   });
 
   it('names the file with the employee name, code, and date', () => {
