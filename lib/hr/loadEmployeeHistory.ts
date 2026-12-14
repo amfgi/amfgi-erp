@@ -10,6 +10,7 @@ import { fineHistoryDescription } from '@/lib/hr/payroll/fineInstallments';
 import { parsePayTypeConfig } from '@/lib/hr/payroll/parsePayTypeConfig';
 import { resolveExcludedWeekdays } from '@/lib/hr/payroll/payTypeConfigHelpers';
 import { resolveCompensationPackageForDate } from '@/lib/hr/payroll/resolveCompensationForPayroll';
+import { roundMoney } from '@/lib/hr/payroll/calendar';
 import { dateFromYmd } from '@/lib/hr/workDate';
 
 function ymdFromDb(value: Date | string | null | undefined): string | null {
@@ -395,21 +396,29 @@ export async function loadEmployeeHistory(input: {
       return true;
     })
     .sort((a, b) => ymdFromDb(b.effectiveFrom)!.localeCompare(ymdFromDb(a.effectiveFrom)!))
-    .map((pkg) => ({
-      id: pkg.id,
-      payTypeName: pkg.payType.name,
-      effectiveFrom: ymdFromDb(pkg.effectiveFrom) ?? '',
-      effectiveTo: ymdFromDb(pkg.effectiveTo),
-      monthlyBasic: money(pkg.monthlyBasic),
-      dailyRate: money(pkg.dailyRate),
-      deductions: pkg.allowances
-        .filter((row) => row.allowanceType.componentKind === 'DEDUCTION')
-        .map((row) => ({
-          name: row.allowanceType.name,
-          amount: Number(row.amount),
-          applicationMode: row.allowanceType.applicationMode,
-        })),
-    }));
+    .map((pkg) => {
+      const monthlyBasic = money(pkg.monthlyBasic);
+      const componentNet = pkg.allowances.reduce((sum, row) => {
+        const amount = Number(row.amount);
+        return sum + (row.allowanceType.componentKind === 'DEDUCTION' ? -amount : amount);
+      }, 0);
+      return {
+        id: pkg.id,
+        payTypeName: pkg.payType.name,
+        effectiveFrom: ymdFromDb(pkg.effectiveFrom) ?? '',
+        effectiveTo: ymdFromDb(pkg.effectiveTo),
+        monthlyBasic,
+        dailyRate: money(pkg.dailyRate),
+        totalMonthly: roundMoney((monthlyBasic ?? 0) + componentNet),
+        deductions: pkg.allowances
+          .filter((row) => row.allowanceType.componentKind === 'DEDUCTION')
+          .map((row) => ({
+            name: row.allowanceType.name,
+            amount: Number(row.amount),
+            applicationMode: row.allowanceType.applicationMode,
+          })),
+      };
+    });
 
   return assembleEmployeeHistoryReport({
     employee: identity,
