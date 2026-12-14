@@ -1,5 +1,5 @@
 import { absentDateRows, selectCurrentVisaPeriod } from '@/lib/hr/employeeHistory';
-import { leaveTypeCountNote, type EmployeeHistoryReport } from '@/lib/hr/employeeHistoryReport';
+import { leaveTypeCountNote, type EmployeeHistoryReport, type HistorySalaryPackage } from '@/lib/hr/employeeHistoryReport';
 import { HISTORY_SECTIONS, sectionSelected, type HistorySection, type HistorySectionSelection } from '@/lib/hr/employeeHistorySections';
 import { computeEmployeeTenure } from '@/lib/hr/employeeTenure';
 import { dubaiTodayYmd } from '@/lib/hr/leaveReturn';
@@ -130,6 +130,14 @@ export function visaRemainingLabel(today: string, endDate: string): string {
   return `${parts.join(', ')}.`;
 }
 
+function openPackageSalary(pkg: HistorySalaryPackage | null): string {
+  if (!pkg) return '';
+  const basic = pkg.monthlyBasic ?? 0;
+  const hasComponent = pkg.totalMonthly !== basic || pkg.deductions.length > 0;
+  if (pkg.monthlyBasic == null && !hasComponent) return '';
+  return `${pkg.totalMonthly} AED.`;
+}
+
 function currentVisa(report: EmployeeHistoryReport, today: string) {
   return selectCurrentVisaPeriod(report.visaPeriods ?? [], today);
 }
@@ -249,7 +257,7 @@ export function buildAttendanceReportDraft(input: {
     generated: displayDate(today),
     joinDate: displayDate(report.employee.hireDate),
     service: servicePhrase(report, today),
-    currentSalary: salaryOn && openPackage?.monthlyBasic != null ? `${openPackage.monthlyBasic} AED.` : '',
+    currentSalary: openPackageSalary(salaryOn ? openPackage : null),
     unauthorizedLeave: absentOn && block && block.unauthorisedDays > 0 ? dayCountLabel(block.unauthorisedDays, true) : '',
     totalLeave: leaveOn && block ? dayCountLabel(totalLeaveDays(block), true) : '',
     personal: personalOn ? personalRows(report) : [],

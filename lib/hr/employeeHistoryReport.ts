@@ -16,6 +16,8 @@ export type HistorySalaryPackage = {
   effectiveTo: string | null;
   monthlyBasic: number | null;
   dailyRate: number | null;
+  /** Basic plus net salary components. Same figure as the compensation card's Total / month. */
+  totalMonthly: number;
   deductions: Array<{ name: string; amount: number; applicationMode: string }>;
 };
 
