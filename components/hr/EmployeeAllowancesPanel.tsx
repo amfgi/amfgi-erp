@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
 import { readApiJson } from '@/lib/utils/readApiResponse';
 
+import { DateField } from '@/components/ui/DateField';
 type AllowanceType = { id: string; name: string; code: string; isActive: boolean };
 type AllowanceRow = {
   id: string;
@@ -290,18 +291,16 @@ export default function EmployeeAllowancesPanel({
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className={labelClass}>Effective from</label>
-              <Input
+              <DateField
                 className="mt-1"
-                type="date"
                 value={effectiveFrom}
                 onChange={(e) => setEffectiveFrom(e.target.value)}
               />
             </div>
             <div>
               <label className={labelClass}>Effective to (optional)</label>
-              <Input
+              <DateField
                 className="mt-1"
-                type="date"
                 value={effectiveTo}
                 onChange={(e) => setEffectiveTo(e.target.value)}
               />

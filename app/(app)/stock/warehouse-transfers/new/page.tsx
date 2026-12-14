@@ -17,6 +17,7 @@ import {
   type MaterialUomDto,
 } from '@/store/hooks';
 
+import { DateField } from '@/components/ui/DateField';
 const generateId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 
 const MIN_VISIBLE_ROWS = 5;
@@ -303,8 +304,7 @@ export default function NewWarehouseTransferPage() {
             />
             <label className="block space-y-1.5">
               <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Date</span>
-              <input
-                type="date"
+              <DateField
                 required
                 value={date}
                 onChange={(e) => setDate(e.target.value)}

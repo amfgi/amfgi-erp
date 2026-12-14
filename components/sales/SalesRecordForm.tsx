@@ -45,6 +45,7 @@ import {
 } from '@/store/hooks';
 import type { SalesAttachment, SalesRevision } from '@/store/api/endpoints/sales';
 
+import { DateField } from '@/components/ui/DateField';
 const INPUT_CLASS =
   'mt-1.5 w-full rounded-md border border-border bg-background px-4 py-3 text-sm text-foreground outline-none transition placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-60';
 const LABEL_CLASS = 'text-xs font-semibold uppercase tracking-wide text-muted-foreground';
@@ -1297,7 +1298,7 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
           <div className="grid gap-4 md:grid-cols-2">
             <label className={LABEL_CLASS}>
               When to start
-              <input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} disabled={!quotationEditable} className={INPUT_CLASS} />
+              <DateField value={startDate} onChange={(event) => setStartDate(event.target.value)} disabled={!quotationEditable} className={INPUT_CLASS} />
             </label>
             {quotationDocument && optionBlocks(quotationDocument).length > 1 ? (
               <label className={LABEL_CLASS}>
@@ -1421,7 +1422,7 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
             </label>
             <label className={LABEL_CLASS}>
               PO date
-              <input type="date" value={poDate} onChange={(event) => setPoDate(event.target.value)} disabled={!purchaseOrderEditable} className={INPUT_CLASS} />
+              <DateField value={poDate} onChange={(event) => setPoDate(event.target.value)} disabled={!purchaseOrderEditable} className={INPUT_CLASS} />
             </label>
             <label className={LABEL_CLASS}>
               PO value {currency}
@@ -1794,7 +1795,7 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
               <label className={LABEL_CLASS}>Address<textarea value={address} onChange={(event) => setAddress(event.target.value)} rows={2} className={`${INPUT_CLASS} resize-none`} /></label>
               <label className={LABEL_CLASS}>Trade license<input value={tradeLicenseNumber} onChange={(event) => setTradeLicenseNumber(event.target.value)} className={INPUT_CLASS} /></label>
               <label className={LABEL_CLASS}>Authority<input value={tradeLicenseAuthority} onChange={(event) => setTradeLicenseAuthority(event.target.value)} className={INPUT_CLASS} /></label>
-              <label className={LABEL_CLASS}>License expiry<input type="date" value={tradeLicenseExpiry} onChange={(event) => setTradeLicenseExpiry(event.target.value)} className={INPUT_CLASS} /></label>
+              <label className={LABEL_CLASS}>License expiry<DateField value={tradeLicenseExpiry} onChange={(event) => setTradeLicenseExpiry(event.target.value)} className={INPUT_CLASS} /></label>
               <label className={LABEL_CLASS}>TRN<input value={trnNumber} onChange={(event) => setTrnNumber(event.target.value)} className={INPUT_CLASS} /></label>
             </div>
           ) : null}

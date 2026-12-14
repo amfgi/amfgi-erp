@@ -16,6 +16,7 @@ import {
 import { cn } from '@/lib/utils';
 import { formatDate } from '@/lib/utils/formatters';
 
+import { DateField } from '@/components/ui/DateField';
 type QtyMap = Record<string, string>;
 type WarehouseMap = Record<string, string>;
 type AllocationMap = Record<string, string>;
@@ -441,8 +442,7 @@ export function IssueReconcileForm() {
             <div className="mt-4 space-y-3">
               <div>
                 <label className="block text-xs uppercase tracking-[0.16em] text-slate-500 dark:text-slate-500">Date</label>
-                <input
-                  type="date"
+                <DateField
                   value={date}
                   onChange={(e) => {
                     setDate(e.target.value);

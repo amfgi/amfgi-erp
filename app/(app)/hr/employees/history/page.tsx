@@ -23,6 +23,7 @@ import { canHrVisaView } from '@/lib/hr/visaPermissions';
 import { resolveDefaultHrCompanyId, writeHrPreferredCompanyId } from '@/lib/hr/hrCompanyPreference';
 import { P } from '@/lib/permissions';
 
+import { DateField } from '@/components/ui/DateField';
 type EmployeeOption = {
   id: string;
   label: string;
@@ -394,11 +395,11 @@ export default function EmployeeHistoryPage() {
         </label>
         <label className="flex flex-col gap-2 text-[11px] font-medium uppercase tracking-wide text-slate-500">
           From
-          <input className={fieldClass} type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} />
+          <DateField className={fieldClass} value={fromDate} onChange={(event) => setFromDate(event.target.value)} />
         </label>
         <label className="flex flex-col gap-2 text-[11px] font-medium uppercase tracking-wide text-slate-500">
           To
-          <input className={fieldClass} type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} />
+          <DateField className={fieldClass} value={toDate} onChange={(event) => setToDate(event.target.value)} />
         </label>
         <Button
           type="button"

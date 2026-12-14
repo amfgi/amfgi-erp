@@ -24,6 +24,7 @@ import {
   type PayableLedgerBody,
 } from '@/store/hooks';
 
+import { DateField } from '@/components/ui/DateField';
 type SupplierEditorMode = 'create' | 'edit';
 
 const INPUT_CLASS =
@@ -395,8 +396,7 @@ export default function SupplierEditor({
                 />
               </Field>
               <Field label="trade_license_expiry">
-                <input
-                  type="date"
+                <DateField
                   value={form.trade_license_expiry}
                   onChange={(event) =>
                     setFormDraft((prev) => ({ ...(prev ?? baseForm), trade_license_expiry: event.target.value }))
@@ -414,8 +414,7 @@ export default function SupplierEditor({
                 />
               </Field>
               <Field label="trn_expiry">
-                <input
-                  type="date"
+                <DateField
                   value={form.trn_expiry}
                   onChange={(event) =>
                     setFormDraft((prev) => ({ ...(prev ?? baseForm), trn_expiry: event.target.value }))

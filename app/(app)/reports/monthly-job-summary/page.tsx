@@ -7,7 +7,6 @@ import toast from 'react-hot-toast';
 import MonthlyJobSummaryTable from '@/components/reports/MonthlyJobSummaryTable';
 import { Button } from '@/components/ui/shadcn/button';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/shadcn/card';
-import { Input } from '@/components/ui/shadcn/input';
 import { Select } from '@/components/ui/shadcn/select';
 import { Skeleton } from '@/components/ui/shadcn/skeleton';
 import {
@@ -18,6 +17,7 @@ import {
 import { cn } from '@/lib/utils';
 import { useLazyGetMonthlyJobSummaryQuery } from '@/store/hooks';
 
+import { DateField } from '@/components/ui/DateField';
 type MaterialLabelMode = 'name' | 'external';
 type JobGroupBy = 'parent' | 'variation';
 
@@ -224,9 +224,8 @@ export default function MonthlyJobSummaryPage() {
             <label htmlFor="job-summary-from" className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
               From
             </label>
-            <Input
+            <DateField
               id="job-summary-from"
-              type="date"
               value={from}
               disabled={datePreset === 'all'}
               onChange={(e) => {
@@ -241,9 +240,8 @@ export default function MonthlyJobSummaryPage() {
             <label htmlFor="job-summary-to" className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
               To
             </label>
-            <Input
+            <DateField
               id="job-summary-to"
-              type="date"
               value={to}
               disabled={datePreset === 'all'}
               onChange={(e) => {

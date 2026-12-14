@@ -46,6 +46,7 @@ import {
   type SupplierContactOption,
 } from '@/lib/utils/supplierContactOptions';
 
+import { DateField } from '@/components/ui/DateField';
 const generateId = () => `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
 
 async function fetchNextDeliveryNoteNumber(): Promise<number | null> {
@@ -2137,8 +2138,7 @@ export default function DeliveryNoteCreatePage() {
               <label className="mb-1 block text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                 Delivery date
               </label>
-              <input
-                type="date"
+              <DateField
                 required
                 max={dubaiTomorrowYmd()}
                 value={date}

@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/shadcn/button';
 import Modal from '@/components/ui/Modal';
 import type { Job } from '@/store/api/endpoints/jobs';
 
+import { DateField } from '@/components/ui/DateField';
 interface JobVariationModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -266,8 +267,7 @@ export default function JobVariationModal({
             <label className="block text-sm font-medium text-slate-300 mb-1.5">
               Start Date
             </label>
-            <input
-              type="date"
+            <DateField
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
               className="w-full px-3 py-2 bg-slate-900 border border-slate-600 rounded-lg text-white text-sm focus:ring-2 focus:ring-emerald-500"

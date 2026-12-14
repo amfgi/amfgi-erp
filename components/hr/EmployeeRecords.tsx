@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
 
+import { DateField } from '@/components/ui/DateField';
 type AdvanceRow = { id: string; date: string; amount: number; note: string | null };
 type WarningRow = { id: string; date: string; note: string };
 
@@ -261,7 +262,7 @@ export function EmployeeRecords({
       >
         <label className="block text-xs font-medium uppercase tracking-wider text-slate-500">
           Date
-          <input className={fieldClass} type="date" value={warningDraft?.date ?? ''} onChange={(event) => setWarningDraft((current) => current && { ...current, date: event.target.value })} />
+          <DateField className={fieldClass} value={warningDraft?.date ?? ''} onChange={(event) => setWarningDraft((current) => current && { ...current, date: event.target.value })} />
         </label>
         <label className="mt-3 block text-xs font-medium uppercase tracking-wider text-slate-500">
           Note
@@ -286,7 +287,7 @@ export function EmployeeRecords({
       >
         <label className="block text-xs font-medium uppercase tracking-wider text-slate-500">
           Date
-          <input className={fieldClass} type="date" value={advanceDraft?.date ?? ''} onChange={(event) => setAdvanceDraft((current) => current && { ...current, date: event.target.value })} />
+          <DateField className={fieldClass} value={advanceDraft?.date ?? ''} onChange={(event) => setAdvanceDraft((current) => current && { ...current, date: event.target.value })} />
         </label>
         <label className="mt-3 block text-xs font-medium uppercase tracking-wider text-slate-500">
           Amount

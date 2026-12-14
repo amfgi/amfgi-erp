@@ -43,6 +43,7 @@ import {
   type PartyContactRow,
 } from '@/lib/partyFormUi';
 
+import { DateField } from '@/components/ui/DateField';
 type CustomerFormMode = 'create' | 'edit';
 
 const FILTER_OPTIONS: Array<{ value: CustomerFilter; label: string }> = [
@@ -1215,8 +1216,7 @@ export default function CustomersPage() {
               />
             </FormField>
             <FormField label="Trade license expiry">
-              <input
-                type="date"
+              <DateField
                 value={partyForm.trade_license_expiry}
                 onChange={(event) =>
                   setPartyForm((prev) => ({ ...prev, trade_license_expiry: event.target.value }))
@@ -1242,8 +1242,7 @@ export default function CustomersPage() {
               />
             </FormField>
             <FormField label="TRN expiry">
-              <input
-                type="date"
+              <DateField
                 value={partyForm.trn_expiry}
                 onChange={(event) => setPartyForm((prev) => ({ ...prev, trn_expiry: event.target.value }))}
                 className="w-full rounded-xl border px-3 py-2.5 text-sm outline-none ring-emerald-500/30 transition focus:ring-2"

@@ -1,16 +1,24 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import PaymentDocuments from '@/components/accounting/PaymentDocuments';
 import Modal from '@/components/ui/Modal';
 import SearchSelect from '@/components/ui/SearchSelect';
 import { Button } from '@/components/ui/shadcn/button';
-import { formatMoney } from '@/lib/accounting/rules';
+import {
+  nextPaymentAccountMemory,
+  selectionFromPaymentAccountMemory,
+  type PaymentAccountMemory,
+} from '@/lib/accounting/paymentAccountMemory';
+import { filsToDecimalString, formatMoney } from '@/lib/accounting/rules';
 import { documentDateProblem, EARLIER_OR_TODAY_MESSAGE } from '@/lib/documents/documentDateLimit';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
+import { formatDate } from '@/lib/utils/formatters';
 import { useVatRate } from '@/lib/accounting/useVatRate';
 import { CUSTOMER_LEDGER_CHOICE, decimalToFils, lineTotalFils, proformaVatFils } from '@/lib/sales/invoicePosting';
 
+import { DateField } from '@/components/ui/DateField';
 type InvoiceLine = {
   id: string;
   item: string;
@@ -31,12 +39,22 @@ export type SalesInvoiceView = {
   includeVat: boolean;
   subtotal: number;
   vatAmount: number;
+  paidFils: number;
+  openFils: number;
   salesQueryId: string | null;
   purchaseOrderNumber: string | null;
   customer: { id: string; name: string };
   receivableAccountId: string | null;
   paymentJournalEntryId: string | null;
   lines: InvoiceLine[];
+  receipts: Array<{
+    id: string;
+    date: string;
+    amountFils: number;
+    method: 'CASH' | 'CHEQUE';
+    voided: boolean;
+    cheque: { number: string; status: 'PENDING' | 'CLEARED' | 'VOID' | 'BOUNCED' } | null;
+  }>;
 };
 
 type DraftLine = {
@@ -58,6 +76,7 @@ type FormOptions = {
   cashAccounts: Array<{ id: string; label: string }>;
   bankAccounts: Array<{ id: string; label: string }>;
   receivableLedgers: Array<{ id: string; label: string; customerId: string | null }>;
+  paymentAccountMemory?: PaymentAccountMemory;
 };
 
 const FIELD = 'mt-1.5 w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-60';
@@ -143,6 +162,7 @@ export default function InvoiceDocumentModal({
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [voidOpen, setVoidOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [documentsDialogOpen, setDocumentsDialogOpen] = useState(false);
   const [timing, setTiming] = useState<'later' | 'now'>('later');
   const [postDate, setPostDate] = useState(dubaiToday);
   const [paymentAccountId, setPaymentAccountId] = useState('');
@@ -150,6 +170,25 @@ export default function InvoiceDocumentModal({
   const [bankAccountId, setBankAccountId] = useState('');
   const [chequeNumber, setChequeNumber] = useState('');
   const [chequeDate, setChequeDate] = useState('');
+  const [payAmount, setPayAmount] = useState('');
+  const paymentChoiceDirty = useRef(false);
+  const memoryRevision = useRef(0);
+
+  const applyRememberedAccounts = useCallback((source: FormOptions | null, keepUserEdits: boolean) => {
+    const selection = selectionFromPaymentAccountMemory(
+      source?.paymentAccountMemory,
+      (source?.cashAccounts ?? []).map((account) => account.id),
+      (source?.bankAccounts ?? []).map((account) => account.id),
+    );
+    if (!keepUserEdits) {
+      setPayMethod(selection.method);
+      setPaymentAccountId(selection.cashAccountId);
+      setBankAccountId(selection.bankAccountId);
+      return;
+    }
+    setPaymentAccountId((current) => current || selection.cashAccountId);
+    setBankAccountId((current) => current || selection.bankAccountId);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -181,16 +220,25 @@ export default function InvoiceDocumentModal({
 
   const editable = canManage && (!invoice || (invoice.status === 'DRAFT' && !invoice.salesQueryId));
   const purchaseOrderLocked = Boolean(invoice?.salesQueryId);
-  const unpaid = invoice?.status === 'ISSUED' && Boolean(invoice.receivableAccountId) && !invoice.paymentJournalEntryId;
-  const paid = invoice?.status === 'ISSUED' && Boolean(invoice.paymentJournalEntryId);
+  const showBalance = invoice?.status === 'ISSUED' && Boolean(invoice.receivableAccountId);
+  const liveReceipt = (invoice?.receipts ?? []).some((receipt) => !receipt.voided);
 
   useEffect(() => {
     if (!editable && !convertOpen && !issueOpen && !paymentOpen) return;
     let cancelled = false;
+    const revisionAtStart = memoryRevision.current;
     fetch('/api/sales/invoices/options')
       .then((response) => readData<FormOptions>(response))
       .then((data) => {
-        if (!cancelled) setOptions(data);
+        if (cancelled) return;
+        const memoryMovedOn = memoryRevision.current !== revisionAtStart;
+        setOptions((current) => (
+          memoryMovedOn && current
+            ? { ...data, paymentAccountMemory: current.paymentAccountMemory }
+            : data
+        ));
+        if (memoryMovedOn || (!convertOpen && !issueOpen && !paymentOpen)) return;
+        applyRememberedAccounts(data, paymentChoiceDirty.current);
       })
       .catch(() => {
         if (!cancelled) setOptions({ customers: [], cashAccounts: [], bankAccounts: [], receivableLedgers: [] });
@@ -198,7 +246,7 @@ export default function InvoiceDocumentModal({
     return () => {
       cancelled = true;
     };
-  }, [editable, convertOpen, issueOpen, paymentOpen]);
+  }, [applyRememberedAccounts, editable, convertOpen, issueOpen, paymentOpen]);
 
   const customerItems = useMemo(() => {
     const items = (options?.customers ?? []).map((customer) => ({
@@ -222,11 +270,37 @@ export default function InvoiceDocumentModal({
   );
 
   function resetPaymentChoice() {
-    setPayMethod('CASH');
-    setPaymentAccountId('');
-    setBankAccountId('');
+    paymentChoiceDirty.current = false;
+    applyRememberedAccounts(options, false);
     setChequeNumber('');
     setChequeDate('');
+  }
+
+  function choosePayMethod(value: string) {
+    paymentChoiceDirty.current = true;
+    setPayMethod(value === 'CHEQUE' ? 'CHEQUE' : 'CASH');
+  }
+
+  function chooseCashAccount(id: string) {
+    paymentChoiceDirty.current = true;
+    setPaymentAccountId(id);
+  }
+
+  function chooseBankAccount(id: string) {
+    paymentChoiceDirty.current = true;
+    setBankAccountId(id);
+  }
+
+  function noteUsedPaymentAccount() {
+    memoryRevision.current += 1;
+    const accountId = payMethod === 'CHEQUE' ? bankAccountId : paymentAccountId;
+    setOptions((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        paymentAccountMemory: nextPaymentAccountMemory(current.paymentAccountMemory, payMethod, accountId),
+      };
+    });
   }
 
   function chequeProblem(): string | null {
@@ -239,9 +313,9 @@ export default function InvoiceDocumentModal({
 
   function paymentPayload(): Record<string, string> {
     if (payMethod === 'CHEQUE') {
-      return { method: 'CHEQUE', bankAccountId, chequeNumber: chequeNumber.trim(), chequeDate };
+      return { method: 'CHEQUE', bankAccountId, chequeNumber: chequeNumber.trim(), chequeDate, amount: payAmount };
     }
-    return { method: 'CASH', paymentAccountId };
+    return { method: 'CASH', paymentAccountId, amount: payAmount };
   }
 
   const convertLedger = useMemo(() => {
@@ -386,6 +460,7 @@ export default function InvoiceDocumentModal({
         }),
       });
       applySaved(await readData<SalesInvoiceView>(response));
+      if (timing === 'now') noteUsedPaymentAccount();
       setIssueOpen(false);
     } catch (issueError) {
       setError(issueError instanceof Error ? issueError.message : 'Could not issue the invoice');
@@ -422,6 +497,7 @@ export default function InvoiceDocumentModal({
         }),
       });
       applySaved(await readData<SalesInvoiceView>(response));
+      if (timing === 'now') noteUsedPaymentAccount();
       setConvertOpen(false);
     } catch (convertError) {
       setError(convertError instanceof Error ? convertError.message : 'Could not convert the proforma');
@@ -433,8 +509,23 @@ export default function InvoiceDocumentModal({
   function openPayment() {
     setPostDate(dubaiToday());
     resetPaymentChoice();
+    setPayAmount(invoice ? filsToDecimalString(invoice.openFils) : '');
     setError('');
     setPaymentOpen(true);
+  }
+
+  async function voidReceipt(receiptId: string) {
+    if (!invoice || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch(`/api/sales/invoices/${invoice.id}/receipts/${receiptId}/void`, { method: 'POST' });
+      applySaved(await readData<SalesInvoiceView>(response));
+    } catch (voidError) {
+      setError(voidError instanceof Error ? voidError.message : 'Could not void the receipt');
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function confirmPayment() {
@@ -453,6 +544,7 @@ export default function InvoiceDocumentModal({
         body: JSON.stringify({ date: postDate, ...paymentPayload() }),
       });
       applySaved(await readData<SalesInvoiceView>(response));
+      noteUsedPaymentAccount();
       setPaymentOpen(false);
     } catch (paymentError) {
       setError(paymentError instanceof Error ? paymentError.message : 'Could not receive the payment');
@@ -500,12 +592,12 @@ export default function InvoiceDocumentModal({
     : creatingInvoice
       ? 'New invoice'
       : 'New proforma';
-  const childOpen = convertOpen || issueOpen || paymentOpen || voidOpen || deleteOpen;
+  const childOpen = convertOpen || issueOpen || paymentOpen || voidOpen || deleteOpen || documentsDialogOpen;
   const showSave = editable && !creatingInvoice;
   const showIssue = Boolean(canManage && creatingInvoice);
   const showConvert = Boolean(canManage && invoice && invoice.status === 'DRAFT' && !invoice.salesQueryId);
   const showDelete = Boolean(canManage && invoice && invoice.status === 'DRAFT' && !invoice.salesQueryId && !invoice.receivableAccountId);
-  const showReceive = Boolean(canManage && unpaid);
+  const showReceive = Boolean(canManage && showBalance && (invoice?.openFils ?? 0) > 0);
   const showVoid = Boolean(canManage && invoice?.status === 'ISSUED');
 
   return (
@@ -556,7 +648,7 @@ export default function InvoiceDocumentModal({
               </div>
               <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 Date
-                <input type="date" max={dubaiToday()} value={invoiceDate} disabled={!editable} onChange={(event) => setInvoiceDate(event.target.value)} className={FIELD} />
+                <DateField max={dubaiToday()} value={invoiceDate} disabled={!editable} onChange={(event) => setInvoiceDate(event.target.value)} className={FIELD} />
               </label>
             </div>
             {invoice?.purchaseOrderNumber ? (
@@ -627,11 +719,68 @@ export default function InvoiceDocumentModal({
                 <span>Total</span>
                 <span>{moneyFromFils(invoice && !editable ? savedTotalFils : subtotalFils + vatFils)}</span>
               </div>
+              {showBalance && invoice ? (
+                <>
+                  <div className="flex justify-between py-1"><span>Paid</span><span>{moneyFromFils(invoice.paidFils)}</span></div>
+                  <div className="flex justify-between py-1 font-semibold"><span>Open</span><span>{moneyFromFils(invoice.openFils)}</span></div>
+                </>
+              ) : null}
             </div>
+            {invoice && invoice.receipts.length > 0 ? (
+              <div className="overflow-x-auto rounded-lg border border-border">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-muted/40 text-xs uppercase tracking-wide text-muted-foreground">
+                    <tr>
+                      <th className="px-3 py-2 font-semibold">Date</th>
+                      <th className="px-3 py-2 font-semibold">Method</th>
+                      <th className="px-3 py-2 font-semibold">Amount</th>
+                      <th className="px-3 py-2 font-semibold" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {invoice.receipts.map((receipt) => {
+                      const chequeStatus = receipt.cheque?.status === 'PENDING'
+                        ? 'Pending'
+                        : receipt.cheque?.status === 'CLEARED'
+                          ? 'Cleared'
+                          : receipt.cheque?.status === 'BOUNCED'
+                            ? 'Bounced'
+                            : '';
+                      const methodLabel = receipt.method === 'CASH'
+                        ? 'Cash'
+                        : ['Cheque', receipt.cheque?.number, chequeStatus].filter(Boolean).join(' · ');
+                      const canVoid = canManage && !receipt.voided && receipt.cheque?.status !== 'CLEARED';
+                      return (
+                        <tr key={receipt.id} className="border-t border-border">
+                          <td className="px-3 py-2">{formatDate(receipt.date)}</td>
+                          <td className="px-3 py-2">{methodLabel}</td>
+                          <td className="px-3 py-2 tabular-nums">{moneyFromFils(receipt.amountFils)}</td>
+                          <td className="px-3 py-2 text-right">
+                            {receipt.voided ? <span className="text-muted-foreground">Void</span> : canVoid ? (
+                              <button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:underline" disabled={busy} onClick={() => void voidReceipt(receipt.id)}>
+                                Void
+                              </button>
+                            ) : null}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
             <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Notes
               <textarea value={notes} disabled={!editable} rows={3} onChange={(event) => setNotes(event.target.value)} className={`${FIELD} resize-none`} />
             </label>
+            {invoice?.id ? (
+              <PaymentDocuments
+                kind="INVOICE"
+                targetKey={invoice.id}
+                canManage={canManage}
+                onDialogChange={setDocumentsDialogOpen}
+              />
+            ) : null}
           </div>
         ) : null}
       </Modal>
@@ -660,14 +809,22 @@ export default function InvoiceDocumentModal({
           <p className="text-sm text-foreground">Total {moneyFromFils(issueOpen ? subtotalFils + vatFils : savedTotalFils)}</p>
           <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             Payment
-            <select value={timing} onChange={(event) => setTiming(event.target.value === 'now' ? 'now' : 'later')} className={FIELD}>
+            <select
+              value={timing}
+              onChange={(event) => {
+                const now = event.target.value === 'now';
+                setTiming(now ? 'now' : 'later');
+                if (now) setPayAmount(filsToDecimalString(issueOpen ? subtotalFils + vatFils : savedTotalFils));
+              }}
+              className={FIELD}
+            >
               <option value="later">Pay later</option>
               <option value="now">Paid now</option>
             </select>
           </label>
           <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             Date
-            <input type="date" max={dubaiToday()} value={postDate} onChange={(event) => setPostDate(event.target.value)} className={FIELD} />
+            <DateField max={dubaiToday()} value={postDate} onChange={(event) => setPostDate(event.target.value)} className={FIELD} />
           </label>
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Customer ledger</p>
@@ -683,8 +840,12 @@ export default function InvoiceDocumentModal({
           {timing === 'now' ? (
             <>
               <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Amount
+                <input value={payAmount} inputMode="decimal" onChange={(event) => setPayAmount(event.target.value)} className={FIELD} />
+              </label>
+              <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 Method
-                <select value={payMethod} onChange={(event) => setPayMethod(event.target.value === 'CHEQUE' ? 'CHEQUE' : 'CASH')} className={FIELD}>
+                <select value={payMethod} onChange={(event) => choosePayMethod(event.target.value)} className={FIELD}>
                   <option value="CASH">Cash</option>
                   <option value="CHEQUE">Cheque</option>
                 </select>
@@ -695,7 +856,7 @@ export default function InvoiceDocumentModal({
                   <SearchSelect
                     items={cashItems}
                     value={paymentAccountId}
-                    onChange={setPaymentAccountId}
+                    onChange={chooseCashAccount}
                     placeholder="Petty cash or bank"
                     openOnFocus
                     minCharactersToSearch={0}
@@ -710,7 +871,7 @@ export default function InvoiceDocumentModal({
                     <SearchSelect
                       items={bankItems}
                       value={bankAccountId}
-                      onChange={setBankAccountId}
+                      onChange={chooseBankAccount}
                       placeholder="Bank"
                       openOnFocus
                       minCharactersToSearch={0}
@@ -722,9 +883,13 @@ export default function InvoiceDocumentModal({
                     Cheque number
                     <input value={chequeNumber} onChange={(event) => setChequeNumber(event.target.value)} className={FIELD} />
                   </label>
+                  <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Issue date
+                    <p className="mt-1.5 text-sm font-normal normal-case text-foreground">{formatDate(dubaiToday())}</p>
+                  </div>
                   <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    Cheque Date
-                    <input type="date" value={chequeDate} onChange={(event) => setChequeDate(event.target.value)} className={FIELD} />
+                    Cheque date
+                    <DateField value={chequeDate} onChange={(event) => setChequeDate(event.target.value)} className={FIELD} />
                   </label>
                 </>
               )}
@@ -744,7 +909,7 @@ export default function InvoiceDocumentModal({
           }
         }}
         title="Receive payment"
-        description="This clears the full balance on the customer ledger."
+        description="Amount defaults to the open balance."
         size="md"
         actions={(
           <>
@@ -755,14 +920,25 @@ export default function InvoiceDocumentModal({
       >
         <div className="flex flex-col gap-4">
           {error ? <p className="text-sm text-destructive">{error}</p> : null}
-          <p className="text-sm text-foreground">Total {moneyFromFils(savedTotalFils)}</p>
+          <p className="text-sm text-foreground">Open {moneyFromFils(invoice?.openFils ?? savedTotalFils)}</p>
           <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            Date
-            <input type="date" min={invoice?.invoiceDate} value={postDate} onChange={(event) => setPostDate(event.target.value)} className={FIELD} />
+            Amount
+            <input value={payAmount} inputMode="decimal" onChange={(event) => setPayAmount(event.target.value)} className={FIELD} />
           </label>
+          {payMethod === 'CHEQUE' ? (
+            <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Issue date
+              <p className="mt-1.5 text-sm font-normal normal-case text-foreground">{formatDate(dubaiToday())}</p>
+            </div>
+          ) : (
+            <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Date
+              <DateField min={invoice?.invoiceDate} max={dubaiToday()} value={postDate} onChange={(event) => setPostDate(event.target.value)} className={FIELD} />
+            </label>
+          )}
           <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             Method
-            <select value={payMethod} onChange={(event) => setPayMethod(event.target.value === 'CHEQUE' ? 'CHEQUE' : 'CASH')} className={FIELD}>
+            <select value={payMethod} onChange={(event) => choosePayMethod(event.target.value)} className={FIELD}>
               <option value="CASH">Cash</option>
               <option value="CHEQUE">Cheque</option>
             </select>
@@ -773,7 +949,7 @@ export default function InvoiceDocumentModal({
               <SearchSelect
                 items={cashItems}
                 value={paymentAccountId}
-                onChange={setPaymentAccountId}
+                onChange={chooseCashAccount}
                 placeholder="Petty cash or bank"
                 openOnFocus
                 minCharactersToSearch={0}
@@ -788,7 +964,7 @@ export default function InvoiceDocumentModal({
                 <SearchSelect
                   items={bankItems}
                   value={bankAccountId}
-                  onChange={setBankAccountId}
+                  onChange={chooseBankAccount}
                   placeholder="Bank"
                   openOnFocus
                   minCharactersToSearch={0}
@@ -801,8 +977,8 @@ export default function InvoiceDocumentModal({
                 <input value={chequeNumber} onChange={(event) => setChequeNumber(event.target.value)} className={FIELD} />
               </label>
               <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Cheque Date
-                <input type="date" value={chequeDate} onChange={(event) => setChequeDate(event.target.value)} className={FIELD} />
+                Cheque date
+                <DateField value={chequeDate} onChange={(event) => setChequeDate(event.target.value)} className={FIELD} />
               </label>
             </>
           )}
@@ -824,8 +1000,8 @@ export default function InvoiceDocumentModal({
         )}
       >
         <p className="text-sm text-foreground">
-          {paid
-            ? 'The receipt is reversed first, then the invoice. The customer ledger, sales, and VAT go back to where they were.'
+          {liveReceipt || invoice?.paymentJournalEntryId
+            ? 'The receipts are reversed first, then the invoice. The customer ledger, sales, and VAT go back to where they were.'
             : 'A reversal is saved. The customer ledger, sales, and VAT go back to where they were before this invoice.'}
         </p>
       </Modal>

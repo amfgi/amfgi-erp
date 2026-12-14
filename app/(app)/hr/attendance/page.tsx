@@ -24,6 +24,7 @@ import { TableSkeleton } from '@/components/ui/skeleton/TableSkeleton';
 import { cn } from '@/lib/utils';
 import { useGetHrAttendanceOverviewQuery } from '@/store/api/endpoints/hr';
 
+import { DateField } from '@/components/ui/DateField';
 function currentMonthYmd() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -446,9 +447,8 @@ export default function HrAttendancePage() {
           <label htmlFor="attendance-sheet-date" className="text-sm font-medium text-foreground">
             Work date
           </label>
-          <Input
+          <DateField
             id="attendance-sheet-date"
-            type="date"
             value={pickerDate}
             onChange={(e) => setPickerDate(e.target.value)}
             className="h-11 w-full text-base sm:text-sm"

@@ -20,6 +20,7 @@ import {
 import { readApiJson } from '@/lib/utils/readApiResponse';
 import type { PayCalculationMode } from '@/lib/hr/payroll/types';
 
+import { DateField } from '@/components/ui/DateField';
 type PayType = {
   id: string;
   name: string;
@@ -763,9 +764,8 @@ export default function EmployeeCompensationPanel({
 
           <div>
             <label className={labelClass}>Effective from (shared for basic + components)</label>
-            <Input
+            <DateField
               className="mt-1 max-w-xs"
-              type="date"
               value={effectiveFrom}
               onChange={(e) => setEffectiveFrom(e.target.value)}
             />

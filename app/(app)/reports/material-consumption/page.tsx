@@ -7,7 +7,6 @@ import toast from 'react-hot-toast';
 import MaterialConsumptionTable from '@/components/reports/MaterialConsumptionTable';
 import { Button } from '@/components/ui/shadcn/button';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/shadcn/card';
-import { Input } from '@/components/ui/shadcn/input';
 import { Select } from '@/components/ui/shadcn/select';
 import { Skeleton } from '@/components/ui/shadcn/skeleton';
 import {
@@ -18,6 +17,7 @@ import {
 import { cn } from '@/lib/utils';
 import { useLazyGetMaterialConsumptionQuery } from '@/store/hooks';
 
+import { DateField } from '@/components/ui/DateField';
 type MaterialLabelMode = 'name' | 'external';
 
 function defaultThisMonthRange() {
@@ -190,9 +190,8 @@ export default function MaterialConsumptionPage() {
             >
               From
             </label>
-            <Input
+            <DateField
               id="material-consumption-from"
-              type="date"
               value={from}
               disabled={datePreset === 'all'}
               onChange={(e) => {
@@ -210,9 +209,8 @@ export default function MaterialConsumptionPage() {
             >
               To
             </label>
-            <Input
+            <DateField
               id="material-consumption-to"
-              type="date"
               value={to}
               disabled={datePreset === 'all'}
               onChange={(e) => {

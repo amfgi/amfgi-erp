@@ -4,11 +4,11 @@ import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
-import { Input } from '@/components/ui/shadcn/input';
 import { Select } from '@/components/ui/shadcn/select';
 import { useGetJobByIdQuery, useUpdateJobMutation } from '@/store/hooks';
 import type { Job } from '@/store/api/endpoints/jobs';
 
+import { DateField } from '@/components/ui/DateField';
 type JobStatus = Job['status'];
 
 export type JobQuickEditTarget = Pick<Job, 'id' | 'jobNumber'>;
@@ -137,9 +137,8 @@ export default function JobQuickEditModal({ isOpen, onClose, job }: JobQuickEdit
             <label htmlFor="job-quick-edit-start-date" className="text-sm font-medium text-foreground">
               Start date
             </label>
-            <Input
+            <DateField
               id="job-quick-edit-start-date"
-              type="date"
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
               disabled={isFetching}
@@ -150,9 +149,8 @@ export default function JobQuickEditModal({ isOpen, onClose, job }: JobQuickEdit
             <label htmlFor="job-quick-edit-end-date" className="text-sm font-medium text-foreground">
               End date
             </label>
-            <Input
+            <DateField
               id="job-quick-edit-end-date"
-              type="date"
               value={endDate}
               onChange={(e) => setEndDate(e.target.value)}
               disabled={isFetching}

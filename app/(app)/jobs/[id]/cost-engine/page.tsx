@@ -63,6 +63,7 @@ import type {
   JobCostingSnapshotMeta,
 } from '@/store/api/endpoints/jobs';
 
+import { DateField } from '@/components/ui/DateField';
 type PricingMode = 'FIFO' | 'MOVING_AVERAGE' | 'CURRENT' | 'CUSTOM';
 
 type BudgetField = {
@@ -367,8 +368,7 @@ function JobExecutionScheduleEditor({
       <div className="mt-3 grid gap-3 md:grid-cols-2">
         <label className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
           Actual start
-          <input
-            type="date"
+          <DateField
             value={form.actualStartDate}
             onChange={(event) => setForm((current) => ({ ...current, actualStartDate: event.target.value }))}
             disabled={!canEdit}
@@ -377,8 +377,7 @@ function JobExecutionScheduleEditor({
         </label>
         <label className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
           Actual end
-          <input
-            type="date"
+          <DateField
             value={form.actualEndDate}
             onChange={(event) => setForm((current) => ({ ...current, actualEndDate: event.target.value }))}
             disabled={!canEdit}
@@ -2344,8 +2343,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
               <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">
                 Posting Date
               </label>
-              <input
-                type="date"
+              <DateField
                 value={postingDate}
                 onChange={(event) => setPostingDate(event.target.value)}
                 className="w-full rounded-2xl border border-border bg-white px-4 py-3 text-sm text-foreground outline-none transition focus:border-emerald-300 focus:ring-2 focus:ring-emerald-500/20 dark:border-border dark:bg-background"
@@ -3111,8 +3109,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                   </label>
                   <label className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
                     Entry date
-                    <input
-                      type="date"
+                    <DateField
                       value={progressEntryForm.entryDate}
                       onChange={(event) => setProgressEntryForm((current) => ({ ...current, entryDate: event.target.value }))}
                       className="mt-1.5 w-full rounded-xl border border-border bg-white px-3 py-2.5 text-sm font-normal text-foreground outline-none focus:border-emerald-300 dark:border-border dark:bg-background"

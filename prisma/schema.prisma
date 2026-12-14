@@ -97,6 +97,7 @@ model Company {
   visaPeriods              VisaPeriod[]
   employeeDocuments        EmployeeDocument[]
   employeeExtraFiles       EmployeeExtraFile[]
+  paymentDocuments         PaymentDocument[]
   employeeAdvances         EmployeeAdvance[]
   employeeWarnings         EmployeeWarning[]
   employeeFines            EmployeeFine[]
@@ -148,6 +149,7 @@ model Company {
   supplierCheques           SupplierCheque[]
   customerCheques           CustomerCheque[]
   salesInvoices             SalesInvoice[]
+  salesInvoiceReceipts      SalesInvoiceReceipt[]
   salesInvoiceLines         SalesInvoiceLine[]
   salesInvoiceCounter       SalesInvoiceCounter?
 }
@@ -1295,6 +1297,7 @@ model SalesInvoice {
   customer          Customer          @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict)
   lines             SalesInvoiceLine[]
   customerCheques   CustomerCheque[]
+  receipts          SalesInvoiceReceipt[]
   receivableAccount LedgerAccount?    @relation("InvoiceReceivable", fields: [receivableAccountId], references: [id], onDelete: Restrict)
   paymentAccount    LedgerAccount?    @relation("InvoicePayment", fields: [paymentAccountId], references: [id], onDelete: Restrict)
   journalEntry      JournalEntry?     @relation("InvoiceIssueJournal", fields: [journalEntryId], references: [id], onDelete: Restrict)
@@ -2248,6 +2251,24 @@ model EmployeeExtraFile {
   @@index([companyId, employeeId, createdAt])
 }
 
+model PaymentDocument {
+  id          String   @id @default(cuid())
+  companyId   String
+  kind        String
+  targetKey   String
+  fileName    String
+  extension   String
+  mimeType    String
+  sizeBytes   Int
+  mediaUrl    String
+  driveFileId String
+  createdAt   DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, kind, targetKey, createdAt])
+}
+
 model EmployeeAdvance {
   id           String   @id @default(cuid())
   companyId    String
@@ -3048,6 +3069,7 @@ model LedgerAccount {
   invoicePayments    SalesInvoice[] @relation("InvoicePayment")
   supplierBills SupplierBill[]   @relation("SupplierBillPayable")
   cashPayments  SupplierPayment[] @relation("SupplierPaymentCash")
+  invoiceReceiptCash SalesInvoiceReceipt[] @relation("InvoiceReceiptCash")
   chequeBanks          SupplierCheque[]  @relation("SupplierChequeBank")
   customerChequeBanks  CustomerCheque[]  @relation("CustomerChequeBank")
   incomeMaterials Material[] @relation("MaterialIncomeAccount")
@@ -3097,6 +3119,8 @@ model JournalEntry {
   supplierChequeClears SupplierCheque[]    @relation("SupplierChequeClearJournal")
   customerChequeClears CustomerCheque[]   @relation("CustomerChequeClearJournal")
   customerChequeBounces CustomerCheque[]  @relation("CustomerChequeBounceJournal")
+  salesInvoiceReceipts SalesInvoiceReceipt[] @relation("SalesInvoiceReceiptJournal")
+  salesInvoiceReceiptVoids SalesInvoiceReceipt[] @relation("SalesInvoiceReceiptVoid")
 
   @@unique([companyId, entryNumber])
   @@unique([companyId, idempotencyKey])
@@ -3168,6 +3192,11 @@ enum CustomerChequeStatus {
   CLEARED
   VOID
   BOUNCED
+}
+
+enum SalesInvoiceReceiptMethod {
+  CASH
+  CHEQUE
 }
 
 model SupplierBill {
@@ -3251,6 +3280,7 @@ model CustomerCheque {
   id                   String                @id @default(cuid())
   companyId            String
   invoiceId            String
+  receiptId            String?               @unique
   chequeNumber         String
   bankAccountId        String
   chequeDate           DateTime              @db.Date
@@ -3264,6 +3294,7 @@ model CustomerCheque {
 
   company       Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
   invoice       SalesInvoice  @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  receipt       SalesInvoiceReceipt? @relation(fields: [receiptId], references: [id], onDelete: Restrict)
   bankAccount   LedgerAccount @relation("CustomerChequeBank", fields: [bankAccountId], references: [id], onDelete: Restrict)
   clearJournal  JournalEntry? @relation("CustomerChequeClearJournal", fields: [clearJournalEntryId], references: [id], onDelete: Restrict)
   bounceJournal JournalEntry? @relation("CustomerChequeBounceJournal", fields: [bounceJournalEntryId], references: [id], onDelete: Restrict)
@@ -3273,4 +3304,28 @@ model CustomerCheque {
   @@index([invoiceId])
   @@index([clearJournalEntryId])
   @@index([bounceJournalEntryId])
+}
+
+model SalesInvoiceReceipt {
+  id                 String                    @id @default(cuid())
+  companyId          String
+  invoiceId          String
+  journalEntryId     String                    @unique
+  receiptDate        DateTime                  @db.Date
+  amount             Decimal                   @db.Decimal(18, 2)
+  method             SalesInvoiceReceiptMethod
+  cashAccountId      String?
+  voidedAt           DateTime?
+  voidJournalEntryId String?
+  createdAt          DateTime                  @default(now())
+
+  company      Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invoice      SalesInvoice   @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  cashAccount  LedgerAccount? @relation("InvoiceReceiptCash", fields: [cashAccountId], references: [id], onDelete: Restrict)
+  journalEntry JournalEntry   @relation("SalesInvoiceReceiptJournal", fields: [journalEntryId], references: [id], onDelete: Restrict)
+  voidJournal  JournalEntry?  @relation("SalesInvoiceReceiptVoid", fields: [voidJournalEntryId], references: [id], onDelete: Restrict)
+  cheque       CustomerCheque?
+
+  @@index([companyId, invoiceId])
+  @@index([voidJournalEntryId])
 }

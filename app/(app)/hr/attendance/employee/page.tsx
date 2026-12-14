@@ -59,6 +59,7 @@ import Modal from '@/components/ui/Modal';
 import SearchSelect from '@/components/ui/SearchSelect';
 import { cn } from '@/lib/utils';
 
+import { DateField } from '@/components/ui/DateField';
 type EmployeeListRow = AttendanceSheetEmployee & {
   employeeCode: string;
 };
@@ -1065,8 +1066,7 @@ export default function HrEmployeeAttendancePage() {
                       <option value="assigned">Assigned only</option>
                       <option value="exceptions">Exceptions only</option>
                     </select>
-                    <Input
-                      type="date"
+                    <DateField
                       min={dateBounds.min}
                       max={dateBounds.max}
                       value={insertDate}

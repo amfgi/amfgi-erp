@@ -6,7 +6,8 @@ import { insertCustomerCheque, prepareCustomerCheque } from '@/lib/accounting/cu
 import { convertChoiceProblem, receivableLinksForCustomers, resolveReceivableForPosting } from '@/lib/customers/customerReceivable';
 import { readVatHundredths } from '@/lib/accounting/companyVat';
 import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
-import { filsToDecimalString, type PostingSideFacts } from '@/lib/accounting/rules';
+import { filsToDecimalString, parseMoney, type PostingSideFacts } from '@/lib/accounting/rules';
+import { rememberPaymentAccount, readPaymentAccountMemory } from '@/lib/accounting/paymentAccountMemory';
 import { listPaymentAccounts } from '@/lib/accounting/supplierPayables';
 import { prisma } from '@/lib/db/prisma';
 import { documentDateProblem, EARLIER_OR_TODAY_MESSAGE } from '@/lib/documents/documentDateLimit';
@@ -19,8 +20,8 @@ import {
   invoiceIssueKey,
   invoiceJournalLines,
   invoiceListLabel,
+  invoiceOpenBalance,
   receiptJournalLines,
-  invoiceReceiptKey,
   invoiceReceiptVoidKey,
   invoiceVoidKey,
   isCustomerLedgerAccount,
@@ -41,6 +42,10 @@ const invoiceInclude = {
   customer: { select: { id: true, name: true } },
   salesQuery: { select: { id: true, poNumber: true } },
   lines: { orderBy: { sortOrder: 'asc' as const } },
+  receipts: {
+    orderBy: { createdAt: 'asc' as const },
+    include: { cheque: { select: { chequeNumber: true, status: true } } },
+  },
   journalEntry: { select: { id: true, entryNumber: true } },
   paymentJournal: { select: { id: true, entryNumber: true } },
   voidJournalEntry: { select: { id: true, entryNumber: true } },
@@ -58,6 +63,15 @@ export type SalesInvoiceLineView = {
   lineTotal: number;
 };
 
+export type SalesInvoiceReceiptView = {
+  id: string;
+  date: string;
+  amountFils: number;
+  method: 'CASH' | 'CHEQUE';
+  voided: boolean;
+  cheque: { number: string; status: 'PENDING' | 'CLEARED' | 'VOID' | 'BOUNCED' } | null;
+};
+
 export type SalesInvoiceView = {
   id: string;
   invoiceNumber: string;
@@ -69,6 +83,8 @@ export type SalesInvoiceView = {
   includeVat: boolean;
   subtotal: number;
   vatAmount: number;
+  paidFils: number;
+  openFils: number;
   salesQueryId: string | null;
   purchaseOrderNumber: string | null;
   customer: { id: string; name: string };
@@ -77,6 +93,7 @@ export type SalesInvoiceView = {
   paymentJournalEntryId: string | null;
   journalEntryId: string | null;
   lines: SalesInvoiceLineView[];
+  receipts: SalesInvoiceReceiptView[];
 };
 
 export type ProformaLineInput = {
@@ -143,6 +160,12 @@ function moneyNumber(value: { toString(): string } | number): number {
 
 function present(invoice: InvoiceRow): SalesInvoiceView {
   const status = invoice.status as InvoiceStatusName;
+  const totalFils = decimalToFils(invoice.subtotal) + decimalToFils(invoice.vatAmount);
+  const receiptPaidFils = invoice.receipts
+    .filter((receipt) => !receipt.voidedAt)
+    .reduce((sum, receipt) => sum + decimalToFils(receipt.amount), 0);
+  const legacyPaid = Boolean(invoice.paymentJournalEntryId);
+  const balance = invoiceOpenBalance({ totalFils, receiptPaidFils, legacyPaid });
   return {
     id: invoice.id,
     invoiceNumber: invoice.invoiceNumber,
@@ -151,8 +174,12 @@ function present(invoice: InvoiceRow): SalesInvoiceView {
     listStatus: invoiceListLabel({
       status,
       receivableAccountId: invoice.receivableAccountId,
-      paymentJournalEntryId: invoice.paymentJournalEntryId,
+      totalFils,
+      receiptPaidFils,
+      legacyPaid,
     }),
+    paidFils: balance.paidFils,
+    openFils: balance.openFils,
     invoiceDate: dateInput(invoice.invoiceDate),
     notes: invoice.notes ?? '',
     includeVat: invoice.includeVat === true,
@@ -173,7 +200,27 @@ function present(invoice: InvoiceRow): SalesInvoiceView {
       unitPrice: moneyNumber(line.unitPrice),
       lineTotal: moneyNumber(line.lineTotal),
     })),
+    receipts: invoice.receipts.map((receipt) => ({
+      id: receipt.id,
+      date: dateInput(receipt.receiptDate),
+      amountFils: decimalToFils(receipt.amount),
+      method: receipt.method,
+      voided: Boolean(receipt.voidedAt),
+      cheque: receipt.cheque
+        ? { number: receipt.cheque.chequeNumber, status: receipt.cheque.status }
+        : null,
+    })),
   };
+}
+
+function readReceiptAmount(raw: string | null, openFils: number): number {
+  if (raw == null) return openFils;
+  if (raw.trim() === '') throw new SalesError('Enter an amount greater than zero.');
+  const parsed = parseMoney(raw);
+  if (!parsed.ok) throw new SalesError(parsed.error);
+  if (parsed.fils <= 0) throw new SalesError('Enter an amount greater than zero.');
+  if (parsed.fils > openFils) throw new SalesError('The amount is higher than the open balance.');
+  return parsed.fils;
 }
 
 async function invoiceOrThrow(companyId: string, id: string): Promise<SalesInvoiceView> {
@@ -295,9 +342,9 @@ export function getInvoice(companyId: string, id: string) {
   return invoiceOrThrow(companyId, id);
 }
 
-export async function invoiceFormOptions(companyId: string) {
+export async function invoiceFormOptions(companyId: string, userId: string) {
   await ensureAccountingDefaults(prisma, companyId);
-  const [customers, payments, parent] = await Promise.all([
+  const [customers, payments, parent, paymentAccountMemory] = await Promise.all([
     prisma.customer.findMany({
       where: { companyId, isActive: true },
       select: { id: true, name: true, receivableAccountId: true },
@@ -308,6 +355,7 @@ export async function invoiceFormOptions(companyId: string) {
       where: { companyId, systemKey: 'accounts_receivable' },
       select: { id: true },
     }),
+    readPaymentAccountMemory(prisma, userId, companyId),
   ]);
   const children = parent
     ? await prisma.ledgerAccount.findMany({
@@ -330,6 +378,7 @@ export async function invoiceFormOptions(companyId: string) {
     }),
     cashAccounts: payments.cashAccounts.map((account) => ({ id: account.id, label: account.label })),
     bankAccounts: payments.bankAccounts.map((account) => ({ id: account.id, label: account.label })),
+    paymentAccountMemory,
     receivableLedgers: children
       .filter((row) => isCustomerLedgerAccount({
         accountId: row.id,
@@ -435,6 +484,21 @@ export async function updateProforma(input: ProformaInput & { id: string }) {
 
 export async function deleteProforma(companyId: string, id: string) {
   try {
+    const documentCount = await prisma.paymentDocument.count({
+      where: { companyId, kind: 'INVOICE', targetKey: id },
+    });
+    if (documentCount > 0) {
+      const invoice = await prisma.salesInvoice.findFirst({
+        where: { id, companyId },
+        select: { id: true, status: true, salesQueryId: true, journalEntryId: true },
+      });
+      if (!invoice) throw new SalesError('Invoice not found.', 404);
+      if (invoice.salesQueryId || invoice.journalEntryId || invoice.status !== 'DRAFT') {
+        throw new SalesError('Only a proforma with no purchase order can be deleted.');
+      }
+      const { purgePaymentDocuments } = await import('@/lib/accounting/paymentDocuments');
+      await purgePaymentDocuments(companyId, 'INVOICE', id);
+    }
     await prisma.$transaction(async (tx) => {
       await lockInvoice(tx, companyId, id);
       const invoice = await tx.salesInvoice.findFirst({
@@ -538,6 +602,7 @@ type IssueBooksInput = {
   bankAccountId: string | null;
   chequeNumber: string | null;
   chequeDate: string | null;
+  amount: string | null;
 };
 
 async function postInvoiceBooks(tx: Tx, input: IssueBooksInput) {
@@ -564,6 +629,8 @@ async function postInvoiceBooks(tx: Tx, input: IssueBooksInput) {
     })
     : null;
   const receiptAccountId = cheque?.clearingAccountId ?? paymentAccountId;
+  const totalFils = input.subtotalFils + input.vatFils;
+  const receiptFils = input.timing === 'now' ? readReceiptAmount(input.amount, totalFils) : null;
   const number = await allocateInvoiceNumber(tx, input.companyId);
   const memo = `Invoice ${number.invoiceNumber}`;
   const journalEntryId = await insertSavedJournalTx(tx, {
@@ -581,39 +648,87 @@ async function postInvoiceBooks(tx: Tx, input: IssueBooksInput) {
       partyName: input.customerName,
     }),
   });
-  let paymentJournalEntryId: string | null = null;
-  if (receiptAccountId) {
-    paymentJournalEntryId = await insertSavedJournalTx(tx, {
+  const receiptId = receiptFils == null ? null : randomUUID();
+  const receiptDate = cheque ? dubaiDate() : input.entryDate;
+  const receiptJournalEntryId = receiptAccountId && receiptFils != null && receiptId
+    ? await insertSavedJournalTx(tx, {
       companyId: input.companyId,
       userId: input.userId,
-      entryDate: input.entryDate,
-      idempotencyKey: cheque ? `sales-invoice-receipt:${cheque.id}` : invoiceReceiptKey(input.invoiceId),
+      entryDate: receiptDate,
+      idempotencyKey: `sales-invoice-receipt:${receiptId}`,
       lines: receiptJournalLines({
-        totalFils: input.subtotalFils + input.vatFils,
+        totalFils: receiptFils,
         paymentAccountId: receiptAccountId,
         receivableAccountId,
         memo,
         partyName: input.customerName,
       }),
-    });
-  }
+    })
+    : null;
   await assertReceivableNotInCredit(tx, input.companyId, receivableAccountId, [
     journalEntryId,
-    paymentJournalEntryId ?? '',
+    receiptJournalEntryId ?? '',
   ]);
   return {
     number,
     receivableAccountId,
-    paymentAccountId: receiptAccountId,
     journalEntryId,
-    paymentJournalEntryId,
     cheque,
+    receipt: receiptId && receiptJournalEntryId && receiptFils != null
+      ? {
+        id: receiptId,
+        journalEntryId: receiptJournalEntryId,
+        amountFils: receiptFils,
+        receiptDate,
+        method: cheque ? 'CHEQUE' as const : 'CASH' as const,
+        cashAccountId: cheque ? null : receiptAccountId,
+      }
+      : null,
   };
 }
 
 function readTiming(timing: string): 'later' | 'now' {
   if (timing !== 'later' && timing !== 'now') throw new SalesError('Choose Pay later or Paid now.');
   return timing;
+}
+
+async function savePostedReceipt(
+  tx: Tx,
+  input: {
+    companyId: string;
+    userId: string;
+    invoiceId: string;
+    receipt: NonNullable<Awaited<ReturnType<typeof postInvoiceBooks>>['receipt']>;
+    cheque: Awaited<ReturnType<typeof postInvoiceBooks>>['cheque'];
+  },
+) {
+  await tx.salesInvoiceReceipt.create({
+    data: {
+      id: input.receipt.id,
+      companyId: input.companyId,
+      invoiceId: input.invoiceId,
+      journalEntryId: input.receipt.journalEntryId,
+      receiptDate: input.receipt.receiptDate,
+      amount: filsToDecimalString(input.receipt.amountFils),
+      method: input.receipt.method,
+      cashAccountId: input.receipt.cashAccountId,
+    },
+  });
+  if (input.cheque) {
+    await insertCustomerCheque(tx, {
+      ...input.cheque,
+      companyId: input.companyId,
+      invoiceId: input.invoiceId,
+      amountFils: input.receipt.amountFils,
+      receiptId: input.receipt.id,
+    });
+  }
+  await rememberPaymentAccount(tx, {
+    userId: input.userId,
+    companyId: input.companyId,
+    method: input.receipt.method,
+    accountId: input.cheque?.bankAccountId ?? input.receipt.cashAccountId ?? '',
+  });
 }
 
 export async function convertProforma(input: {
@@ -628,6 +743,7 @@ export async function convertProforma(input: {
   bankAccountId?: string | null;
   chequeNumber?: string | null;
   chequeDate?: string | null;
+  amount?: string | null;
 }) {
   const timing = readTiming(input.timing);
   const entryDate = parseUtcDate(input.date);
@@ -662,6 +778,7 @@ export async function convertProforma(input: {
         bankAccountId: input.method === 'CHEQUE' ? input.bankAccountId ?? null : null,
         chequeNumber: input.method === 'CHEQUE' ? input.chequeNumber ?? null : null,
         chequeDate: input.method === 'CHEQUE' ? input.chequeDate ?? null : null,
+        amount: input.amount ?? null,
       });
       await tx.salesInvoice.update({
         where: { id: invoice.id },
@@ -672,18 +789,17 @@ export async function convertProforma(input: {
           proformaNumber: invoice.proformaNumber ?? invoice.invoiceNumber,
           invoiceDate: entryDate,
           receivableAccountId: posted.receivableAccountId,
-          paymentAccountId: posted.paymentAccountId,
           journalEntryId: posted.journalEntryId,
-          paymentJournalEntryId: posted.paymentJournalEntryId,
           issuedAt: new Date(),
         },
       });
-      if (posted.cheque) {
-        await insertCustomerCheque(tx, {
-          ...posted.cheque,
+      if (posted.receipt) {
+        await savePostedReceipt(tx, {
           companyId: input.companyId,
+          userId: input.userId,
           invoiceId: invoice.id,
-          amountFils: decimalToFils(invoice.subtotal) + decimalToFils(invoice.vatAmount),
+          receipt: posted.receipt,
+          cheque: posted.cheque,
         });
       }
     });
@@ -702,6 +818,7 @@ export async function issueInvoice(input: ProformaInput & {
   bankAccountId?: string | null;
   chequeNumber?: string | null;
   chequeDate?: string | null;
+  amount?: string | null;
 }) {
   const timing = readTiming(input.timing);
   const notes = input.notes.trim();
@@ -737,6 +854,7 @@ export async function issueInvoice(input: ProformaInput & {
         bankAccountId: input.method === 'CHEQUE' ? input.bankAccountId ?? null : null,
         chequeNumber: input.method === 'CHEQUE' ? input.chequeNumber ?? null : null,
         chequeDate: input.method === 'CHEQUE' ? input.chequeDate ?? null : null,
+        amount: input.amount ?? null,
       });
       await tx.salesInvoice.create({
         data: {
@@ -755,20 +873,19 @@ export async function issueInvoice(input: ProformaInput & {
           originalSubtotal: filsToDecimalString(subtotalFils),
           originalVatAmount: filsToDecimalString(vatFils),
           receivableAccountId: posted.receivableAccountId,
-          paymentAccountId: posted.paymentAccountId,
           journalEntryId: posted.journalEntryId,
-          paymentJournalEntryId: posted.paymentJournalEntryId,
           createdById: input.userId,
           issuedAt: new Date(),
           lines: { create: lineRows(input.companyId, cleaned) },
         },
       });
-      if (posted.cheque) {
-        await insertCustomerCheque(tx, {
-          ...posted.cheque,
+      if (posted.receipt) {
+        await savePostedReceipt(tx, {
           companyId: input.companyId,
+          userId: input.userId,
           invoiceId: id,
-          amountFils: subtotalFils + vatFils,
+          receipt: posted.receipt,
+          cheque: posted.cheque,
         });
       }
     });
@@ -788,16 +905,18 @@ export async function receiveInvoicePayment(input: {
   bankAccountId?: string | null;
   chequeNumber?: string | null;
   chequeDate?: string | null;
+  amount?: string | null;
 }) {
-  const entryDate = parseUtcDate(input.date);
-  const dateKey = dateInput(entryDate);
   const method = input.method === 'CHEQUE' ? 'CHEQUE' : 'CASH';
+  const entryDate = method === 'CHEQUE' ? dubaiDate() : parseUtcDate(input.date);
+  const dateKey = dateInput(entryDate);
+  if (method === 'CASH') assertNotAfterToday(input.date);
   try {
     await prisma.$transaction(async (tx) => {
       await lockInvoice(tx, input.companyId, input.id);
       const invoice = await tx.salesInvoice.findFirst({
         where: { id: input.id, companyId: input.companyId },
-        include: { customer: { select: { name: true } } },
+        include: { customer: { select: { name: true } }, receipts: { where: { voidedAt: null }, select: { amount: true } } },
       });
       if (!invoice) throw new SalesError('Invoice not found.', 404);
       if (invoice.status === 'VOID') throw new SalesError('A void invoice cannot take a receipt.');
@@ -811,6 +930,9 @@ export async function receiveInvoicePayment(input: {
         asSalesError(error);
       }
       const totalFils = decimalToFils(invoice.subtotal) + decimalToFils(invoice.vatAmount);
+      const paidFils = invoice.receipts.reduce((sum, receipt) => sum + decimalToFils(receipt.amount), 0);
+      const openFils = Math.max(0, totalFils - paidFils);
+      const amountFils = readReceiptAmount(input.amount ?? null, openFils);
       const cheque = method === 'CHEQUE'
         ? await prepareCustomerCheque(tx, {
           companyId: input.companyId,
@@ -823,34 +945,37 @@ export async function receiveInvoicePayment(input: {
       const paymentAccountId = cheque
         ? cheque.clearingAccountId
         : await assertCashAccount(tx, input.companyId, input.paymentAccountId);
-      const paymentJournalEntryId = await insertSavedJournalTx(tx, {
+      const receiptId = randomUUID();
+      const receiptJournalEntryId = await insertSavedJournalTx(tx, {
         companyId: input.companyId,
         userId: input.userId,
         entryDate,
-        idempotencyKey: cheque ? `sales-invoice-receipt:${cheque.id}` : invoiceReceiptKey(invoice.id),
+        idempotencyKey: `sales-invoice-receipt:${receiptId}`,
         lines: receiptJournalLines({
-          totalFils,
+          totalFils: amountFils,
           paymentAccountId,
           receivableAccountId: invoice.receivableAccountId,
           memo: `Invoice ${invoice.invoiceNumber}`,
           partyName: invoice.customer.name,
         }),
       });
-      await tx.salesInvoice.update({
-        where: { id: invoice.id },
-        data: { paymentAccountId, paymentJournalEntryId },
+      await savePostedReceipt(tx, {
+        companyId: input.companyId,
+        userId: input.userId,
+        invoiceId: invoice.id,
+        cheque,
+        receipt: {
+          id: receiptId,
+          journalEntryId: receiptJournalEntryId,
+          amountFils,
+          receiptDate: entryDate,
+          method,
+          cashAccountId: cheque ? null : paymentAccountId,
+        },
       });
-      if (cheque) {
-        await insertCustomerCheque(tx, {
-          ...cheque,
-          companyId: input.companyId,
-          invoiceId: invoice.id,
-          amountFils: totalFils,
-        });
-      }
       await assertReceivableNotInCredit(tx, input.companyId, invoice.receivableAccountId, [
         invoice.journalEntryId,
-        paymentJournalEntryId,
+        receiptJournalEntryId,
       ]);
     });
   } catch (error) {
@@ -880,6 +1005,72 @@ async function reverseSaved(tx: Tx, input: {
   return insertSavedReversalTx(tx, input);
 }
 
+async function lockInvoiceCheques(tx: Tx, companyId: string, invoiceId: string) {
+  await tx.$queryRaw`
+    SELECT id FROM "CustomerCheque"
+    WHERE "invoiceId" = ${invoiceId} AND "companyId" = ${companyId}
+    ORDER BY id
+    FOR UPDATE
+  `;
+  return tx.customerCheque.findMany({
+    where: { companyId, invoiceId },
+    select: { id: true, status: true },
+  });
+}
+
+function clearedChequeError(cheques: Array<{ status: string }>) {
+  if (cheques.some((cheque) => cheque.status === 'CLEARED')) {
+    throw new SalesError('A cleared cheque cannot be voided here.');
+  }
+}
+
+export async function voidInvoiceReceipt(input: { companyId: string; id: string; receiptId: string; userId: string }) {
+  const entryDate = dubaiDate();
+  try {
+    await prisma.$transaction(async (tx) => {
+      await lockInvoice(tx, input.companyId, input.id);
+      const receipt = await tx.salesInvoiceReceipt.findFirst({
+        where: { id: input.receiptId, companyId: input.companyId, invoiceId: input.id },
+        include: { cheque: true },
+      });
+      if (!receipt) throw new SalesError('Receipt not found.', 404);
+      if (receipt.voidedAt) return;
+      let chequeStatus = receipt.cheque?.status ?? null;
+      if (receipt.cheque) {
+        await tx.$queryRaw`
+          SELECT id FROM "CustomerCheque" WHERE id = ${receipt.cheque.id} AND "companyId" = ${input.companyId} FOR UPDATE
+        `;
+        const cheque = await tx.customerCheque.findFirst({
+          where: { id: receipt.cheque.id, companyId: input.companyId },
+          select: { status: true },
+        });
+        chequeStatus = cheque?.status ?? null;
+        if (chequeStatus === 'CLEARED') throw new SalesError('A cleared cheque cannot be voided here.');
+      }
+      const reversalId = await reverseSaved(tx, {
+        companyId: input.companyId,
+        userId: input.userId,
+        sourceId: receipt.journalEntryId,
+        idempotencyKey: `sales-invoice-receipt-void:${receipt.id}`,
+        entryDate,
+      });
+      await tx.salesInvoiceReceipt.update({
+        where: { id: receipt.id },
+        data: { voidedAt: new Date(), voidJournalEntryId: reversalId },
+      });
+      if (receipt.cheque && chequeStatus === 'PENDING') {
+        await tx.customerCheque.update({
+          where: { id: receipt.cheque.id },
+          data: { status: 'VOID' },
+        });
+      }
+    });
+  } catch (error) {
+    asSalesError(error);
+  }
+  return invoiceOrThrow(input.companyId, input.id);
+}
+
 export async function voidInvoice(input: { companyId: string; id: string; userId: string }) {
   const entryDate = dubaiDate();
   try {
@@ -904,27 +1095,61 @@ export async function voidInvoice(input: { companyId: string; id: string; userId
         asSalesError(error);
       }
       if (!invoice.journalEntryId) throw new SalesError('This invoice has no journal to reverse.');
-      const activeCheque = await tx.customerCheque.findFirst({
-        where: { companyId: input.companyId, invoiceId: invoice.id, status: { in: ['PENDING', 'CLEARED'] } },
-        select: { id: true, status: true },
+      const cheques = await lockInvoiceCheques(tx, input.companyId, invoice.id);
+      clearedChequeError(cheques);
+      const receipts = await tx.salesInvoiceReceipt.findMany({
+        where: { companyId: input.companyId, invoiceId: invoice.id },
       });
-      if (activeCheque?.status === 'CLEARED') throw new SalesError('A cleared cheque cannot be voided here.');
       const reversed: string[] = [];
-      for (const step of journalsToReverse(Boolean(invoice.paymentJournalEntryId))) {
-        const sourceId = step === 'receipt' ? invoice.paymentJournalEntryId : invoice.journalEntryId;
-        if (!sourceId) continue;
-        reversed.push(await reverseSaved(tx, {
+      const live = receipts.filter((receipt) => !receipt.voidedAt);
+      if (receipts.length > 0) {
+        for (const receipt of live) {
+          reversed.push(await reverseSaved(tx, {
+            companyId: input.companyId,
+            userId: input.userId,
+            sourceId: receipt.journalEntryId,
+            idempotencyKey: `sales-invoice-receipt-void:${receipt.id}`,
+            entryDate,
+          }));
+          await tx.salesInvoiceReceipt.update({
+            where: { id: receipt.id },
+            data: { voidedAt: new Date(), voidJournalEntryId: reversed[reversed.length - 1] },
+          });
+        }
+      } else {
+        const pending = cheques.find((cheque) => cheque.status === 'PENDING');
+        for (const step of journalsToReverse(Boolean(invoice.paymentJournalEntryId))) {
+          const sourceId = step === 'receipt' ? invoice.paymentJournalEntryId : invoice.journalEntryId;
+          if (!sourceId) continue;
+          reversed.push(await reverseSaved(tx, {
+            companyId: input.companyId,
+            userId: input.userId,
+            sourceId,
+            idempotencyKey: step === 'receipt'
+              ? (pending ? `sales-invoice-receipt-void:${pending.id}` : invoiceReceiptVoidKey(invoice.id))
+              : invoiceVoidKey(invoice.id),
+            entryDate,
+          }));
+        }
+      }
+      const pendingIds = cheques.filter((cheque) => cheque.status === 'PENDING').map((cheque) => cheque.id);
+      if (pendingIds.length > 0) {
+        await tx.customerCheque.updateMany({
+          where: { id: { in: pendingIds }, companyId: input.companyId },
+          data: { status: 'VOID' },
+        });
+      }
+      const invoiceReversal = receipts.length > 0
+        ? await reverseSaved(tx, {
           companyId: input.companyId,
           userId: input.userId,
-          sourceId,
-          idempotencyKey: step === 'receipt'
-            ? (activeCheque ? `sales-invoice-receipt-void:${activeCheque.id}` : invoiceReceiptVoidKey(invoice.id))
-            : invoiceVoidKey(invoice.id),
+          sourceId: invoice.journalEntryId,
+          idempotencyKey: invoiceVoidKey(invoice.id),
           entryDate,
-        }));
-      }
-      const invoiceReversal = reversed[reversed.length - 1];
+        })
+        : reversed[reversed.length - 1];
       if (!invoiceReversal) throw new SalesError('This invoice has no journal to reverse.');
+      if (receipts.length > 0) reversed.push(invoiceReversal);
       await tx.salesInvoice.update({
         where: { id: invoice.id },
         data: {
@@ -933,16 +1158,10 @@ export async function voidInvoice(input: { companyId: string; id: string; userId
           voidedAt: new Date(),
         },
       });
-      if (activeCheque?.status === 'PENDING') {
-        await tx.customerCheque.update({
-          where: { id: activeCheque.id },
-          data: { status: 'VOID' },
-        });
-      }
       if (invoice.receivableAccountId) {
         await assertReceivableNotInCredit(tx, input.companyId, invoice.receivableAccountId, [
           invoice.journalEntryId,
-          invoice.paymentJournalEntryId ?? '',
+          ...(receipts.length > 0 ? live.map((receipt) => receipt.journalEntryId) : [invoice.paymentJournalEntryId ?? '']),
           ...reversed,
         ]);
       }

@@ -70,6 +70,7 @@ import { formatDateTime } from '@/lib/utils/formatters';
 import { driveStoredUrlToOpenUrl } from '@/lib/utils/googleDriveUrl';
 import toast from 'react-hot-toast';
 
+import { DateField } from '@/components/ui/DateField';
 type Tab = 'overview' | 'visa' | 'documents' | 'compensation' | 'access' | 'records';
 
 interface CatalogDocType {
@@ -1183,7 +1184,7 @@ export function EmployeeProfileView({ employeeId }: { employeeId: string }) {
                   </label>
                   <label className="block">
                     <span className={labelClass}>Date of birth</span>
-                    <input name="dateOfBirth" type="date" defaultValue={toInputDate(emp.dateOfBirth)} disabled={!canEdit} className={fieldClass} />
+                    <DateField name="dateOfBirth" defaultValue={toInputDate(emp.dateOfBirth)} disabled={!canEdit} className={fieldClass} />
                   </label>
                   <label className="block">
                     <span className={labelClass}>Gender</span>
@@ -1330,11 +1331,11 @@ export function EmployeeProfileView({ employeeId }: { employeeId: string }) {
                   </label>
                   <label className="block">
                     <span className={labelClass}>Hire date</span>
-                    <input name="hireDate" type="date" defaultValue={toInputDate(emp.hireDate)} disabled={!canEdit} className={fieldClass} />
+                    <DateField name="hireDate" defaultValue={toInputDate(emp.hireDate)} disabled={!canEdit} className={fieldClass} />
                   </label>
                   <label className="block">
                     <span className={labelClass}>Termination date</span>
-                    <input name="terminationDate" type="date" defaultValue={toInputDate(emp.terminationDate)} disabled={!canEdit} className={fieldClass} />
+                    <DateField name="terminationDate" defaultValue={toInputDate(emp.terminationDate)} disabled={!canEdit} className={fieldClass} />
                   </label>
                   <label className="block">
                     <span className={labelClass}>Employment status</span>
@@ -1433,11 +1434,11 @@ export function EmployeeProfileView({ employeeId }: { employeeId: string }) {
                     </label>
                     <label className="block">
                       <span className={labelClass}>Start</span>
-                      <input name="startDate" type="date" required defaultValue={toInputDate(editingVisa?.startDate)} className={fieldClass} />
+                      <DateField name="startDate" required defaultValue={toInputDate(editingVisa?.startDate)} className={fieldClass} />
                     </label>
                     <label className="block">
                       <span className={labelClass}>End</span>
-                      <input name="endDate" type="date" required defaultValue={toInputDate(editingVisa?.endDate)} className={fieldClass} />
+                      <DateField name="endDate" required defaultValue={toInputDate(editingVisa?.endDate)} className={fieldClass} />
                     </label>
                     <label className="block sm:col-span-2">
                       <span className={labelClass}>Status</span>
@@ -1822,11 +1823,11 @@ export function EmployeeProfileView({ employeeId }: { employeeId: string }) {
                     </label>
                     <label className="block">
                       <span className={labelClass}>Issue date</span>
-                      <input name="issueDate" type="date" defaultValue={toInputDate(editingDoc.issueDate)} className={fieldClass} />
+                      <DateField name="issueDate" defaultValue={toInputDate(editingDoc.issueDate)} className={fieldClass} />
                     </label>
                     <label className="block">
                       <span className={labelClass}>Expiry date</span>
-                      <input name="expiryDate" type="date" defaultValue={toInputDate(editingDoc.expiryDate)} className={fieldClass} />
+                      <DateField name="expiryDate" defaultValue={toInputDate(editingDoc.expiryDate)} className={fieldClass} />
                     </label>
                     <label className="block sm:col-span-2">
                       <span className={labelClass}>Notes</span>
@@ -1927,11 +1928,11 @@ export function EmployeeProfileView({ employeeId }: { employeeId: string }) {
                     </label>
                     <label className="block">
                       <span className={labelClass}>Issue date</span>
-                      <input name="issueDate" type="date" className={fieldClass} />
+                      <DateField name="issueDate" className={fieldClass} />
                     </label>
                     <label className="block">
                       <span className={labelClass}>Expiry date</span>
-                      <input name="expiryDate" type="date" className={fieldClass} />
+                      <DateField name="expiryDate" className={fieldClass} />
                     </label>
                     <label className="block sm:col-span-2">
                       <span className={labelClass}>Notes</span>

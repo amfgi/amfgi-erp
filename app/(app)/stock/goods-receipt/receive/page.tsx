@@ -43,6 +43,7 @@ import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
 import { cn } from '@/lib/utils';
 import { formatDate } from '@/lib/utils/formatters';
 
+import { DateField } from '@/components/ui/DateField';
 interface LineItem {
   id: string;
   batchId: string;
@@ -860,8 +861,7 @@ function ReceiptEditor({
               <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
                 Receipt date
               </label>
-              <input
-                type="date"
+              <DateField
                 required
                 max={dubaiTodayYmd()}
                 value={date}

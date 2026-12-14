@@ -18,6 +18,7 @@ import {
   type MaterialUomDto,
 } from '@/store/hooks';
 
+import { DateField } from '@/components/ui/DateField';
 interface TransferLine {
   id: string;
   materialId: string;
@@ -356,7 +357,7 @@ export default function MultiInterCompanyTransferPage() {
               <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
                 Transfer date
               </label>
-              <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={controlInputClass} />
+              <DateField value={date} onChange={(e) => setDate(e.target.value)} className={controlInputClass} />
             </div>
             <div>
               <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">Notes</label>

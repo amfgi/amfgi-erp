@@ -8,6 +8,7 @@ import {
   type CashAccountFacts,
 } from '@/lib/accounting/rules';
 import { AccountingError, insertSavedJournalTx, insertSavedReversalTx } from '@/lib/accounting/service';
+import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 
 type Tx = Prisma.TransactionClient;
@@ -66,10 +67,10 @@ function cashFacts(account: {
 export function customerChequeConflictMessage(error: unknown): string | null {
   if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') return null;
   const target = JSON.stringify(error.meta ?? {});
-  if (target.includes('one_active_invoice') || target.includes('invoiceId')) {
-    return 'This invoice already has a pending or cleared cheque.';
+  if (target.includes('active_number') || target.includes('chequeNumber')) {
+    return 'That cheque number is already pending or cleared.';
   }
-  return 'That cheque number is already pending or cleared.';
+  return null;
 }
 
 async function assertChequeBank(tx: Tx, companyId: string, bankAccountId: string) {
@@ -114,13 +115,6 @@ export async function prepareCustomerCheque(
   if (!chequeDate) throw new AccountingError('Enter the cheque date.');
   await assertChequeBank(tx, input.companyId, bankAccountId);
   const parsedDate = parseIsoDate(chequeDate);
-  if (input.invoiceId) {
-    const active = await tx.customerCheque.findFirst({
-      where: { companyId: input.companyId, invoiceId: input.invoiceId, status: { in: [...ACTIVE] } },
-      select: { id: true },
-    });
-    if (active) throw new AccountingError('This invoice already has a pending or cleared cheque.');
-  }
   const duplicate = await tx.customerCheque.findFirst({
     where: {
       companyId: input.companyId,
@@ -142,7 +136,7 @@ export async function prepareCustomerCheque(
 
 export async function insertCustomerCheque(
   tx: Tx,
-  input: PreparedCustomerCheque & { companyId: string; invoiceId: string; amountFils: number },
+  input: PreparedCustomerCheque & { companyId: string; invoiceId: string; amountFils: number; receiptId: string },
 ): Promise<void> {
   try {
     await tx.customerCheque.create({
@@ -150,6 +144,7 @@ export async function insertCustomerCheque(
         id: input.id,
         companyId: input.companyId,
         invoiceId: input.invoiceId,
+        receiptId: input.receiptId,
         chequeNumber: input.chequeNumber,
         bankAccountId: input.bankAccountId,
         chequeDate: input.chequeDate,
@@ -201,24 +196,51 @@ export async function clearCustomerCheque(
   });
 }
 
+async function lockInvoiceRow(tx: Tx, companyId: string, invoiceId: string) {
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM "SalesInvoice" WHERE "id" = ${invoiceId} AND "companyId" = ${companyId} FOR UPDATE
+  `;
+  if (rows.length === 0) throw new AccountingError('Invoice not found.', 404);
+}
+
 export async function bounceCustomerCheque(
   tx: Tx,
   input: { companyId: string; userId: string | null; chequeId: string; bouncedOn: string },
 ): Promise<void> {
   const cheque = await tx.customerCheque.findFirst({
     where: { id: input.chequeId, companyId: input.companyId },
-    include: { invoice: true },
+    select: { id: true, invoiceId: true },
   });
   if (!cheque) throw new AccountingError('Cheque not found.', 404);
+  await lockInvoiceRow(tx, input.companyId, cheque.invoiceId);
   await tx.$queryRaw`SELECT id FROM "CustomerCheque" WHERE id = ${cheque.id} AND "companyId" = ${input.companyId} FOR UPDATE`;
   const current = await tx.customerCheque.findFirst({
     where: { id: cheque.id, companyId: input.companyId },
-    include: { invoice: true },
+    include: { invoice: true, receipt: true },
   });
   if (!current || current.status !== 'PENDING') throw new AccountingError('Only a pending cheque can be marked bounced.');
-  if (!current.invoice.paymentJournalEntryId) throw new AccountingError('This payment is already void.');
   const bouncedOn = parseIsoDate(input.bouncedOn);
   if (bouncedOn < current.chequeDate) throw new AccountingError('The date cannot be before the cheque date.');
+  if (current.receiptId) {
+    if (!current.receipt || current.receipt.voidedAt) throw new AccountingError('This payment is already void.');
+    const reversalId = await insertSavedReversalTx(tx, {
+      companyId: input.companyId,
+      userId: input.userId,
+      sourceId: current.receipt.journalEntryId,
+      idempotencyKey: `sales-invoice-receipt-void:${current.receiptId}`,
+      entryDate: bouncedOn,
+    });
+    await tx.salesInvoiceReceipt.update({
+      where: { id: current.receiptId },
+      data: { voidedAt: new Date(), voidJournalEntryId: reversalId },
+    });
+    await tx.customerCheque.update({
+      where: { id: current.id },
+      data: { status: 'BOUNCED', bouncedOn, bounceJournalEntryId: reversalId },
+    });
+    return;
+  }
+  if (!current.invoice.paymentJournalEntryId) throw new AccountingError('This payment is already void.');
   const reversalId = await insertSavedReversalTx(tx, {
     companyId: input.companyId,
     userId: input.userId,
@@ -240,6 +262,8 @@ export type ChequeRegisterRow = {
   id: string;
   type: 'PAYABLE' | 'RECEIVABLE';
   date: string;
+  issueDate: string;
+  issuedAt: string;
   chequeNumber: string;
   partyName: string;
   documentNumber: string;
@@ -256,7 +280,13 @@ export async function listCustomerCheques(db: Reader, companyId: string): Promis
     where: { companyId },
     include: {
       bankAccount: { select: { name: true } },
-      invoice: { include: { customer: { select: { name: true } } } },
+      receipt: { include: { journalEntry: { select: { entryDate: true } } } },
+      invoice: {
+        include: {
+          customer: { select: { name: true } },
+          paymentJournal: { select: { entryDate: true } },
+        },
+      },
     },
     orderBy: [{ chequeDate: 'desc' }, { createdAt: 'desc' }],
   });
@@ -264,6 +294,12 @@ export async function listCustomerCheques(db: Reader, companyId: string): Promis
     id: row.id,
     type: 'RECEIVABLE' as const,
     date: dateKey(row.chequeDate),
+    issueDate: row.receipt?.journalEntry
+      ? dateKey(row.receipt.journalEntry.entryDate)
+      : row.invoice.paymentJournal
+        ? dateKey(row.invoice.paymentJournal.entryDate)
+        : dubaiTodayYmd(row.createdAt),
+    issuedAt: row.createdAt.toISOString(),
     chequeNumber: row.chequeNumber,
     partyName: row.invoice.customer.name,
     documentNumber: row.invoice.invoiceNumber,

@@ -13,6 +13,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const date = typeof record.date === 'string' ? record.date.trim() : '';
     const paymentAccountId = typeof record.paymentAccountId === 'string' ? record.paymentAccountId.trim() : '';
     const method = record.method === 'CHEQUE' ? 'CHEQUE' : 'CASH';
+    const amount = !Object.prototype.hasOwnProperty.call(record, 'amount')
+      ? null
+      : typeof record.amount === 'string'
+        ? record.amount
+        : '';
     return successResponse(await receiveInvoicePayment({
       companyId: session.companyId,
       id,
@@ -20,6 +25,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       date,
       paymentAccountId,
       method,
+      amount,
       bankAccountId: method === 'CHEQUE' && typeof record.bankAccountId === 'string' ? record.bankAccountId : null,
       chequeNumber: method === 'CHEQUE' && typeof record.chequeNumber === 'string' ? record.chequeNumber : null,
       chequeDate: method === 'CHEQUE' && typeof record.chequeDate === 'string' ? record.chequeDate : null,

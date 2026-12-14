@@ -22,6 +22,7 @@ import { draftDiffersFromScheduleBaseline, draftStatusDiffersFromScheduleBaselin
 import TimeEntryInput, { TIME_ENTRY_FLAT_INPUT_CLASS } from '@/components/hr/TimeEntryInput';
 import { cn } from '@/lib/utils';
 
+import { DateField } from '@/components/ui/DateField';
 export interface AttendanceGridEmployee {
   id: string;
   fullName: string;
@@ -854,8 +855,7 @@ export default function AttendanceEntryGrid({
           return (
             <div key={columnKey} className={cn(cellClassName, 'px-2 py-1.5')}>
               <div className="flex min-w-0 items-center gap-2">
-                <input
-                  type="date"
+                <DateField
                   value={draft.workDate ?? ''}
                   min={monthDateBounds?.min}
                   max={monthDateBounds?.max}

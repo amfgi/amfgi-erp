@@ -29,6 +29,7 @@ import {
   type DispatchRevisionLineDto,
 } from '@/store/hooks';
 
+import { DateField } from '@/components/ui/DateField';
 const generateId = () => `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
 
 /** Convert entered quantity to base UOM amount (stock is stored in base units). */
@@ -828,8 +829,7 @@ export default function DispatchMaterialsPage() {
               <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
                 Dispatch Date
               </label>
-              <input
-                type="date"
+              <DateField
                 required
                 max={dubaiTomorrowYmd()}
                 value={date}

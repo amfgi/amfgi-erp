@@ -16,7 +16,7 @@ export const VAT_ACCOUNT_TYPE = 'Other Current Liability';
 export const CUSTOMER_LEDGER_CHOICE = 'customer';
 
 export type InvoiceStatusName = 'DRAFT' | 'ISSUED' | 'VOID';
-export type InvoiceListLabel = 'Pro forma' | 'Unpaid' | 'Paid' | 'Invoice' | 'Void';
+export type InvoiceListLabel = 'Pro forma' | 'Unpaid' | 'Part paid' | 'Paid' | 'Invoice' | 'Void';
 export type InvoiceListScope = 'proforma' | 'invoice';
 
 /** Proformas are drafts. Invoices are the issued and void documents that have been in the accounts. */
@@ -64,16 +64,31 @@ export function proformaVatFils(subtotalFils: number, includeVat: boolean, hundr
   return vatFils(subtotalFils, hundredths);
 }
 
+/** Live receipt fils, unless an older invoice is already marked paid. Then the open balance is zero. */
+export function invoiceOpenBalance(input: {
+  totalFils: number;
+  receiptPaidFils: number;
+  legacyPaid: boolean;
+}): { paidFils: number; openFils: number } {
+  if (input.legacyPaid) return { paidFils: Math.max(0, input.totalFils), openFils: 0 };
+  const paidFils = Math.max(0, input.receiptPaidFils);
+  return { paidFils, openFils: Math.max(0, input.totalFils - paidFils) };
+}
+
 export function invoiceListLabel(input: {
   status: InvoiceStatusName;
   receivableAccountId: string | null;
-  paymentJournalEntryId: string | null;
+  totalFils: number;
+  receiptPaidFils: number;
+  legacyPaid: boolean;
 }): InvoiceListLabel {
   if (input.status === 'DRAFT') return 'Pro forma';
   if (input.status === 'VOID') return 'Void';
-  if (input.receivableAccountId && input.paymentJournalEntryId) return 'Paid';
-  if (input.receivableAccountId) return 'Unpaid';
-  return 'Invoice';
+  if (!input.receivableAccountId) return 'Invoice';
+  const balance = invoiceOpenBalance(input);
+  if (balance.openFils <= 0) return 'Paid';
+  if (balance.paidFils > 0) return 'Part paid';
+  return 'Unpaid';
 }
 
 export function salesAccountProblem(found: PostingSideFacts | null): string | null {

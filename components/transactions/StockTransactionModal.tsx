@@ -6,6 +6,7 @@ import { Button }                 from '@/components/ui/shadcn/button';
 import { useJobLiveUpdate } from '@/lib/jobs/jobLiveUpdate';
 import toast                      from 'react-hot-toast';
 
+import { DateField } from '@/components/ui/DateField';
 interface MaterialUomRow {
   id: string;
   unitName: string;
@@ -233,8 +234,7 @@ export default function StockTransactionModal({ isOpen, onClose, onSuccess, mode
         {/* Date */}
         <div>
           <label className="block text-sm font-medium text-slate-300 mb-1.5">Date</label>
-          <input
-            type="date"
+          <DateField
             value={date}
             onChange={(e) => setDate(e.target.value)}
             className="w-full px-3 py-2 bg-slate-900 border border-slate-600 rounded-lg text-white text-sm focus:ring-2 focus:ring-emerald-500"

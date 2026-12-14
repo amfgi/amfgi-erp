@@ -12,6 +12,7 @@ import { Card, CardContent } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
 import { formatMoney } from '@/lib/accounting/rules';
 
+import { DateField } from '@/components/ui/DateField';
 type AccountTypeRow = {
   id: string;
   name: string;
@@ -425,10 +426,10 @@ export default function ChartOfAccounts() {
             <CardContent className="overflow-auto p-0">
               <div className="flex flex-wrap items-end gap-3 border-b border-border p-3">
                 <label className="text-xs font-medium text-muted-foreground">From
-                  <Input className="mt-1 w-40" type="date" value={reportFrom} onChange={(event) => setReportFrom(event.target.value)} />
+                  <DateField className="mt-1 w-40" value={reportFrom} onChange={(event) => setReportFrom(event.target.value)} />
                 </label>
                 <label className="text-xs font-medium text-muted-foreground">To
-                  <Input className="mt-1 w-40" type="date" value={reportTo} onChange={(event) => setReportTo(event.target.value)} />
+                  <DateField className="mt-1 w-40" value={reportTo} onChange={(event) => setReportTo(event.target.value)} />
                 </label>
               </div>
               <table className="w-full text-sm">

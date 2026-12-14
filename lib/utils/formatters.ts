@@ -31,6 +31,24 @@ function formatParts(year: number, month: number, day: number) {
   return `${pad2(day)}-${pad2(month)}-${year}`;
 }
 
+function ymdFromParts(year: number, month: number, day: number): string | null {
+  const parts = calendarParts(year, month, day);
+  if (!parts) return null;
+  return `${parts.year}-${pad2(parts.month)}-${pad2(parts.day)}`;
+}
+
+/** `DD-MM-YYYY` or `YYYY-MM-DD` to `YYYY-MM-DD`. Invalid dates return null. */
+export function parseDmyToYmd(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  const text = value.trim();
+  if (!text) return null;
+  const iso = partsFromDateOnly(text);
+  if (iso) return ymdFromParts(iso.year, iso.month, iso.day);
+  const dmy = /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(text);
+  if (!dmy) return null;
+  return ymdFromParts(Number(dmy[3]), Number(dmy[2]), Number(dmy[1]));
+}
+
 export function formatDate(date: Date | string | null | undefined): string {
   if (date == null || date === '') return '';
   if (typeof date === 'string') {

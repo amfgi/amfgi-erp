@@ -394,11 +394,24 @@ export async function downloadDriveFile(companyId: string, driveFileId: string):
   }
 }
 
-export async function deleteFromDrive(driveId: string, companyId: string): Promise<void> {
+function driveFileIsGone(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = 'code' in error ? Number((error as { code?: unknown }).code) : NaN;
+  if (code === 404) return true;
+  const message = error instanceof Error ? error.message : String(error);
+  return message.toLowerCase().includes('file not found');
+}
+
+export async function deleteFromDrive(
+  driveId: string,
+  companyId: string,
+  options?: { missingOk?: boolean },
+): Promise<void> {
   try {
     const drive = await getDriveClientForCompany(companyId);
     await drive.files.delete({ fileId: driveId, supportsAllDrives: true });
   } catch (error) {
+    if (options?.missingOk && driveFileIsGone(error)) return;
     throw new Error(explainGoogleDriveError(error));
   }
 }

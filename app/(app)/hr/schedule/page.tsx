@@ -18,6 +18,7 @@ import { formatWeekdayDate } from '@/lib/utils/formatters';
 import { cn } from '@/lib/utils';
 import { useGetHrSchedulesForMonthQuery } from '@/store/api/endpoints/hr';
 
+import { DateField } from '@/components/ui/DateField';
 async function readApiEnvelope<T>(res: Response) {
   const text = await res.text();
   if (!text) return null;
@@ -428,9 +429,8 @@ export default function HrScheduleListPage() {
             <label htmlFor="schedule-create-date" className="text-sm font-medium text-foreground">
               Work date
             </label>
-            <Input
+            <DateField
               id="schedule-create-date"
-              type="date"
               value={createDate}
               onChange={(e) => setCreateDate(e.target.value)}
               className="h-11 w-full text-base sm:text-sm"

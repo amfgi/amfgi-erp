@@ -17,6 +17,7 @@ import { useCreateJobMutation, useGetCustomersQuery, useGetJobsQuery, useUpdateJ
 import { useBreadcrumbLabel } from '@/components/layout/BreadcrumbLabel';
 import type { Job } from '@/store/api/endpoints/jobs';
 
+import { DateField } from '@/components/ui/DateField';
 type FormMode = 'create' | 'edit' | 'variation';
 
 type JobRecord = Job & {
@@ -646,11 +647,11 @@ export default function CustomerJobFormPage() {
               </label>
               <label className={LABEL_CLASS}>
                 Start date
-                <input type="date" value={form.startDate} onChange={(event) => updateField('startDate', event.target.value)} className={INPUT_CLASS} />
+                <DateField value={form.startDate} onChange={(event) => updateField('startDate', event.target.value)} className={INPUT_CLASS} />
               </label>
               <label className={LABEL_CLASS}>
                 End date
-                <input type="date" value={form.endDate} onChange={(event) => updateField('endDate', event.target.value)} className={INPUT_CLASS} />
+                <DateField value={form.endDate} onChange={(event) => updateField('endDate', event.target.value)} className={INPUT_CLASS} />
               </label>
             </div>
           </Section>
@@ -673,7 +674,7 @@ export default function CustomerJobFormPage() {
               </label>
               <label className={LABEL_CLASS}>
                 Quotation date
-                <input type="date" value={form.quotationDate} onChange={(event) => updateField('quotationDate', event.target.value)} className={INPUT_CLASS} />
+                <DateField value={form.quotationDate} onChange={(event) => updateField('quotationDate', event.target.value)} className={INPUT_CLASS} />
               </label>
               <label className={LABEL_CLASS}>
                 Sales person
@@ -687,7 +688,7 @@ export default function CustomerJobFormPage() {
               </label>
               <label className={LABEL_CLASS}>
                 LPO date
-                <input type="date" value={form.lpoDate} onChange={(event) => updateField('lpoDate', event.target.value)} className={INPUT_CLASS} />
+                <DateField value={form.lpoDate} onChange={(event) => updateField('lpoDate', event.target.value)} className={INPUT_CLASS} />
               </label>
               <label className={LABEL_CLASS}>
                 LPO value

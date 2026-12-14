@@ -15,6 +15,7 @@ import { formatDateTime, formatWeekdayDate } from '@/lib/utils/formatters';
 import { DEFAULT_LIST_PAGE_SIZE, LIST_PAGE_SIZE_OPTIONS } from '@/lib/pagination/serverList';
 import { useGetDailyQuantityLogPendingPageQuery } from '@/store/hooks';
 
+import { DateField } from '@/components/ui/DateField';
 type RowStatus = 'PENDING' | 'FINALIZED';
 
 type Row = {
@@ -303,8 +304,7 @@ export default function DailyQuantityLogLandingPage() {
           </p>
           <label className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             Work date
-            <input
-              type="date"
+            <DateField
               value={createDate}
               onChange={(e) => setCreateDate(e.target.value)}
               className="mt-1.5 block w-full rounded-md border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring"

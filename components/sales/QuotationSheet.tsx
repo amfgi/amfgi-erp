@@ -9,7 +9,6 @@ import {
   AlignLeft,
   AlignRight,
   Bold,
-  Calendar,
   ChevronDown,
   GripHorizontal,
   Highlighter,
@@ -95,6 +94,7 @@ import {
   type QuotationDocument,
 } from '@/lib/sales/quotationDocument';
 
+import { DateField } from '@/components/ui/DateField';
 const PAGE_INNER_MM = 229;
 
 type PageSlice = { id: string; top: number; height: number };
@@ -500,61 +500,19 @@ function money(value: number) {
 function displayDate(value: string) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return value;
-  return `${match[3]}/${match[2]}/${match[1]}`;
+  return `${match[3]}-${match[2]}-${match[1]}`;
 }
 
 function DocumentDateField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  const [text, setText] = useState(() => displayDate(value));
-  useEffect(() => {
-    setText(displayDate(value));
-  }, [value]);
-
-  function commit(next: string) {
-    const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(next.trim());
-    if (!match) return false;
-    const day = Number(match[1]);
-    const month = Number(match[2]);
-    const year = Number(match[3]);
-    const parsed = new Date(year, month - 1, day);
-    if (parsed.getFullYear() !== year || parsed.getMonth() !== month - 1 || parsed.getDate() !== day) return false;
-    const iso = `${match[3]}-${match[2]}-${match[1]}`;
-    if (iso !== value) onChange(iso);
-    setText(`${match[1]}/${match[2]}/${match[3]}`);
-    return true;
-  }
-
   return (
-    <span className="inline-flex items-center gap-1">
-      <input
-        aria-label="Date"
-        value={text}
-        placeholder="dd/mm/yyyy"
-        inputMode="numeric"
-        onChange={(event) => setText(event.target.value)}
-        onBlur={() => {
-          if (!commit(text)) setText(displayDate(value));
-        }}
-        onKeyDown={(event) => {
-          if (event.key !== 'Enter') return;
-          event.preventDefault();
-          if (!commit(text)) setText(displayDate(value));
-        }}
-        className="w-[24mm] bg-transparent outline-none"
-      />
-      <span className="relative inline-flex size-4 shrink-0 items-center justify-center">
-        <Calendar className="pointer-events-none size-3.5" aria-hidden />
-        <input
-          type="date"
-          aria-label="Choose date"
-          title="Choose date"
-          value={/^\d{4}-\d{2}-\d{2}$/.test(value) ? value : ''}
-          onChange={(event) => {
-            if (event.target.value) onChange(event.target.value);
-          }}
-          className="absolute inset-0 cursor-pointer opacity-0"
-        />
-      </span>
-    </span>
+    <DateField
+      aria-label="Date"
+      value={/^\d{4}-\d{2}-\d{2}$/.test(value) ? value : ''}
+      onChange={(event) => {
+        if (event.target.value) onChange(event.target.value);
+      }}
+      className="h-auto w-[28mm] border-0 bg-transparent px-0 py-0 shadow-none"
+    />
   );
 }
 

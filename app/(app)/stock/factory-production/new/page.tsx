@@ -15,6 +15,7 @@ import { convertLineQuantity, convertLineUnitCost, defaultDisplayUnitCost, getMa
 import { cn } from '@/lib/utils';
 import { useGetWarehousesQuery, usePostFactoryProductionMutation, type Material } from '@/store/hooks';
 
+import { DateField } from '@/components/ui/DateField';
 const MIN_VISIBLE_ROWS = 8;
 const MIN_EMPTY_ROWS = 3;
 
@@ -261,8 +262,7 @@ export default function NewFactoryProductionPage() {
               <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
                 Production date
               </span>
-              <input
-                type="date"
+              <DateField
                 required
                 value={productionDate}
                 onChange={(event) => setProductionDate(event.target.value)}

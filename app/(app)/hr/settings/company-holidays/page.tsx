@@ -22,6 +22,7 @@ import {
 import { resolveDefaultHrCompanyId, writeHrPreferredCompanyId } from '@/lib/hr/hrCompanyPreference';
 import { readApiJson } from '@/lib/utils/readApiResponse';
 
+import { DateField } from '@/components/ui/DateField';
 interface PayTypeOption {
   id: string;
   name: string;
@@ -241,8 +242,7 @@ function HolidayFormModal({
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <label className={labelClass}>Date</label>
-              <Input
-                type="date"
+              <DateField
                 required
                 value={form.holidayDate}
                 onChange={(e) => setForm((prev) => ({ ...prev, holidayDate: e.target.value }))}

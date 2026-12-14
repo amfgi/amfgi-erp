@@ -28,6 +28,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       bankAccountId: method === 'CHEQUE' && typeof record.bankAccountId === 'string' ? record.bankAccountId : null,
       chequeNumber: method === 'CHEQUE' && typeof record.chequeNumber === 'string' ? record.chequeNumber : null,
       chequeDate: method === 'CHEQUE' && typeof record.chequeDate === 'string' ? record.chequeDate : null,
+      amount: !Object.prototype.hasOwnProperty.call(record, 'amount')
+        ? null
+        : typeof record.amount === 'string'
+          ? record.amount
+          : '',
     }));
   } catch (error) {
     return salesErrorResponse(error);

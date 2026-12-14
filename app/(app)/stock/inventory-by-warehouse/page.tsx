@@ -19,6 +19,7 @@ import {
 } from '@/lib/stock/itemwiseStocklistExport';
 import { useGetInventoryByWarehousePageQuery } from '@/store/hooks';
 
+import { DateField } from '@/components/ui/DateField';
 function roundQty(value: number) {
   return Number(value.toFixed(3));
 }
@@ -257,8 +258,7 @@ export default function InventoryByWarehousePage() {
             {stockOnMode === 'date' ? (
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">Date</label>
-                <input
-                  type="date"
+                <DateField
                   value={stockOnDate}
                   onChange={(e) => setStockOnDate(e.target.value)}
                   className="mt-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none ring-emerald-500 focus:ring-2 dark:border-slate-600 dark:bg-slate-900 dark:text-white"

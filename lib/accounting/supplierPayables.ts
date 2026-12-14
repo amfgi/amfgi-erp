@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 
+import { rememberPaymentAccount } from '@/lib/accounting/paymentAccountMemory';
 import { insertSavedJournalTx, insertSavedReversalTx, AccountingError } from '@/lib/accounting/service';
 import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
 import {
@@ -624,6 +625,12 @@ export async function paySupplierBill(
       },
     });
   }
+  await rememberPaymentAccount(tx, {
+    userId: input.userId,
+    companyId: input.companyId,
+    method: input.method,
+    accountId: input.method === 'CASH' ? creditAccountId : (input.bankAccountId?.trim() ?? ''),
+  });
   return { paymentId };
 }
 
@@ -961,6 +968,8 @@ export async function listCheques(db: Reader, companyId: string) {
     id: row.id,
     paymentId: row.paymentId,
     date: dateKey(row.chequeDate),
+    issueDate: dateKey(row.payment.paymentDate),
+    issuedAt: row.payment.createdAt.toISOString(),
     chequeNumber: row.chequeNumber,
     supplierName: row.payment.bill.supplier.name,
     receiptNumber: row.payment.bill.receiptNumber,

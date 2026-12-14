@@ -22,6 +22,7 @@ import { invalidateEmployeeCaches } from '@/lib/hr/invalidateEmployeeCaches';
 import { readHrEmployeesDirectoryUrl } from '@/lib/hr/employeesDirectoryUrl';
 import { useAppDispatch } from '@/store/hooks';
 
+import { DateField } from '@/components/ui/DateField';
 export default function NewEmployeePage() {
   const router = useRouter();
   const dispatch = useAppDispatch();
@@ -276,8 +277,7 @@ export default function NewEmployeePage() {
               </div>
               <div className="space-y-1">
                 <span className={labelClass}>Hire date</span>
-                <Input
-                  type="date"
+                <DateField
                   value={hireDate}
                   onChange={(e) => setHireDate(e.target.value)}
                 />

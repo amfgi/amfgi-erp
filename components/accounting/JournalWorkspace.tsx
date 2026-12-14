@@ -25,6 +25,7 @@ import { Select } from '@/components/ui/shadcn/select';
 import { formatMoney, filsToDecimalString, parseMoney } from '@/lib/accounting/rules';
 import { prepareJournalLines, type JournalLineInput } from '@/lib/accounting/posting';
 
+import { DateField } from '@/components/ui/DateField';
 type AccountOption = { id: string; name: string; parentId: string | null; isActive: boolean };
 type Attachment = { id: string; fileName: string };
 type JournalLine = {
@@ -704,7 +705,7 @@ export default function JournalWorkspace() {
         </div>
         <div className="flex flex-wrap items-center gap-3 border-b border-border px-2 py-1.5 text-xs">
           <label className="flex items-center gap-1.5 text-muted-foreground">Date
-            <Input className="h-7 w-36 rounded-md px-2 text-xs" type="date" value={entryDate} disabled={locked} onChange={(event) => setEntryDate(event.target.value)} />
+            <DateField className="h-7 w-36 rounded-md px-2 text-xs" value={entryDate} disabled={locked} onChange={(event) => setEntryDate(event.target.value)} />
           </label>
           <label className="flex items-center gap-1.5 text-muted-foreground">Entry no.
             <Input className="h-7 w-20 rounded-md px-2 text-xs" value={entry?.entryNumber ?? nextNumber ?? ''} readOnly />

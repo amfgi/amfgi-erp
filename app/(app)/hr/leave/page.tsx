@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils';
 import { formatDate } from '@/lib/utils/formatters';
 import { readApiJson } from '@/lib/utils/readApiResponse';
 
+import { DateField } from '@/components/ui/DateField';
 type LeaveRow = {
   id: string;
   leaveType: string;
@@ -632,8 +633,7 @@ export default function HrLeavePage() {
           </label>
           <label className="space-y-1">
             <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">From</span>
-            <Input
-              type="date"
+            <DateField
               value={fromDate}
               onChange={(event) => {
                 setMonth('');
@@ -643,8 +643,7 @@ export default function HrLeavePage() {
           </label>
           <label className="space-y-1">
             <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">To</span>
-            <Input
-              type="date"
+            <DateField
               value={toDate}
               onChange={(event) => {
                 setMonth('');
@@ -916,11 +915,11 @@ export default function HrLeavePage() {
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Start date</label>
-              <Input type="date" className="mt-1" value={recordStart} onChange={(e) => setRecordStart(e.target.value)} />
+              <DateField className="mt-1" value={recordStart} onChange={(e) => setRecordStart(e.target.value)} />
             </div>
             <div>
               <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">End date</label>
-              <Input type="date" className="mt-1" value={recordEnd} onChange={(e) => setRecordEnd(e.target.value)} />
+              <DateField className="mt-1" value={recordEnd} onChange={(e) => setRecordEnd(e.target.value)} />
             </div>
           </div>
           {recordDayCount > 0 ? (
@@ -1005,11 +1004,11 @@ export default function HrLeavePage() {
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Start date</label>
-              <Input type="date" className="mt-1" value={editStart} onChange={(e) => setEditStart(e.target.value)} />
+              <DateField className="mt-1" value={editStart} onChange={(e) => setEditStart(e.target.value)} />
             </div>
             <div>
               <label className="text-xs font-medium uppercase tracking-wide text-muted-foreground">End date</label>
-              <Input type="date" className="mt-1" value={editEnd} onChange={(e) => setEditEnd(e.target.value)} />
+              <DateField className="mt-1" value={editEnd} onChange={(e) => setEditEnd(e.target.value)} />
             </div>
           </div>
           {editDayCount > 0 ? (

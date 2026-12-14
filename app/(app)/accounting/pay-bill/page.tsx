@@ -1,17 +1,23 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
 
+import PaymentDocuments from '@/components/accounting/PaymentDocuments';
 import SearchSelect from '@/components/ui/SearchSelect';
+import { Badge } from '@/components/ui/shadcn/badge';
 import { Button } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
+import { selectionFromPaymentAccountMemory } from '@/lib/accounting/paymentAccountMemory';
 import { filsToDecimalString, formatMoney } from '@/lib/accounting/rules';
 import { EARLIER_OR_TODAY_MESSAGE, documentDateProblem } from '@/lib/documents/documentDateLimit';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
+import { formatDate } from '@/lib/utils/formatters';
+import { cn } from '@/lib/utils';
 
+import { DateField } from '@/components/ui/DateField';
 type AccountOption = { id: string; label: string; searchText?: string };
 type ReceiptOption = {
   id: string;
@@ -49,6 +55,50 @@ type Preview = {
 };
 
 const PICKER = 'h-9 w-full';
+const CONTROL = 'flex h-9 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground';
+
+function PayField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1.5 text-sm text-muted-foreground">
+      <span>{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function MethodPane({ show, children }: { show: boolean; children: ReactNode }) {
+  return (
+    <div
+      className={
+        show
+          ? 'relative opacity-100 transition-opacity duration-300 ease-out motion-reduce:transition-none'
+          : 'pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300 ease-out motion-reduce:transition-none'
+      }
+      inert={show ? undefined : true}
+      aria-hidden={show ? undefined : true}
+    >
+      {children}
+    </div>
+  );
+}
+
+function MethodReveal({ open, children }: { open: boolean; children: ReactNode }) {
+  return (
+    <div
+      className={
+        open
+          ? 'grid grid-rows-[1fr] opacity-100 transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none'
+          : 'pointer-events-none grid grid-rows-[0fr] opacity-0 transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none'
+      }
+      inert={open ? undefined : true}
+      aria-hidden={open ? undefined : true}
+    >
+      <div className="overflow-hidden">
+        <div className="grid gap-3 pt-3 sm:grid-cols-2">{children}</div>
+      </div>
+    </div>
+  );
+}
 
 export default function PayBillPage() {
   const router = useRouter();
@@ -69,6 +119,8 @@ export default function PayBillPage() {
   const [saving, setSaving] = useState(false);
   const [listQuery, setListQuery] = useState('');
   const [billFilter, setBillFilter] = useState<'unpaid' | 'paid' | 'all'>('unpaid');
+  const paymentChoiceDirty = useRef(false);
+  const accountsMemoryApplied = useRef(false);
 
   const loadPreview = useCallback(async (receiptNumber: string) => {
     const res = await fetch(`/api/accounting/pay-bills/${encodeURIComponent(receiptNumber)}`, { cache: 'no-store' });
@@ -89,8 +141,25 @@ export default function PayBillPage() {
         const res = await fetch('/api/accounting/pay-bills/accounts', { cache: 'no-store' });
         const json = await res.json().catch(() => ({}));
         if (!res.ok) return;
-        setCashAccounts(json.data?.cashAccounts ?? []);
-        setBankAccounts(json.data?.bankAccounts ?? []);
+        const cash = (json.data?.cashAccounts ?? []) as AccountOption[];
+        const banks = (json.data?.bankAccounts ?? []) as AccountOption[];
+        setCashAccounts(cash);
+        setBankAccounts(banks);
+        const selection = selectionFromPaymentAccountMemory(
+          json.data?.paymentAccountMemory,
+          cash.map((account) => account.id),
+          banks.map((account) => account.id),
+        );
+        if (accountsMemoryApplied.current) return;
+        accountsMemoryApplied.current = true;
+        if (paymentChoiceDirty.current) {
+          setCashAccountId((current) => current || selection.cashAccountId);
+          setBankAccountId((current) => current || selection.bankAccountId);
+          return;
+        }
+        setMethod(selection.method);
+        setCashAccountId(selection.cashAccountId);
+        setBankAccountId(selection.bankAccountId);
       })();
     }, 0);
     return () => window.clearTimeout(timer);
@@ -136,23 +205,10 @@ export default function PayBillPage() {
     });
   }, [billFilter, listQuery, options]);
 
-  const moneyRows = useMemo(() => {
-    if (!preview) return [];
-    return [
-      ['Supplier', preview.supplierName || '—'],
-      ['Invoice', preview.supplierInvoiceNumber || '—'],
-      ['Bill date', preview.billDate || '—'],
-      ['Subtotal', formatMoney(preview.subtotalFils)],
-      ['VAT', formatMoney(preview.taxFils)],
-      ['Bill total', formatMoney(preview.totalFils)],
-      ['Paid', formatMoney(preview.paidFils)],
-      ['Open balance', formatMoney(preview.openFils)],
-    ];
-  }, [preview]);
-
   async function submit() {
     if (!preview || preview.cancelled || preview.openFils <= 0) return;
-    const dateProblem = documentDateProblem(date, dubaiTodayYmd(), EARLIER_OR_TODAY_MESSAGE);
+    const paymentDate = date;
+    const dateProblem = documentDateProblem(paymentDate, dubaiTodayYmd(), EARLIER_OR_TODAY_MESSAGE);
     if (dateProblem) {
       toast.error(dateProblem);
       return;
@@ -168,7 +224,7 @@ export default function PayBillPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           method,
-          date,
+          date: paymentDate,
           amount,
           cashAccountId: method === 'CASH' ? cashAccountId : undefined,
           bankAccountId: method === 'CHEQUE' ? bankAccountId : undefined,
@@ -202,7 +258,7 @@ export default function PayBillPage() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-3">
       <div>
         <h1 className="text-xl font-semibold text-foreground">Pay bill</h1>
         <p className="text-sm text-muted-foreground">
@@ -242,8 +298,6 @@ export default function PayBillPage() {
                     <th className="px-3 py-2 font-medium">Supplier</th>
                     <th className="px-3 py-2 font-medium">Invoice</th>
                     <th className="px-3 py-2 font-medium">Bill date</th>
-                    <th className="px-3 py-2 text-right font-medium">Subtotal</th>
-                    <th className="px-3 py-2 text-right font-medium">VAT</th>
                     <th className="px-3 py-2 text-right font-medium">Bill total</th>
                     <th className="px-3 py-2 text-right font-medium">Paid</th>
                     <th className="px-3 py-2 text-right font-medium">Open</th>
@@ -253,11 +307,11 @@ export default function PayBillPage() {
                 <tbody>
                   {!receiptsReady ? (
                     <tr>
-                      <td className="px-3 py-4 text-muted-foreground" colSpan={10}>Loading…</td>
+                      <td className="px-3 py-4 text-muted-foreground" colSpan={8}>Loading…</td>
                     </tr>
                   ) : visibleReceipts.length === 0 ? (
                     <tr>
-                      <td className="px-3 py-4 text-muted-foreground" colSpan={10}>
+                      <td className="px-3 py-4 text-muted-foreground" colSpan={8}>
                         {billFilter === 'paid' ? 'No paid bills.' : billFilter === 'all' ? 'No bills.' : 'No unpaid bills.'}
                       </td>
                     </tr>
@@ -271,12 +325,10 @@ export default function PayBillPage() {
                       <td className="px-3 py-2">{row.supplierName}</td>
                       <td className="px-3 py-2">{row.invoice || '—'}</td>
                       <td className="px-3 py-2">{row.billDate}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.subtotalFils)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.taxFils)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.totalFils)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.paidFils)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.openFils)}</td>
-                      <td className="px-3 py-2">{row.openFils <= 0 ? 'Paid' : 'Unpaid'}</td>
+                      <td className="px-3 py-2">{row.openFils <= 0 ? 'Paid' : row.paidFils > 0 ? 'Part paid' : 'Unpaid'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -288,102 +340,135 @@ export default function PayBillPage() {
 
       {preview ? (
         <Card>
-          <CardContent className="space-y-4 p-4">
+          <CardContent className="flex flex-col gap-3 p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <p className="text-sm text-muted-foreground">Receipt</p>
-                <h2 className="text-lg font-semibold">{preview.receiptNumber}</h2>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg font-semibold">{preview.receiptNumber}</h2>
+                  <Badge variant="outline">
+                    {preview.cancelled ? 'Cancelled' : preview.openFils <= 0 ? 'Paid' : preview.paidFils > 0 ? 'Part paid' : 'Unpaid'}
+                  </Badge>
+                </div>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {preview.supplierName || '—'}
+                  {' · '}
+                  {preview.supplierInvoiceNumber ? `Invoice ${preview.supplierInvoiceNumber}` : 'No invoice number'}
+                  {' · '}
+                  {preview.billDate ? formatDate(preview.billDate) : 'No bill date'}
+                </p>
               </div>
               {receipt ? (
                 <Button type="button" variant="outline" onClick={() => router.push('/accounting/pay-bill')}>Choose another</Button>
               ) : null}
             </div>
-            <dl className="grid gap-2 sm:grid-cols-2">
-              {moneyRows.map(([label, value]) => (
-                <div key={label} className="flex items-center justify-between gap-3 border-b border-border/70 py-1 text-sm">
-                  <dt className="text-muted-foreground">{label}</dt>
-                  <dd className="font-medium tabular-nums">{value}</dd>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+              {([
+                ['Subtotal', preview.subtotalFils],
+                ['VAT', preview.taxFils],
+                ['Bill total', preview.totalFils],
+                ['Paid', preview.paidFils],
+                ['Open', preview.openFils],
+              ] as const).map(([label, fils]) => (
+                <div key={label} className="rounded-md border border-border px-3 py-1.5">
+                  <p className="text-xs text-muted-foreground">{label}</p>
+                  <p className={cn('text-sm tabular-nums', label === 'Open' ? 'font-semibold' : 'font-medium')}>{formatMoney(fils)}</p>
                 </div>
               ))}
-            </dl>
+            </div>
             {preview.cancelled ? <p className="text-sm text-muted-foreground">This receipt is cancelled.</p> : null}
             {preview.openFils > 0 && !preview.cancelled ? (
-              <div className="space-y-3 border-t border-border pt-3">
-                <div className="text-sm text-muted-foreground">
-                  {method === 'CASH' ? 'Account' : 'Bank account'}
-                  <div className="mt-1 max-w-md">
-                    {method === 'CASH' ? (
-                      <SearchSelect
-                        items={cashAccounts}
-                        value={cashAccountId}
-                        onChange={setCashAccountId}
-                        openOnFocus
-                        browseAllOnOpen
-                        minCharactersToSearch={0}
-                        placeholder="Petty cash or bank account"
-                        inputProps={{ className: PICKER }}
-                      />
-                    ) : (
-                      <SearchSelect
-                        items={bankAccounts}
-                        value={bankAccountId}
-                        onChange={setBankAccountId}
-                        openOnFocus
-                        browseAllOnOpen
-                        minCharactersToSearch={0}
-                        placeholder="Bank"
-                        inputProps={{ className: PICKER }}
-                      />
-                    )}
+              <div className="flex flex-col gap-3 rounded-lg border border-border p-3">
+                <p className="text-sm font-medium text-foreground">Payment</p>
+                  <div className="flex flex-col">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <div className="relative min-w-0">
+                        <MethodPane show={method === 'CASH'}>
+                          <PayField label="Account">
+                            <SearchSelect
+                              items={cashAccounts}
+                              value={cashAccountId}
+                              onChange={(id) => {
+                                paymentChoiceDirty.current = true;
+                                setCashAccountId(id);
+                              }}
+                              openOnFocus
+                              browseAllOnOpen
+                              minCharactersToSearch={0}
+                              placeholder="Petty cash or bank account"
+                              inputProps={{ className: PICKER }}
+                            />
+                          </PayField>
+                        </MethodPane>
+                        <MethodPane show={method === 'CHEQUE'}>
+                          <PayField label="Bank account">
+                            <SearchSelect
+                              items={bankAccounts}
+                              value={bankAccountId}
+                              onChange={(id) => {
+                                paymentChoiceDirty.current = true;
+                                setBankAccountId(id);
+                              }}
+                              openOnFocus
+                              browseAllOnOpen
+                              minCharactersToSearch={0}
+                              placeholder="Bank"
+                              inputProps={{ className: PICKER }}
+                            />
+                          </PayField>
+                        </MethodPane>
+                      </div>
+                      <PayField label="Payment">
+                        <select
+                          className={CONTROL}
+                          value={method}
+                          onChange={(event) => {
+                            paymentChoiceDirty.current = true;
+                            setMethod(event.target.value === 'CHEQUE' ? 'CHEQUE' : 'CASH');
+                          }}
+                        >
+                          <option value="CASH">Cash</option>
+                          <option value="CHEQUE">Cheque</option>
+                        </select>
+                      </PayField>
+                      <PayField label="Issue date">
+                        <DateField className="w-full" max={dubaiTodayYmd()} value={date} onChange={(event) => setDate(event.target.value)} />
+                      </PayField>
+                      <PayField label="Amount">
+                        <Input inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} />
+                      </PayField>
+                    </div>
+                    <MethodReveal open={method === 'CHEQUE'}>
+                      <PayField label="Cheque number">
+                        <Input value={chequeNumber} onChange={(event) => setChequeNumber(event.target.value)} />
+                      </PayField>
+                      <PayField label="Cheque date">
+                        <DateField className="w-full" value={chequeDate} onChange={(event) => setChequeDate(event.target.value)} />
+                      </PayField>
+                    </MethodReveal>
                   </div>
                 </div>
-                <label className="block max-w-md text-sm text-muted-foreground">Payment
-                  <select
-                    className="mt-1 flex h-9 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground"
-                    value={method}
-                    onChange={(event) => setMethod(event.target.value === 'CHEQUE' ? 'CHEQUE' : 'CASH')}
-                  >
-                    <option value="CASH">Cash</option>
-                    <option value="CHEQUE">Cheque</option>
-                  </select>
-                </label>
-                <label className="block text-sm text-muted-foreground">Date
-                  <Input className="mt-1 w-44" type="date" max={dubaiTodayYmd()} value={date} onChange={(event) => setDate(event.target.value)} />
-                </label>
-                <label className="block text-sm text-muted-foreground">Amount
-                  <Input className="mt-1 w-44" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} />
-                </label>
-                {method === 'CHEQUE' ? (
-                  <>
-                    <label className="block text-sm text-muted-foreground">Cheque number
-                      <Input className="mt-1 max-w-xs" value={chequeNumber} onChange={(event) => setChequeNumber(event.target.value)} />
-                    </label>
-                    <label className="block text-sm text-muted-foreground">Cheque Date
-                      <Input className="mt-1 w-44" type="date" value={chequeDate} onChange={(event) => setChequeDate(event.target.value)} />
-                    </label>
-                  </>
-                ) : null}
-                <Button type="button" disabled={saving} onClick={() => void submit()}>Save payment</Button>
-              </div>
-            ) : null}
+              ) : null}
             {preview.payments.length > 0 ? (
-              <table className="w-full text-sm">
+              <div className="flex flex-col gap-2">
+                <p className="text-sm font-medium text-foreground">Payments</p>
+                <div className="overflow-auto rounded-lg border border-border">
+              <table className="w-full table-fixed text-sm">
                 <thead>
                   <tr className="border-b border-border text-left text-muted-foreground">
-                    <th className="px-3 py-2 font-medium">Date</th>
-                    <th className="px-3 py-2 font-medium">Method</th>
-                    <th className="px-3 py-2 font-medium">Amount</th>
-                    <th className="min-w-28 px-3 py-2 pl-8 font-medium">Status</th>
-                    <th className="px-3 py-2" />
+                    <th className="w-36 px-3 py-2 font-medium">Date</th>
+                    <th className="w-48 px-3 py-2 font-medium">Method</th>
+                    <th className="w-32 px-3 py-2 font-medium">Amount</th>
+                    <th className="px-3 py-2 font-medium">Status</th>
+                    <th className="w-24 px-3 py-2" />
                   </tr>
                 </thead>
                 <tbody>
                   {preview.payments.map((payment) => (
-                    <tr key={payment.id} className="border-b border-border/70">
-                      <td className="px-3 py-2">{payment.date}</td>
+                    <tr key={payment.id} className="border-b border-border/70 last:border-0">
+                      <td className="px-3 py-2">{formatDate(payment.date)}</td>
                       <td className="px-3 py-2">{payment.method === 'CHEQUE' ? `Cheque ${payment.cheque?.number ?? ''}` : 'Cash'}</td>
                       <td className="px-3 py-2 tabular-nums">{formatMoney(payment.amountFils)}</td>
-                      <td className="min-w-28 px-3 py-2 pl-8">
+                      <td className="px-3 py-2">
                         {payment.cheque?.status === 'BOUNCED'
                           ? 'Bounced'
                           : payment.cheque?.status === 'CLEARED'
@@ -403,6 +488,15 @@ export default function PayBillPage() {
                   ))}
                 </tbody>
               </table>
+                </div>
+              </div>
+            ) : null}
+            <PaymentDocuments kind="BILL" targetKey={preview.receiptNumber} canManage className="border-0 pt-0" />
+            {preview.openFils > 0 && !preview.cancelled ? (
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="outline" disabled={saving} onClick={() => router.push('/accounting/pay-bill')}>Cancel</Button>
+                <Button type="button" disabled={saving} onClick={() => void submit()}>Save payment</Button>
+              </div>
             ) : null}
           </CardContent>
         </Card>

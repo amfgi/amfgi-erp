@@ -7,7 +7,7 @@ export async function GET() {
   try {
     const session = await requireSalesSession();
     if (!session.access.purchaseOrdersView) throw new SalesError('Forbidden', 403);
-    return successResponse(await invoiceFormOptions(session.companyId));
+    return successResponse(await invoiceFormOptions(session.companyId, session.userId));
   } catch (error) {
     return salesErrorResponse(error);
   }

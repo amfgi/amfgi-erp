@@ -215,10 +215,12 @@ describe('sales invoice journals', () => {
     expect(posted.find((line) => line.accountId === 'vat')?.creditFils).toBe(500);
     expect(posted.find((line) => line.accountId === 'vat')?.debitFils).toBe(0);
     expect(posted.some((line) => line.accountId === 'other')).toBe(false);
-    expect(invoiceListLabel({ status: 'DRAFT', receivableAccountId: null, paymentJournalEntryId: null })).toBe('Pro forma');
-    expect(invoiceListLabel({ status: 'ISSUED', receivableAccountId: 'child', paymentJournalEntryId: null })).toBe('Unpaid');
-    expect(invoiceListLabel({ status: 'ISSUED', receivableAccountId: 'child', paymentJournalEntryId: 'pay' })).toBe('Paid');
-    expect(invoiceListLabel({ status: 'ISSUED', receivableAccountId: null, paymentJournalEntryId: null })).toBe('Invoice');
+    expect(invoiceListLabel({ status: 'DRAFT', receivableAccountId: null, totalFils: 0, receiptPaidFils: 0, legacyPaid: false })).toBe('Pro forma');
+    expect(invoiceListLabel({ status: 'ISSUED', receivableAccountId: 'child', totalFils: 10000, receiptPaidFils: 0, legacyPaid: false })).toBe('Unpaid');
+    expect(invoiceListLabel({ status: 'ISSUED', receivableAccountId: 'child', totalFils: 10000, receiptPaidFils: 4000, legacyPaid: false })).toBe('Part paid');
+    expect(invoiceListLabel({ status: 'ISSUED', receivableAccountId: 'child', totalFils: 10000, receiptPaidFils: 10000, legacyPaid: false })).toBe('Paid');
+    expect(invoiceListLabel({ status: 'ISSUED', receivableAccountId: 'child', totalFils: 10000, receiptPaidFils: 0, legacyPaid: true })).toBe('Paid');
+    expect(invoiceListLabel({ status: 'ISSUED', receivableAccountId: null, totalFils: 10000, receiptPaidFils: 0, legacyPaid: false })).toBe('Invoice');
   });
 
   it('keeps drafts on the proforma list and issued or void documents on the invoice list', () => {

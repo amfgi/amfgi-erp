@@ -27,6 +27,7 @@ import {
   type Material,
 } from '@/store/hooks';
 
+import { DateField } from '@/components/ui/DateField';
 type LineItem = {
   id: string;
   materialId: string;
@@ -343,11 +344,11 @@ export default function LocalPurchaseOrderFormPage() {
         </label>
         <label className="block text-xs font-medium uppercase tracking-wide text-muted-foreground">
           Order date
-          <input type="date" required value={orderDate} onChange={(event) => setOrderDate(event.target.value)} className="mt-1.5 w-full rounded-md border border-border bg-background px-3 py-2.5 text-sm" />
+          <DateField required value={orderDate} onChange={(event) => setOrderDate(event.target.value)} className="mt-1.5 w-full rounded-md border border-border bg-background px-3 py-2.5 text-sm" />
         </label>
         <label className="block text-xs font-medium uppercase tracking-wide text-muted-foreground">
           Expected date
-          <input type="date" value={expectedDate} onChange={(event) => setExpectedDate(event.target.value)} className="mt-1.5 w-full rounded-md border border-border bg-background px-3 py-2.5 text-sm" />
+          <DateField value={expectedDate} onChange={(event) => setExpectedDate(event.target.value)} className="mt-1.5 w-full rounded-md border border-border bg-background px-3 py-2.5 text-sm" />
         </label>
         <label className="flex items-center gap-2 self-end text-sm">
           <input type="checkbox" checked={includeTax} onChange={(event) => setIncludeTax(event.target.checked)} />

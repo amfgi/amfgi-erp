@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from 'react';
 
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
-import { Input } from '@/components/ui/shadcn/input';
 import { Select } from '@/components/ui/shadcn/select';
 import { Skeleton } from '@/components/ui/shadcn/skeleton';
 import {
@@ -16,6 +15,7 @@ import { MATERIAL_TRANSACTION_REPORT_TYPE_OPTIONS } from '@/lib/materials/materi
 import { cn } from '@/lib/utils';
 import { useLazyGetMaterialTransactionReportQuery } from '@/store/hooks';
 
+import { DateField } from '@/components/ui/DateField';
 type MaterialSummary = {
   id: string;
   name: string;
@@ -160,9 +160,8 @@ export default function MaterialQuickReportModal({
             <label htmlFor="material-report-from" className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
               From
             </label>
-            <Input
+            <DateField
               id="material-report-from"
-              type="date"
               value={from}
               onChange={(event) => {
                 setDatePreset('custom');
@@ -174,9 +173,8 @@ export default function MaterialQuickReportModal({
             <label htmlFor="material-report-to" className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
               To
             </label>
-            <Input
+            <DateField
               id="material-report-to"
-              type="date"
               value={to}
               onChange={(event) => {
                 setDatePreset('custom');

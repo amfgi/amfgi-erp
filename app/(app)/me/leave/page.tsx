@@ -12,6 +12,7 @@ import { readApiJson } from '@/lib/utils/readApiResponse';
 import { cn } from '@/lib/utils';
 import { formatDate } from '@/lib/utils/formatters';
 
+import { DateField } from '@/components/ui/DateField';
 type LeaveTypeOption = { id: string; name: string; code: string; isActive?: boolean };
 
 type LeaveRow = {
@@ -324,11 +325,11 @@ export default function MeLeavePage() {
         <div className="grid gap-2 sm:grid-cols-2">
           <div>
             <label className="text-xs text-muted-foreground">Start date</label>
-            <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+            <DateField value={startDate} onChange={(e) => setStartDate(e.target.value)} />
           </div>
           <div>
             <label className="text-xs text-muted-foreground">End date (optional)</label>
-            <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+            <DateField value={endDate} onChange={(e) => setEndDate(e.target.value)} />
           </div>
         </div>
         <div>
