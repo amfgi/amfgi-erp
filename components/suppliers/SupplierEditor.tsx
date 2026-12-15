@@ -226,11 +226,12 @@ export default function SupplierEditor({
       if (isEdit && supplierId) {
         await updateSupplier({ id: supplierId, data: payload }).unwrap();
         toast.success('Supplier updated');
+        router.push(`/suppliers/${supplierId}`);
       } else {
-        await createSupplier(payload).unwrap();
+        const created = await createSupplier(payload).unwrap();
         toast.success('Supplier created');
+        router.push(created?.id ? `/suppliers/${created.id}` : '/suppliers');
       }
-      router.push('/suppliers');
       router.refresh();
     } catch (error) {
       toast.error(extractApiErrorMessage(error, isEdit ? 'Failed to update supplier' : 'Failed to create supplier'));
@@ -574,7 +575,7 @@ export default function SupplierEditor({
           <Section
             eyebrow="Actions"
             title="Save supplier"
-            description="Review the data shape, then save and return to the supplier list."
+            description="Review the data shape, then save and open the supplier."
           >
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/60">
               <div>
@@ -603,7 +604,14 @@ export default function SupplierEditor({
               <Button type="submit" className="w-full" disabled={saving}>
                 {saving ? 'Saving…' : isEdit ? 'Update Supplier' : 'Create Supplier'}
               </Button>
-              <Button type="button" variant="ghost" className="w-full" data-nav-href="/suppliers" onClick={() => router.push('/suppliers')} disabled={saving}>
+              <Button
+                type="button"
+                variant="ghost"
+                className="w-full"
+                data-nav-href={isEdit && supplierId ? `/suppliers/${supplierId}` : '/suppliers'}
+                onClick={() => router.push(isEdit && supplierId ? `/suppliers/${supplierId}` : '/suppliers')}
+                disabled={saving}
+              >
                 Cancel
               </Button>
             </div>

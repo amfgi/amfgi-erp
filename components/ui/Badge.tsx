@@ -9,6 +9,8 @@ const variants: Record<BadgeVariant, string> = {
   orange: 'bg-orange-50 text-orange-700 ring-orange-200 dark:bg-orange-900/50 dark:text-orange-300 dark:ring-orange-500/30',
 };
 
+export type { BadgeVariant };
+
 export function Badge({ label, variant = 'gray' }: { label: string; variant?: BadgeVariant }) {
   return (
     <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${variants[variant]}`}>

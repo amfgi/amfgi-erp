@@ -57,6 +57,7 @@ const ROUTES: RouteDef[] = [
 
   { pattern: '/suppliers', label: 'Suppliers', parent: '/dashboard' },
   { pattern: '/suppliers/new', label: 'New', parent: '/suppliers' },
+  { pattern: '/suppliers/:id', label: 'Supplier', parent: '/suppliers' },
   { pattern: '/suppliers/:id/edit', label: 'Supplier', parent: '/suppliers' },
 
   { pattern: '/customers', label: 'Customers', parent: '/dashboard' },

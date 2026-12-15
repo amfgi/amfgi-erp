@@ -219,6 +219,10 @@ export function buildEmployeeDriveFolderName(employeeName: string, employeeId: s
   return sanitizeFolderName(`${employeeName} - ${employeeId}`, employeeId);
 }
 
+export function buildSupplierDriveFolderName(supplierName: string, supplierId: string): string {
+  return sanitizeFolderName(`${supplierName || 'Supplier'} - ${supplierId}`, supplierId);
+}
+
 export function buildUserDriveFolderName(userName: string, userId: string): string {
   return sanitizeFolderName(`${userName || 'User'} - ${userId}`, userId);
 }

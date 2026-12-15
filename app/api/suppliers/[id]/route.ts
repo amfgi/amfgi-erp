@@ -7,6 +7,8 @@ import {
 } from '@/lib/auth/supplierAccess';
 import { prisma } from '@/lib/db/prisma';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
+import { loadSupplierDeleteDecision } from '@/lib/suppliers/loadSupplierDeleteDecision';
+import { deleteFromDrive } from '@/lib/utils/googleDrive';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 import { applyPartialPartyFieldsToUpdate, partyListPartyFieldsSchema } from '@/lib/partyListRecordPayload';
 import { serializeSupplierWithContacts, syncSupplierContacts } from '@/lib/partyContacts';
@@ -184,14 +186,14 @@ export async function DELETE(_: Request, { params }: { params: Promise<{ id: str
       );
     }
 
-    const batchCount = await prisma.stockBatch.count({
-      where: {
-        companyId,
-        OR: [{ supplierId: id }, { supplier: supplier.name }],
-      },
+    const decision = await loadSupplierDeleteDecision(prisma, {
+      companyId,
+      supplierId: supplier.id,
+      supplierName: supplier.name,
+      source: supplier.source,
     });
 
-    if (batchCount > 0) {
+    if (!decision.canHardDelete) {
       await prisma.supplier.update({
         where: { id },
         data: { isActive: false },
@@ -205,18 +207,33 @@ export async function DELETE(_: Request, { params }: { params: Promise<{ id: str
       return successResponse({
         deleted: true,
         permanent: false,
-        message: `Supplier is referenced on ${batchCount} stock batch(es); marked inactive instead of deleting.`,
+        message: decision.message,
       });
     }
 
+    const driveFiles = await prisma.supplierFile.findMany({
+      where: { companyId, supplierId: id },
+      select: { driveFileId: true },
+    });
     await prisma.supplier.delete({ where: { id } });
+    for (const file of driveFiles) {
+      try {
+        await deleteFromDrive(file.driveFileId, companyId, { missingOk: true });
+      } catch (error) {
+        console.error('Failed to remove supplier file from Drive after delete', error);
+      }
+    }
     publishLiveUpdate({
       companyId,
       channel: 'suppliers',
       entity: 'supplier',
       action: 'deleted',
     });
-    return successResponse({ deleted: true, permanent: true });
+    return successResponse({
+      deleted: true,
+      permanent: true,
+      message: decision.message,
+    });
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : 'Failed to delete supplier';
     if (errorMsg.includes('not found')) {

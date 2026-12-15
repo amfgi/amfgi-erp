@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useDeferredValue, useEffect, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
@@ -14,8 +14,10 @@ import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
 import { Select } from '@/components/ui/shadcn/select';
 import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
-import Modal from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/skeleton/TableSkeleton';
+import SupplierDeleteModal from '@/components/suppliers/SupplierDeleteModal';
+import SupplierImportModal from '@/components/suppliers/SupplierImportModal';
+import { rememberSuppliersDirectoryUrl } from '@/lib/suppliers/suppliersDirectoryUrl';
 import { useSingleFlight } from '@/hooks/useSingleFlight';
 import { cn } from '@/lib/utils';
 import {
@@ -24,11 +26,9 @@ import {
   canEditSuppliers,
   canImportSuppliers,
 } from '@/lib/auth/supplierAccess';
-import SupplierImportModal from '@/components/suppliers/SupplierImportModal';
 import { exportSuppliersToXlsx } from '@/lib/import-export/exportSuppliers';
 import { useGlobalContextMenu } from '@/providers/ContextMenuProvider';
 import {
-  useDeleteSupplierMutation,
   useGetSuppliersPageQuery,
   useLazyGetSuppliersForExportQuery,
   SUPPLIER_PAGE_SIZE_OPTIONS,
@@ -36,31 +36,18 @@ import {
   type SupplierSourceFilter,
 } from '@/store/hooks';
 
-type DeleteCheck = {
-  source: string;
-  canDelete: boolean;
-  canHardDelete: boolean;
-  canDeactivate: boolean;
-  deleteBlockedReason?: string;
-  linkedBatchesCount: number;
-};
-
-function extractApiErrorMessage(error: unknown, fallback: string) {
-  if (
-    typeof error === 'object' &&
-    error !== null &&
-    'data' in error &&
-    typeof (error as { data?: { error?: unknown } }).data?.error === 'string'
-  ) {
-    return (error as { data: { error: string } }).data.error;
-  }
-
-  if (error instanceof Error && error.message.trim()) return error.message;
-  return fallback;
+function parsePage(value: string | null) {
+  const page = Number(value);
+  return Number.isFinite(page) && page >= 1 ? Math.floor(page) : 1;
 }
 
-function compactNumber(value: number) {
-  return new Intl.NumberFormat('en', { maximumFractionDigits: 0 }).format(value);
+function parsePageSize(value: string | null) {
+  const size = Number(value);
+  return (SUPPLIER_PAGE_SIZE_OPTIONS as readonly number[]).includes(size) ? size : SUPPLIER_PAGE_SIZE_OPTIONS[0];
+}
+
+function parseSource(value: string | null): SupplierSourceFilter {
+  return value === 'local' || value === 'synced' ? value : 'all';
 }
 
 function formatDate(value?: string | Date | null) {
@@ -68,132 +55,13 @@ function formatDate(value?: string | Date | null) {
   return formatCalendarDate(value) || 'Not set';
 }
 
-function InfoField({ label, value, className }: { label: string; value: string; className?: string }) {
-  return (
-    <div className={className}>
-      <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className="mt-1 text-sm text-foreground">{value}</p>
-    </div>
-  );
-}
-
-function supplierContactsForDisplay(supplier: Supplier): Array<Record<string, unknown>> {
-  if (Array.isArray(supplier.contactsJson) && supplier.contactsJson.length > 0) {
-    return supplier.contactsJson as Array<Record<string, unknown>>;
-  }
-  if (supplier.contactPerson?.trim() || supplier.phone?.trim() || supplier.email?.trim()) {
-    return [
-      {
-        contact_name: supplier.contactPerson?.trim() ?? '',
-        email: supplier.email?.trim() ?? '',
-        phone: supplier.phone?.trim() ?? '',
-      },
-    ];
-  }
-  return [];
-}
-
-function payableLedgerText(supplier: Supplier): string {
-  const link = supplier.payableLedger;
-  if (!link || link.mode === 'none' || !link.accountName) return 'No payable ledger yet.';
-  const name = link.inactive ? `${link.accountName} (Inactive)` : link.accountName;
-  const shared = link.sharedWith.map((person) => person.name).filter(Boolean);
-  return shared.length > 0 ? `${name}. Also used by ${shared.join(', ')}.` : name;
-}
-
-function SupplierReadOnlyDetails({ supplier }: { supplier: Supplier }) {
-  const contacts = supplierContactsForDisplay(supplier);
-
-  return (
-    <div className="max-h-[70vh] space-y-6 overflow-y-auto pr-1">
-      <div className="flex flex-wrap items-center gap-2">
-        <Badge
-          variant={supplier.isActive ? 'secondary' : 'outline'}
-          className="inline-flex rounded-full px-2.5 py-1 text-[11px] font-medium uppercase tracking-wide"
-        >
-          {supplier.isActive ? 'Active' : 'Inactive'}
-        </Badge>
-        {supplier.source === 'PARTY_API_SYNC' ? (
-          <Badge
-            variant="outline"
-            className={cn(
-              'text-[10px] uppercase tracking-wide',
-              'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-200',
-            )}
-          >
-            Synced from party API
-          </Badge>
-        ) : (
-          <Badge variant="outline" className="text-[10px] uppercase tracking-wide text-muted-foreground">
-            Local
-          </Badge>
-        )}
-      </div>
-
-      <div className="grid gap-4 rounded-lg border border-border bg-muted/30 p-4 md:grid-cols-2">
-        <InfoField label="Primary contact" value={supplier.contactPerson || 'Not set'} />
-        <InfoField label="Email" value={supplier.email || 'Not set'} />
-        <InfoField label="Phone" value={supplier.phone || 'Not set'} />
-        <InfoField label="External ID" value={supplier.externalPartyId?.toString() ?? 'Not linked'} />
-        <InfoField label="City" value={supplier.city || 'Not set'} />
-        <InfoField label="Country" value={supplier.country || 'Not set'} />
-        <InfoField label="Address" value={supplier.address || 'Not set'} className="md:col-span-2" />
-        <InfoField label="Trade license number" value={supplier.tradeLicenseNumber || 'Not set'} />
-        <InfoField label="Trade license authority" value={supplier.tradeLicenseAuthority || 'Not set'} />
-        <InfoField label="Trade license expiry" value={formatDate(supplier.tradeLicenseExpiry)} />
-        <InfoField label="TRN number" value={supplier.trnNumber || 'Not set'} />
-        <InfoField label="TRN expiry" value={formatDate(supplier.trnExpiry)} />
-        <InfoField label="Payable ledger" value={payableLedgerText(supplier)} className="md:col-span-2" />
-      </div>
-
-      <div>
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <h3 className="text-sm font-semibold text-foreground">Contact rows</h3>
-          <p className="text-xs text-muted-foreground">
-            {contacts.length} contact{contacts.length === 1 ? '' : 's'}
-          </p>
-        </div>
-
-        {contacts.length === 0 ? (
-          <div className="rounded-lg border border-border bg-muted/30 p-4 text-sm text-muted-foreground">
-            No structured contacts saved for this supplier.
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {contacts.map((row, index) => (
-              <div key={index} className="rounded-lg border border-border bg-muted/30 p-4">
-                <p className="font-medium text-foreground">
-                  {String(row.contact_name ?? '').trim() || 'Unnamed contact'}
-                </p>
-                <div className="mt-3 grid gap-3 md:grid-cols-2">
-                  <InfoField label="Email" value={String(row.email ?? '').trim() || 'Not set'} />
-                  <InfoField label="Phone" value={String(row.phone ?? '').trim() || 'Not set'} />
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function deleteModalCopy(check: DeleteCheck | null) {
-  if (!check) return 'Checking delete rules...';
-  if (check.deleteBlockedReason === 'synced_from_party_api') {
-    return 'This supplier came from the party API. It cannot be deleted here; edit the record and deactivate it if needed.';
-  }
-  if (check.canHardDelete) {
-    return 'This supplier is not linked to stock batches and will be permanently deleted.';
-  }
-  if (check.canDeactivate) {
-    return `This supplier is linked to ${check.linkedBatchesCount} stock batch(es), so it will be marked inactive instead of being removed.`;
-  }
-  return 'This supplier cannot be deleted from here.';
+function compactNumber(value: number) {
+  return new Intl.NumberFormat('en', { maximumFractionDigits: 0 }).format(value);
 }
 
 export default function SuppliersPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { data: session, status } = useSession();
   const { openMenu: openContextMenu } = useGlobalContextMenu();
   const user = session?.user;
@@ -202,11 +70,10 @@ export default function SuppliersPage() {
   const canDelete = user ? canDeleteSuppliers(user) : false;
   const canImport = user ? canImportSuppliers(user) : false;
 
-  const [pageSize, setPageSize] = useState<number>(SUPPLIER_PAGE_SIZE_OPTIONS[0]);
-  const [page, setPage] = useState(1);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [sourceFilter, setSourceFilter] = useState<SupplierSourceFilter>('all');
-  const [detailsSupplierId, setDetailsSupplierId] = useState<string | null>(null);
+  const [pageSize, setPageSize] = useState(() => parsePageSize(searchParams.get('pageSize')));
+  const [page, setPage] = useState(() => parsePage(searchParams.get('page')));
+  const [searchQuery, setSearchQuery] = useState(() => searchParams.get('q') ?? '');
+  const [sourceFilter, setSourceFilter] = useState<SupplierSourceFilter>(() => parseSource(searchParams.get('source')));
 
   const deferredQuery = useDeferredValue(searchQuery.trim());
 
@@ -238,13 +105,6 @@ export default function SuppliersPage() {
   const suppliers = suppliersPage?.items ?? [];
   const totalSuppliers = suppliersPage?.total ?? 0;
 
-  const detailsSupplier = useMemo(
-    () => (detailsSupplierId ? suppliers.find((supplier) => supplier.id === detailsSupplierId) ?? null : null),
-    [detailsSupplierId, suppliers],
-  );
-
-  const [deleteSupplier, { isLoading: isDeleting }] = useDeleteSupplierMutation();
-
   const [supplierSourceMode, setSupplierSourceMode] = useState<'HYBRID' | 'EXTERNAL_ONLY' | 'INTERNAL_ONLY'>('HYBRID');
 
   useEffect(() => {
@@ -274,53 +134,48 @@ export default function SuppliersPage() {
   const [importModalOpen, setImportModalOpen] = useState(false);
   const supplierExport = useSingleFlight();
   const [fetchSuppliersForExport] = useLazyGetSuppliersForExportQuery();
-  const [deleteModal, setDeleteModal] = useState<{
-    open: boolean;
-    supplier: Supplier | null;
-    check: DeleteCheck | null;
-    loading: boolean;
-  }>({ open: false, supplier: null, check: null, loading: false });
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
 
   const totalPages = Math.max(1, Math.ceil(totalSuppliers / pageSize));
-  const safePage = Math.min(page, totalPages);
+  const safePage = suppliersPage ? Math.min(page, totalPages) : page;
+
+  const filterKey = `${deferredQuery}\u0000${sourceFilter}\u0000${pageSize}`;
+  const appliedFilters = useRef<string | null>(null);
 
   useEffect(() => {
-    setPage(1);
-  }, [deferredQuery, sourceFilter, pageSize]);
-
-  useEffect(() => {
-    if (page !== safePage) setPage(safePage);
-  }, [page, safePage]);
-
-  const openDeleteModal = async (supplier: Supplier) => {
-    setDeleteModal({
-      open: true,
-      supplier,
-      check: null,
-      loading: true,
-    });
-
-    try {
-      const response = await fetch(`/api/suppliers/${supplier.id}/check-delete`, { cache: 'no-store' });
-      const json = await response.json();
-      if (!response.ok || !json.success) {
-        throw new Error(json.error || 'Failed to check delete rules');
-      }
-      setDeleteModal({
-        open: true,
-        supplier,
-        check: json.data as DeleteCheck,
-        loading: false,
-      });
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Failed to check delete rules');
-      setDeleteModal({
-        open: true,
-        supplier,
-        check: null,
-        loading: false,
-      });
+    if (appliedFilters.current === null || appliedFilters.current === filterKey) {
+      appliedFilters.current = filterKey;
+      return;
     }
+    appliedFilters.current = filterKey;
+    setPage(1);
+  }, [filterKey]);
+
+  useEffect(() => {
+    if (suppliersPage && page !== safePage) setPage(safePage);
+  }, [page, safePage, suppliersPage]);
+
+  useEffect(() => {
+    const params = new URLSearchParams();
+    if (deferredQuery) params.set('q', deferredQuery);
+    if (sourceFilter !== 'all') params.set('source', sourceFilter);
+    if (page > 1) params.set('page', String(page));
+    if (pageSize !== SUPPLIER_PAGE_SIZE_OPTIONS[0]) params.set('pageSize', String(pageSize));
+    const query = params.toString();
+    const href = query ? `/suppliers?${query}` : '/suppliers';
+    rememberSuppliersDirectoryUrl(href);
+    if (typeof window !== 'undefined' && window.location.pathname === '/suppliers') {
+      const current = `${window.location.pathname}${window.location.search}`;
+      if (current !== href) router.replace(href, { scroll: false });
+    }
+  }, [deferredQuery, sourceFilter, page, pageSize, router]);
+
+  const openDeleteModal = (supplier: Supplier) => {
+    if (supplier.source === 'PARTY_API_SYNC') {
+      toast.error('Synced suppliers cannot be deleted here. Edit the record to deactivate it if needed.');
+      return;
+    }
+    setDeleteTarget({ id: supplier.id, name: supplier.name });
   };
 
   const handleExport = async () => {
@@ -337,21 +192,8 @@ export default function SuppliersPage() {
     }
   };
 
-  const confirmDelete = async () => {
-    if (!deleteModal.supplier) return;
-
-    try {
-      const result = await deleteSupplier(deleteModal.supplier.id).unwrap();
-      toast.success(result.message ?? (result.permanent ? 'Supplier deleted' : 'Supplier deactivated'));
-      if (detailsSupplierId === deleteModal.supplier.id) setDetailsSupplierId(null);
-      setDeleteModal({ open: false, supplier: null, check: null, loading: false });
-    } catch (error) {
-      toast.error(extractApiErrorMessage(error, 'Failed to delete supplier'));
-    }
-  };
-
   const openSupplierDetails = (supplierId: string) => {
-    setDetailsSupplierId(supplierId);
+    router.push(`/suppliers/${supplierId}`);
   };
 
   const openSupplierContextMenu = (supplier: Supplier, event: React.MouseEvent) => {
@@ -374,13 +216,7 @@ export default function SuppliersPage() {
               supplier.source === 'PARTY_API_SYNC'
                 ? 'Deletion disabled for synced supplier'
                 : 'Delete supplier',
-            action: () => {
-              if (supplier.source === 'PARTY_API_SYNC') {
-                toast.error('Synced suppliers cannot be deleted here. Edit the record to deactivate it if needed.');
-                return;
-              }
-              void openDeleteModal(supplier);
-            },
+            action: () => openDeleteModal(supplier),
             danger: supplier.source !== 'PARTY_API_SYNC',
           }
         : null,
@@ -394,7 +230,7 @@ export default function SuppliersPage() {
         if (index < options.length - 1) item.push({ divider: true });
         return item;
       }),
-      canEdit ? `/suppliers/${supplier.id}/edit` : undefined,
+      `/suppliers/${supplier.id}`,
     );
   };
 
@@ -552,6 +388,7 @@ export default function SuppliersPage() {
                   <tr
                     key={supplier.id}
                     className="cursor-pointer border-t border-border align-top transition-colors hover:bg-muted/40"
+                    data-nav-href={`/suppliers/${supplier.id}`}
                     onDoubleClick={() => openSupplierDetails(supplier.id)}
                     onContextMenu={(event) => openSupplierContextMenu(supplier, event)}
                   >
@@ -638,73 +475,12 @@ export default function SuppliersPage() {
         </section>
       )}
 
-      <Modal
-        isOpen={Boolean(detailsSupplier)}
-        onClose={() => setDetailsSupplierId(null)}
-        title={detailsSupplier?.name ?? 'Supplier details'}
-        size="lg"
-        actions={
-          detailsSupplier && canEdit ? (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              data-nav-href={`/suppliers/${detailsSupplier.id}/edit`}
-              onClick={() => {
-                router.push(`/suppliers/${detailsSupplier.id}/edit`);
-                setDetailsSupplierId(null);
-              }}
-            >
-              Edit supplier
-            </Button>
-          ) : undefined
-        }
-      >
-        {detailsSupplier ? <SupplierReadOnlyDetails supplier={detailsSupplier} /> : null}
-      </Modal>
-
-      <Modal
-        isOpen={deleteModal.open}
-        onClose={() => setDeleteModal({ open: false, supplier: null, check: null, loading: false })}
-        title="Delete supplier"
-      >
-        <div className="space-y-4">
-          <p className="text-sm text-muted-foreground">
-            {deleteModal.supplier ? (
-              <>
-                You are about to remove <span className="font-semibold text-foreground">{deleteModal.supplier.name}</span>.
-              </>
-            ) : (
-              'You are about to remove this supplier.'
-            )}
-          </p>
-          <div className="rounded-lg border border-border bg-muted/30 p-4">
-            <p className="text-sm text-muted-foreground">
-              {deleteModal.loading ? 'Checking delete rules…' : deleteModalCopy(deleteModal.check)}
-            </p>
-          </div>
-          <div className="flex gap-3 pt-2">
-            <Button
-              type="button"
-              variant="outline"
-              className="flex-1"
-              disabled={isDeleting}
-              onClick={() => setDeleteModal({ open: false, supplier: null, check: null, loading: false })}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              className="flex-1"
-              onClick={confirmDelete}
-              disabled={deleteModal.loading || deleteModal.check?.canDelete === false || isDeleting}
-            >
-              {isDeleting ? 'Please wait…' : deleteModal.check?.canDeactivate ? 'Deactivate' : 'Delete'}
-            </Button>
-          </div>
-        </div>
-      </Modal>
+      <SupplierDeleteModal
+        supplier={deleteTarget}
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onFinished={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

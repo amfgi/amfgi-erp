@@ -50,6 +50,7 @@ model Company {
   stockBatches             StockBatch[]
   suppliers                Supplier[]
   supplierContacts         SupplierContact[]
+  supplierFiles            SupplierFile[]
   transactions             Transaction[]
   units                    Unit[]
   materialUoms             MaterialUom[]
@@ -1618,6 +1619,7 @@ model Supplier {
   payableLedgers        LedgerAccount[]
   payableAccount        LedgerAccount?    @relation("SupplierPayableAccount", fields: [payableAccountId], references: [id], onDelete: Restrict)
   supplierBills         SupplierBill[]
+  files                 SupplierFile[]
 
   @@unique([companyId, id])
   @@unique([companyId, externalPartyId])
@@ -1645,6 +1647,25 @@ model SupplierContact {
 
   @@index([companyId, supplierId, sortOrder])
   @@index([companyId, externalContactId])
+}
+
+model SupplierFile {
+  id          String   @id @default(cuid())
+  companyId   String
+  supplierId  String
+  folder      String
+  fileName    String
+  extension   String
+  mimeType    String
+  sizeBytes   Int
+  mediaUrl    String
+  driveFileId String
+  createdAt   DateTime @default(now())
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  supplier Supplier @relation(fields: [companyId, supplierId], references: [companyId, id], onDelete: Cascade)
+
+  @@index([companyId, supplierId, folder, createdAt])
 }
 
 model Unit {

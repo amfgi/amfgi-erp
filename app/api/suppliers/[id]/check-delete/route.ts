@@ -1,6 +1,7 @@
 import { auth } from '@/auth';
 import { canViewSuppliers } from '@/lib/auth/supplierAccess';
 import { prisma } from '@/lib/db/prisma';
+import { loadSupplierDeleteDecision } from '@/lib/suppliers/loadSupplierDeleteDecision';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -21,24 +22,12 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   });
   if (!supplier) return errorResponse('Supplier not found', 404);
 
-  const batchCount = await prisma.stockBatch.count({
-    where: {
-      companyId,
-      OR: [{ supplierId: id }, { supplier: supplier.name }],
-    },
-  });
-
-  const isLocal = supplier.source === 'LOCAL';
-  const canHardDelete = isLocal && batchCount === 0;
-  const canDeactivate = isLocal && batchCount > 0;
-
-  return successResponse({
+  const decision = await loadSupplierDeleteDecision(prisma, {
+    companyId,
+    supplierId: supplier.id,
+    supplierName: supplier.name,
     source: supplier.source,
-    canDelete: isLocal,
-    canHardDelete,
-    canDeactivate,
-    deleteBlockedReason:
-      supplier.source === 'PARTY_API_SYNC' ? 'synced_from_party_api' : undefined,
-    linkedBatchesCount: batchCount,
   });
+
+  return successResponse(decision);
 }
