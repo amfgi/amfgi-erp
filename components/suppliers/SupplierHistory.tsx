@@ -7,7 +7,8 @@ import toast from 'react-hot-toast';
 import { Badge, type BadgeVariant } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
-import { SUPPLIER_HISTORY_TYPES, localTodayYmd, shiftYmdMonths, type SupplierHistoryType } from '@/lib/suppliers/supplierHistoryRules';
+import { Skeleton } from '@/components/ui/shadcn/skeleton';
+import { SUPPLIER_HISTORY_VISIBLE_TYPES, localTodayYmd, type SupplierHistoryType } from '@/lib/suppliers/supplierHistoryRules';
 import { cn } from '@/lib/utils';
 import { formatCurrency, formatDate } from '@/lib/utils/formatters';
 import { readApiJson } from '@/lib/utils/readApiResponse';
@@ -24,8 +25,11 @@ type HistoryRow = {
   payHref: string | null;
 };
 
+/** LPO and goods receipt rows carry no status in this list; only payments do. */
+const STATUSLESS_TYPES: ReadonlySet<string> = new Set(['lpo', 'receipt']);
+
 const TYPE_LABEL: Record<string, string> = {
-  lpo: 'Purchase order',
+  lpo: 'Local purchase order',
   receipt: 'Goods receipt',
   payment: 'Payment',
   subcontract: 'Subcontract',
@@ -51,14 +55,18 @@ export default function SupplierHistory({
   onTypeChange: (type: TypeFilter) => void;
 }) {
   const today = localTodayYmd();
-  const [from, setFrom] = useState(shiftYmdMonths(today, -12));
-  const [to, setTo] = useState(today);
-  const [allTime, setAllTime] = useState(false);
+  const showStatus = !STATUSLESS_TYPES.has(type);
+  const columnCount = showStatus ? 5 : 4;
+  // No dates picked means all time. Picking a date narrows the list to that range.
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const allTime = !from && !to;
   const [query, setQuery] = useState('');
   const [offset, setOffset] = useState(0);
   const [rows, setRows] = useState<HistoryRow[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadedOnce, setLoadedOnce] = useState(false);
   const [trackedType, setTrackedType] = useState(type);
   const requestId = useRef(0);
   if (type !== trackedType) {
@@ -91,7 +99,10 @@ export default function SupplierHistory({
       setRows(json.data?.rows ?? []);
       setHasMore(Boolean(json.data?.hasMore));
     } finally {
-      if (request === requestId.current) setLoading(false);
+      if (request === requestId.current) {
+        setLoading(false);
+        setLoadedOnce(true);
+      }
     }
   }, [allTime, from, offset, query, supplierId, to, type]);
 
@@ -113,19 +124,19 @@ export default function SupplierHistory({
           </label>
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             From
-            <Input type="date" value={from} disabled={allTime} onChange={(event) => { setOffset(0); setFrom(event.target.value); }} className="h-8 w-36" />
+            <Input type="date" value={from} max={to || today} onChange={(event) => { setOffset(0); setFrom(event.target.value); }} className="h-8 w-36" />
           </label>
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
             To
-            <Input type="date" value={to} disabled={allTime} onChange={(event) => { setOffset(0); setTo(event.target.value); }} className="h-8 w-36" />
+            <Input type="date" value={to} min={from || undefined} onChange={(event) => { setOffset(0); setTo(event.target.value); }} className="h-8 w-36" />
           </label>
-          <Button type="button" size="sm" variant={allTime ? 'default' : 'outline'} onClick={() => { setOffset(0); setAllTime((value) => !value); }}>
+          <Button type="button" size="sm" variant={allTime ? 'default' : 'outline'} onClick={() => { setOffset(0); setFrom(''); setTo(''); }}>
             All time
           </Button>
         </div>
         <div className="flex flex-wrap gap-1">
           <button type="button" className={chipClass(type === '')} onClick={() => onTypeChange('')}>All</button>
-          {SUPPLIER_HISTORY_TYPES.map((item) => (
+          {SUPPLIER_HISTORY_VISIBLE_TYPES.map((item) => (
             <button key={item} type="button" className={chipClass(type === item)} onClick={() => onTypeChange(item)}>
               {TYPE_LABEL[item]}
             </button>
@@ -133,33 +144,42 @@ export default function SupplierHistory({
         </div>
       </div>
 
-      <div className="overflow-x-auto rounded-2xl border border-border bg-card shadow-sm">
-        <table className="w-full min-w-[720px] text-left text-sm">
+      <div
+        aria-busy={loading}
+        className={cn('overflow-x-auto rounded-2xl border border-border bg-card shadow-sm transition-opacity duration-200', loading && loadedOnce && 'opacity-60')}
+      >
+        <table className="w-full min-w-[560px] text-left text-sm">
           <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground">
             <tr>
-              {['Date', 'Type', 'Reference', 'Detail', 'Amount', 'Status', ''].map((heading) => (
+              {['Date', 'Reference', 'Amount', ...(showStatus ? ['Status'] : []), ''].map((heading) => (
                 <th key={heading || 'open'} className="px-3 py-2 font-medium">{heading}</th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {loading ? (
-              <tr>
-                <td colSpan={7} className="px-3 py-8 text-center text-sm text-muted-foreground">Loading history…</td>
-              </tr>
+            {loading && !loadedOnce ? (
+              Array.from({ length: 5 }).map((_, index) => (
+                <tr key={`skeleton-${index}`} className="border-t border-border">
+                  <td colSpan={columnCount} className="px-3 py-2.5">
+                    <Skeleton className="h-5 w-full" />
+                  </td>
+                </tr>
+              ))
             ) : rows.length === 0 ? (
               <tr>
-                <td colSpan={7} className="px-3 py-8 text-center text-sm text-muted-foreground">Nothing in this range.</td>
+                <td colSpan={columnCount} className="px-3 py-8 text-center text-sm text-muted-foreground">{loading ? 'Loading history…' : 'Nothing in this range.'}</td>
               </tr>
             ) : (
               rows.map((row) => (
                 <tr key={`${row.type}-${row.id}`} className="border-t border-border">
                   <td className="px-3 py-2.5 whitespace-nowrap text-xs">{formatDate(row.occurredOn)}</td>
-                  <td className="px-3 py-2.5 text-xs">{TYPE_LABEL[row.type] ?? row.type}</td>
                   <td className="px-3 py-2.5 font-medium">{row.reference}</td>
-                  <td className="px-3 py-2.5 text-xs text-muted-foreground">{row.detail}</td>
                   <td className="px-3 py-2.5 tabular-nums">{row.amount == null ? '—' : formatCurrency(row.amount)}</td>
-                  <td className="px-3 py-2.5"><Badge label={row.status} variant={statusVariant(row.status)} /></td>
+                  {showStatus ? (
+                    <td className="px-3 py-2.5">
+                      {STATUSLESS_TYPES.has(row.type) ? null : <Badge label={row.status} variant={statusVariant(row.status)} />}
+                    </td>
+                  ) : null}
                   <td className="px-3 py-2.5 text-right">
                     <Link href={row.href} data-nav-href={row.href} className="text-xs font-medium text-emerald-700 underline-offset-2 hover:underline dark:text-emerald-300">Open</Link>
                     {row.payHref ? (
@@ -189,7 +209,7 @@ export default function SupplierHistory({
 
 function chipClass(active: boolean) {
   return cn(
-    'rounded-full border px-2.5 py-1 text-xs',
+    'rounded-full border px-2.5 py-1 text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50',
     active ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-border bg-background text-muted-foreground hover:text-foreground',
   );
 }

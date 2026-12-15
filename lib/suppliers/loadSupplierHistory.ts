@@ -1,8 +1,10 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 
+import { lpoReceiveStatesForSupplier, type LpoReceiveState } from '@/lib/stock/localPurchaseOrderService';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import {
   SUPPLIER_HISTORY_PAGE_SIZE,
+  SUPPLIER_HISTORY_SHOW_SUBCONTRACT,
   historyOffset,
   historyRange,
   historyType,
@@ -56,18 +58,25 @@ function payHref(receiptNumber: string): string {
   return `/accounting/pay-bill?receipt=${encodeURIComponent(receiptNumber)}`;
 }
 
-export function presentHistoryRow(raw: RawHistory): SupplierHistoryRow {
+const LPO_STATE_LABEL: Record<LpoReceiveState, string> = {
+  unprocessed: 'Ordered',
+  part_received: 'Partially received',
+  processed: 'Received',
+};
+
+export function presentHistoryRow(raw: RawHistory, lpoStates?: Map<string, LpoReceiveState>): SupplierHistoryRow {
   const type = raw.type as SupplierHistoryType;
   const reference = raw.reference ?? '';
   if (type === 'lpo') {
+    const lpoState = lpoStates?.get(raw.id);
     return {
       type,
       id: raw.id,
       occurredOn: raw.occurred_on,
       reference,
-      detail: raw.detail?.trim() || 'Purchase order',
+      detail: raw.detail?.trim() || 'Local purchase order',
       amount: num(raw.amount),
-      status: 'Ordered',
+      status: lpoState ? LPO_STATE_LABEL[lpoState] : 'Ordered',
       href: `/stock/local-purchase-orders?view=${encodeURIComponent(raw.id)}`,
       payHref: null,
     };
@@ -150,6 +159,11 @@ export async function loadSupplierHistory(
   const type = typeResult.type;
   const parts: Prisma.Sql[] = [];
 
+  // A fully received LPO is already shown through its goods receipts, so the LPO row
+  // itself is left out. A partly received LPO stays, since part of it is still due.
+  const lpoStates = !type || type === 'lpo' ? await lpoReceiveStatesForSupplier(companyId, supplierId) : new Map<string, LpoReceiveState>();
+  const receivedLpoIds = [...lpoStates].filter(([, state]) => state === 'processed').map(([id]) => id);
+
   if (!type || type === 'lpo') {
     parts.push(Prisma.sql`
       SELECT
@@ -182,6 +196,7 @@ export async function loadSupplierHistory(
         AND (${fromStart}::timestamptz IS NULL OR lpo."orderDate" >= ${fromStart})
         AND (${toEnd}::timestamptz IS NULL OR lpo."orderDate" <= ${toEnd})
         AND (${search}::text IS NULL OR lpo."lpoNumber" ILIKE '%' || ${search} || '%')
+        ${receivedLpoIds.length > 0 ? Prisma.sql`AND lpo.id NOT IN (${Prisma.join(receivedLpoIds)})` : Prisma.empty}
     `);
   }
 
@@ -320,7 +335,7 @@ export async function loadSupplierHistory(
     `);
   }
 
-  if (!type || type === 'subcontract') {
+  if (SUPPLIER_HISTORY_SHOW_SUBCONTRACT && (!type || type === 'subcontract')) {
     parts.push(Prisma.sql`
       SELECT
         'subcontract' AS type,
@@ -360,7 +375,7 @@ export async function loadSupplierHistory(
   const hasMore = raw.length > SUPPLIER_HISTORY_PAGE_SIZE;
   return {
     ok: true,
-    rows: raw.slice(0, SUPPLIER_HISTORY_PAGE_SIZE).map(presentHistoryRow),
+    rows: raw.slice(0, SUPPLIER_HISTORY_PAGE_SIZE).map((row) => presentHistoryRow(row, lpoStates)),
     hasMore,
   };
 }

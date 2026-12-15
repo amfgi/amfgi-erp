@@ -332,6 +332,7 @@ export {
   useDeleteLocalPurchaseOrderMutation,
   type LocalPurchaseOrderDetail,
   type LocalPurchaseOrderLine,
+  type LocalPurchaseOrderStatusFilter,
 } from './api/endpoints/localPurchaseOrders';
 
 export {

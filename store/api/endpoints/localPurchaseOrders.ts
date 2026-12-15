@@ -17,6 +17,15 @@ export type LocalPurchaseOrderLine = {
   openQty: number;
 };
 
+export type LocalPurchaseOrderStatus = 'processed' | 'unprocessed';
+
+export type LocalPurchaseOrderStatusFilter = LocalPurchaseOrderStatus | 'all';
+
+export type LocalPurchaseOrderListArgs = {
+  search?: string;
+  status?: LocalPurchaseOrderStatusFilter;
+};
+
 export type LocalPurchaseOrderDetail = {
   id: string;
   lpoNumber: string;
@@ -31,6 +40,7 @@ export type LocalPurchaseOrderDetail = {
   total: number;
   lineCount: number;
   filled: boolean;
+  status: LocalPurchaseOrderStatus;
   partReceived: boolean;
   editable: boolean;
   company: {
@@ -64,10 +74,11 @@ const listTag = { type: 'LocalPurchaseOrder' as const, id: 'LIST' };
 
 export const localPurchaseOrdersApi = appApi.injectEndpoints({
   endpoints: (builder) => ({
-    getOpenLocalPurchaseOrders: builder.query<LocalPurchaseOrderDetail[], string | void>({
-      query: (search) => {
+    getOpenLocalPurchaseOrders: builder.query<LocalPurchaseOrderDetail[], LocalPurchaseOrderListArgs | void>({
+      query: (args) => {
         const params = new URLSearchParams();
-        if (search?.trim()) params.set('search', search.trim());
+        if (args?.search?.trim()) params.set('search', args.search.trim());
+        if (args?.status && args.status !== 'unprocessed') params.set('status', args.status);
         const query = params.toString();
         return `/stock/local-purchase-orders${query ? `?${query}` : ''}`;
       },

@@ -7,6 +7,14 @@ export const SUPPLIER_HISTORY_TYPES = ['lpo', 'receipt', 'payment', 'subcontract
 
 export type SupplierHistoryType = (typeof SUPPLIER_HISTORY_TYPES)[number];
 
+/** Subcontract delivery notes are hidden from supplier history for now. Set to true to show them again. */
+export const SUPPLIER_HISTORY_SHOW_SUBCONTRACT = false;
+
+/** History types offered as filters and accepted by the history API. */
+export const SUPPLIER_HISTORY_VISIBLE_TYPES: readonly SupplierHistoryType[] = SUPPLIER_HISTORY_TYPES.filter(
+  (item) => item !== 'subcontract' || SUPPLIER_HISTORY_SHOW_SUBCONTRACT,
+);
+
 export type ReceiptStatus = 'Cancelled' | 'Void' | 'Open' | 'Paid' | 'Received';
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
@@ -73,7 +81,7 @@ export function historyOffset(value: string | null): number {
 
 export function historyType(value: string | null): { ok: true; type: SupplierHistoryType | null } | { ok: false; error: string } {
   if (!value || !value.trim()) return { ok: true, type: null };
-  if ((SUPPLIER_HISTORY_TYPES as readonly string[]).includes(value)) {
+  if ((SUPPLIER_HISTORY_VISIBLE_TYPES as readonly string[]).includes(value)) {
     return { ok: true, type: value as SupplierHistoryType };
   }
   return { ok: false, error: 'Unknown history type.' };

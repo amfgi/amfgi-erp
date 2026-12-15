@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
+import { Skeleton } from '@/components/ui/shadcn/skeleton';
 import { EXTRA_FILE_MAX_COUNT, formatExtraFileSize } from '@/lib/hr/employeeExtraFiles';
 import { SUPPLIER_FOLDERS, supplierFolderLabel, supplierUploadCountError, type SupplierFolderKey } from '@/lib/suppliers/supplierFolders';
 import { cn } from '@/lib/utils';
@@ -214,7 +215,7 @@ export default function SupplierDocuments({ supplierId, folder, onFolderChange, 
             type="button"
             onClick={() => onFolderChange(item.key)}
             className={cn(
-              'rounded-xl border px-3 py-2.5 text-left transition-colors',
+              'rounded-xl border px-3 py-2.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50',
               folder === item.key ? 'border-emerald-500/50 bg-emerald-500/10' : 'border-border bg-card hover:bg-muted/40',
             )}
           >
@@ -254,11 +255,13 @@ export default function SupplierDocuments({ supplierId, folder, onFolderChange, 
           </thead>
           <tbody>
             {loading ? (
-              <tr>
-                <td colSpan={5} className="px-3 py-6 text-center text-sm text-muted-foreground">
-                  Loading files…
-                </td>
-              </tr>
+              Array.from({ length: 3 }).map((_, index) => (
+                <tr key={`skeleton-${index}`} className="border-t border-border">
+                  <td colSpan={5} className="px-3 py-2.5">
+                    <Skeleton className="h-5 w-full" />
+                  </td>
+                </tr>
+              ))
             ) : files.length === 0 ? (
               <tr>
                 <td colSpan={5} className="px-3 py-6 text-center text-sm text-muted-foreground">

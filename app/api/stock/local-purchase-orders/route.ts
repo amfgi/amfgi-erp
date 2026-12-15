@@ -3,6 +3,7 @@ import {
   createLocalPurchaseOrder,
   LpoError,
   listOpenLocalPurchaseOrders,
+  readLpoStatusFilter,
   type LpoWriteInput,
 } from '@/lib/stock/localPurchaseOrderService';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
@@ -40,9 +41,11 @@ export async function GET(req: Request) {
   if (!session?.user) return errorResponse('Unauthorized', 401);
   if (!canReceive(session.user)) return errorResponse('Forbidden', 403);
   if (!session.user.activeCompanyId) return errorResponse('No active company selected', 400);
-  const search = new URL(req.url).searchParams.get('search') ?? undefined;
+  const url = new URL(req.url);
+  const search = url.searchParams.get('search') ?? undefined;
+  const status = readLpoStatusFilter(url.searchParams.get('status'));
   try {
-    const items = await listOpenLocalPurchaseOrders(session.user.activeCompanyId, search);
+    const items = await listOpenLocalPurchaseOrders(session.user.activeCompanyId, search, status);
     return successResponse({ items });
   } catch (error) {
     console.error(error);

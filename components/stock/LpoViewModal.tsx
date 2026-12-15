@@ -91,7 +91,7 @@ export default function LpoViewModal({
     }
   };
 
-  const status = !order ? '' : order.filled ? 'Filled' : order.partReceived ? 'Part received' : 'Open';
+  const status = !order ? '' : order.filled ? 'Processed' : order.partReceived ? 'Part received' : 'Unprocessed';
 
   return (
     <>

@@ -42,6 +42,12 @@ export type LpoWriteInput = {
   lines: LpoLineInput[];
 };
 
+export type LpoStatusFilter = 'unprocessed' | 'processed' | 'all';
+
+export function readLpoStatusFilter(value: string | null | undefined): LpoStatusFilter {
+  return value === 'processed' || value === 'all' ? value : 'unprocessed';
+}
+
 type BatchSliceRow = {
   lpoId: string;
   materialId: string;
@@ -115,32 +121,29 @@ export async function assignNextLpoNumber(companyId: string) {
   throw new LpoError('Could not assign the next LPO number', 409);
 }
 
+/**
+ * Receipt lines linked to an LPO. A receipt saved with the LPO id is matched by id.
+ * An older receipt that only kept the LPO number as text is matched by that number,
+ * so a delivery recorded before the LPO picker still counts toward the LPO status.
+ */
 async function loadSlices(companyId: string, lpoId?: string): Promise<BatchSliceRow[]> {
-  if (lpoId) {
-    return prisma.$queryRaw<BatchSliceRow[]>`
-      SELECT
-        meta->'receiptHeader'->>'localPurchaseOrderId' AS "lpoId",
-        "materialId",
-        "quantityReceived",
-        notes,
-        "receiptNumber",
-        meta
-      FROM "StockBatch"
-      WHERE "companyId" = ${companyId}
-        AND meta->'receiptHeader'->>'localPurchaseOrderId' = ${lpoId}
-    `;
-  }
+  const linkedId = Prisma.sql`NULLIF(TRIM(batch.meta->'receiptHeader'->>'localPurchaseOrderId'), '')`;
+  const resolvedId = Prisma.sql`COALESCE(${linkedId}, lpo.id)`;
   return prisma.$queryRaw<BatchSliceRow[]>`
     SELECT
-      meta->'receiptHeader'->>'localPurchaseOrderId' AS "lpoId",
-      "materialId",
-      "quantityReceived",
-      notes,
-      "receiptNumber",
-      meta
-    FROM "StockBatch"
-    WHERE "companyId" = ${companyId}
-      AND meta->'receiptHeader'->>'localPurchaseOrderId' IS NOT NULL
+      ${resolvedId} AS "lpoId",
+      batch."materialId",
+      batch."quantityReceived",
+      batch.notes,
+      batch."receiptNumber",
+      batch.meta
+    FROM "StockBatch" batch
+    LEFT JOIN "LocalPurchaseOrder" lpo
+      ON lpo."companyId" = batch."companyId"
+      AND ${linkedId} IS NULL
+      AND LOWER(lpo."lpoNumber") = LOWER(TRIM(batch.meta->'receiptHeader'->>'lpoNumber'))
+    WHERE batch."companyId" = ${companyId}
+      AND ${lpoId ? Prisma.sql`${resolvedId} = ${lpoId}` : Prisma.sql`${resolvedId} IS NOT NULL`}
   `;
 }
 
@@ -274,6 +277,7 @@ function present(
     total: subtotal + tax,
     lineCount: record.lines.length,
     filled: summary.filled,
+    status: summary.filled ? 'processed' as const : 'unprocessed' as const,
     partReceived: !summary.filled && summary.lines.some((line) => line.receivedQty > 0),
     editable: !receivedAgainstOrder,
     company: record.company,
@@ -309,7 +313,11 @@ async function loadDetail(companyId: string, id: string, excludeReceiptNumber?: 
   return present(record, grouped.received.get(id) ?? [], grouped.billed.get(id) ?? [], excludeReceiptNumber);
 }
 
-export async function listOpenLocalPurchaseOrders(companyId: string, search?: string) {
+export async function listOpenLocalPurchaseOrders(
+  companyId: string,
+  search?: string,
+  status: LpoStatusFilter = 'unprocessed',
+) {
   const query = cleanText(search);
   const records = await prisma.localPurchaseOrder.findMany({
     where: {
@@ -329,7 +337,32 @@ export async function listOpenLocalPurchaseOrders(companyId: string, search?: st
   const grouped = await slicesInLpoUom(companyId);
   return records
     .map((record) => present(record, grouped.received.get(record.id) ?? [], grouped.billed.get(record.id) ?? []))
-    .filter((row) => !row.filled);
+    .filter((row) => status === 'all' || row.status === status);
+}
+
+export type LpoReceiveState = 'processed' | 'part_received' | 'unprocessed';
+
+/**
+ * Receive state of each LPO raised to one supplier, keyed by LPO id.
+ * Uses the same balance rules as the LPO list, so both screens agree.
+ */
+export async function lpoReceiveStatesForSupplier(companyId: string, supplierId: string) {
+  const records = await prisma.localPurchaseOrder.findMany({
+    where: { companyId, supplierId },
+    select: { id: true, lines: { select: { materialId: true, quantity: true } } },
+  });
+  const states = new Map<string, LpoReceiveState>();
+  if (records.length === 0) return states;
+  const grouped = await slicesInLpoUom(companyId);
+  for (const record of records) {
+    const summary = summarizeLpoLines(
+      record.lines.map((line) => ({ materialId: line.materialId, orderedQty: decimalToNumberOrZero(line.quantity) })),
+      grouped.received.get(record.id) ?? [],
+    );
+    const anyReceived = summary.lines.some((line) => line.receivedQty > 0);
+    states.set(record.id, summary.filled ? 'processed' : anyReceived ? 'part_received' : 'unprocessed');
+  }
+  return states;
 }
 
 export async function getLocalPurchaseOrder(companyId: string, id: string, excludeReceiptNumber?: string | null) {

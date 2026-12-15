@@ -2,17 +2,22 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, Mail, MapPin, Phone } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, BookOpen, Mail, MapPin, Pencil, Phone, Trash2 } from 'lucide-react';
+import Link from 'next/link';
 
 import { useBreadcrumbLabel } from '@/components/layout/BreadcrumbLabel';
 import SupplierDeleteModal from '@/components/suppliers/SupplierDeleteModal';
 import SupplierDocuments from '@/components/suppliers/SupplierDocuments';
 import SupplierHistory from '@/components/suppliers/SupplierHistory';
 import { Badge } from '@/components/ui/Badge';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/shadcn/alert';
 import { Button } from '@/components/ui/shadcn/button';
+import { Skeleton } from '@/components/ui/shadcn/skeleton';
+import { canManageAccounting } from '@/lib/accounting/access';
+import { formatMoney } from '@/lib/accounting/rules';
 import { canDeleteSuppliers, canEditSuppliers } from '@/lib/auth/supplierAccess';
 import { isSupplierFolder, type SupplierFolderKey } from '@/lib/suppliers/supplierFolders';
-import { localTodayYmd, SUPPLIER_HISTORY_TYPES, type SupplierHistoryType } from '@/lib/suppliers/supplierHistoryRules';
+import { localTodayYmd, SUPPLIER_HISTORY_VISIBLE_TYPES, type SupplierHistoryType } from '@/lib/suppliers/supplierHistoryRules';
 import { readSuppliersDirectoryUrl } from '@/lib/suppliers/suppliersDirectoryUrl';
 import { cn } from '@/lib/utils';
 import { formatCurrency, formatDate, formatDateTime } from '@/lib/utils/formatters';
@@ -21,6 +26,7 @@ import { useSession } from 'next-auth/react';
 
 type PayableLink = {
   mode?: string;
+  accountId?: string | null;
   accountName?: string | null;
   inactive?: boolean;
   sharedWith?: Array<{ name: string }>;
@@ -38,6 +44,7 @@ type SupplierRecord = {
   isActive: boolean;
   source?: string;
   externalPartyId?: number | null;
+  externalSyncedAt?: string | null;
   tradeLicenseNumber?: string | null;
   tradeLicenseAuthority?: string | null;
   tradeLicenseExpiry?: string | null;
@@ -48,6 +55,16 @@ type SupplierRecord = {
   createdAt?: string;
   updatedAt?: string;
 };
+
+type LedgerReport = {
+  typeName: string;
+  rows: Array<{ id: string; date: string; num: number | string; memo: string; split: string; amountFils: number }>;
+  totalFils: number;
+};
+
+const LEDGER_RECENT_ROWS = 5;
+const LEDGER_FROM = '2000-01-01';
+const LEDGER_TO = '2099-12-31';
 
 type Summary = {
   fileCount: number;
@@ -100,14 +117,22 @@ function initials(name: string) {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-function contactsForDisplay(supplier: SupplierRecord): Array<{ name: string; email: string; phone: string }> {
+function contactsForDisplay(supplier: SupplierRecord): Array<{ name: string; email: string; phone: string; primary: boolean }> {
   const rows = Array.isArray(supplier.contactsJson) ? supplier.contactsJson : [];
+  const primaryName = supplier.contactPerson?.trim().toLowerCase() || '';
   if (rows.length > 0) {
-    return rows.map((row) => ({
-      name: String(row.contact_name ?? '').trim() || 'Unnamed contact',
-      email: String(row.email ?? '').trim(),
-      phone: String(row.phone ?? '').trim(),
-    }));
+    let primaryMarked = false;
+    return rows.map((row) => {
+      const name = String(row.contact_name ?? '').trim();
+      const primary = !primaryMarked && primaryName !== '' && name.toLowerCase() === primaryName;
+      if (primary) primaryMarked = true;
+      return {
+        name: name || 'Unnamed contact',
+        email: String(row.email ?? '').trim(),
+        phone: String(row.phone ?? '').trim(),
+        primary,
+      };
+    });
   }
   if (supplier.contactPerson?.trim() || supplier.phone?.trim() || supplier.email?.trim()) {
     return [
@@ -115,17 +140,125 @@ function contactsForDisplay(supplier: SupplierRecord): Array<{ name: string; ema
         name: supplier.contactPerson?.trim() || 'Unnamed contact',
         email: supplier.email?.trim() || '',
         phone: supplier.phone?.trim() || '',
+        primary: true,
       },
     ];
   }
   return [];
 }
 
-function ledgerText(link: PayableLink | null | undefined): string {
-  if (!link || link.mode === 'none' || !link.accountName) return '';
-  const name = link.inactive ? `${link.accountName} (Inactive)` : link.accountName;
-  const shared = (link.sharedWith ?? []).map((person) => person.name).filter(Boolean);
-  return shared.length > 0 ? `${name}. Also used by ${shared.join(', ')}.` : name;
+function ledgerSharedNames(link: PayableLink | null | undefined): string[] {
+  return (link?.sharedWith ?? []).map((person) => person.name).filter(Boolean);
+}
+
+function hasLedger(link: PayableLink | null | undefined): link is PayableLink & { accountName: string } {
+  return Boolean(link && link.mode !== 'none' && link.accountName);
+}
+
+function AccountLedgerCard({
+  link,
+  canOpen,
+  report,
+  reportState,
+}: {
+  link: PayableLink | null | undefined;
+  canOpen: boolean;
+  report: LedgerReport | null;
+  reportState: 'idle' | 'loading' | 'ready' | 'failed';
+}) {
+  const shared = ledgerSharedNames(link);
+  const chartHref = link?.accountId ? `/accounting/chart?id=${encodeURIComponent(link.accountId)}` : null;
+  const recent = report ? report.rows.slice(-LEDGER_RECENT_ROWS).reverse() : [];
+
+  return (
+    <section className="rounded-2xl border border-border bg-card p-4 shadow-sm">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">Account ledger</h2>
+        {hasLedger(link) && canOpen && chartHref ? (
+          <Link href={chartHref} data-nav-href={chartHref} className={cn('inline-flex items-center gap-1 rounded text-xs font-medium text-foreground underline-offset-2 hover:underline', focusRing)}>
+            <BookOpen className="size-3.5" />
+            Open ledger
+          </Link>
+        ) : null}
+      </div>
+
+      {!hasLedger(link) ? (
+        <p className="mt-3 text-sm text-muted-foreground">No payable ledger yet. A ledger opens when this supplier is billed.</p>
+      ) : (
+        <>
+          <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="break-words text-sm font-medium">{link.accountName}</p>
+                {link.inactive ? <Badge label="Inactive" variant="gray" /> : null}
+                {shared.length > 0 ? <Badge label="Shared" variant="blue" /> : null}
+              </div>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {report?.typeName ?? 'Payable'}
+                {shared.length > 0 ? ` · Also used by ${shared.join(', ')}` : ''}
+              </p>
+            </div>
+            {canOpen ? (
+              <div className="text-right">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Ledger balance</p>
+                {reportState === 'loading' && !report ? (
+                  <Skeleton className="mt-1 ml-auto h-6 w-24" />
+                ) : (
+                  <p className="mt-0.5 text-lg font-semibold tabular-nums">{report ? formatMoney(report.totalFils) : '—'}</p>
+                )}
+              </div>
+            ) : null}
+          </div>
+
+          {canOpen ? (
+            <div className="mt-3 overflow-hidden rounded-xl border border-border">
+              {reportState === 'loading' && !report ? (
+                <div className="flex flex-col gap-2 p-3">
+                  {Array.from({ length: 3 }).map((_, index) => (
+                    <Skeleton key={index} className="h-5 w-full" />
+                  ))}
+                </div>
+              ) : reportState === 'failed' ? (
+                <p className="px-3 py-4 text-sm text-muted-foreground">Could not load ledger entries.</p>
+              ) : recent.length === 0 ? (
+                <p className="px-3 py-4 text-sm text-muted-foreground">No entries on this ledger yet.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[480px] text-left text-sm">
+                    <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground">
+                      <tr>
+                        <th className="px-3 py-2 font-medium">Date</th>
+                        <th className="px-3 py-2 font-medium">No.</th>
+                        <th className="px-3 py-2 font-medium">Memo</th>
+                        <th className="px-3 py-2 text-right font-medium">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {recent.map((row) => (
+                        <tr key={row.id} className="border-t border-border">
+                          <td className="whitespace-nowrap px-3 py-2 text-xs">{formatDate(row.date)}</td>
+                          <td className="px-3 py-2 font-mono text-xs">{row.num}</td>
+                          <td className="max-w-[16rem] truncate px-3 py-2 text-xs text-muted-foreground" title={row.memo || row.split}>
+                            {row.memo || row.split || '—'}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.amountFils)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {report && report.rows.length > recent.length ? (
+                    <p className="border-t border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                      Latest {recent.length} of {report.rows.length} entries. Open the ledger for the full list.
+                    </p>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          ) : null}
+        </>
+      )}
+    </section>
+  );
 }
 
 function profileHref(supplierId: string, tab: TabId, folder: SupplierFolderKey, type: HistoryFilter) {
@@ -138,18 +271,62 @@ function profileHref(supplierId: string, tab: TabId, folder: SupplierFolderKey, 
 }
 
 function historyTypeFromQuery(value: string | null): HistoryFilter {
-  if (value && (SUPPLIER_HISTORY_TYPES as readonly string[]).includes(value)) return value as SupplierHistoryType;
+  if (value && (SUPPLIER_HISTORY_VISIBLE_TYPES as readonly string[]).includes(value)) return value as SupplierHistoryType;
   return '';
 }
 
-function Field({ label, value, tone, hint }: { label: string; value: string; tone?: 'expired' | 'soon' | null; hint?: string | null }) {
+function Field({ label, value, tone, hint }: { label: string; value?: string | null; tone?: 'expired' | 'soon' | null; hint?: string | null }) {
+  const text = value?.trim() || '';
   return (
     <div className="min-w-0">
       <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className={cn('mt-1 text-sm', tone === 'expired' && 'font-medium text-destructive', tone === 'soon' && 'font-medium text-amber-700 dark:text-amber-300', !tone && 'text-foreground')}>
-        {value}
-      </p>
-      {hint ? <p className={cn('mt-0.5 text-xs', tone === 'expired' ? 'text-destructive' : tone === 'soon' ? 'text-amber-700 dark:text-amber-300' : 'text-muted-foreground')}>{hint}</p> : null}
+      {text ? (
+        <p className={cn('mt-1 break-words text-sm', tone === 'expired' && 'font-medium text-destructive', tone === 'soon' && 'font-medium text-amber-700 dark:text-amber-300', !tone && 'text-foreground')}>
+          {text}
+        </p>
+      ) : (
+        <p className="mt-1 text-sm text-muted-foreground/60">—</p>
+      )}
+      {text && hint ? (
+        <div className="mt-1">
+          <Badge label={hint} variant={tone === 'expired' ? 'red' : tone === 'soon' ? 'yellow' : 'gray'} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:ring-offset-2 focus-visible:ring-offset-background';
+
+function ProfileSkeleton() {
+  return (
+    <div className="flex w-full min-w-0 flex-col gap-6 pb-8" aria-busy="true" aria-label="Loading supplier">
+      <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+        <div className="flex flex-col gap-5 p-5 sm:flex-row sm:items-end sm:p-6">
+          <Skeleton className="size-20 shrink-0 rounded-2xl" />
+          <div className="flex min-w-0 flex-1 flex-col gap-3">
+            <Skeleton className="h-8 w-64 max-w-full" />
+            <Skeleton className="h-4 w-80 max-w-full" />
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-2 px-5 pb-5 sm:grid-cols-4 sm:px-6">
+          {Array.from({ length: 4 }).map((_, index) => (
+            <Skeleton key={index} className="h-[74px] rounded-xl" />
+          ))}
+        </div>
+        <div className="flex gap-1 border-t border-border bg-muted/40 px-3 py-2 sm:px-4">
+          {Array.from({ length: 3 }).map((_, index) => (
+            <Skeleton key={index} className="h-9 w-28 rounded-lg" />
+          ))}
+        </div>
+      </div>
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
+        <div className="flex flex-col gap-4">
+          <Skeleton className="h-40 rounded-2xl" />
+          <Skeleton className="h-32 rounded-2xl" />
+        </div>
+        <Skeleton className="h-56 rounded-2xl" />
+      </div>
     </div>
   );
 }
@@ -179,6 +356,10 @@ export default function SupplierProfileView({ supplierId }: { supplierId: string
   const [state, setState] = useState<'loading' | 'ready' | 'missing'>('loading');
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [backHref, setBackHref] = useState('/suppliers');
+  const [ledgerReport, setLedgerReport] = useState<LedgerReport | null>(null);
+  const [ledgerState, setLedgerState] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');
+  const canOpenLedger = user ? canManageAccounting(user) : false;
+  const ledgerAccountId = supplier?.payableLedger?.mode !== 'none' ? supplier?.payableLedger?.accountId ?? null : null;
 
   const tabParam = searchParams.get('tab');
   const tab: TabId = tabParam === 'documents' || tabParam === 'history' ? tabParam : 'overview';
@@ -220,22 +401,48 @@ export default function SupplierProfileView({ supplierId }: { supplierId: string
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (!canOpenLedger || !ledgerAccountId) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        setLedgerState('loading');
+        try {
+          const params = new URLSearchParams({ from: LEDGER_FROM, to: LEDGER_TO });
+          const res = await fetch(`/api/accounting/accounts/${encodeURIComponent(ledgerAccountId)}/activity?${params.toString()}`, { cache: 'no-store' });
+          const json = await readApiJson<LedgerReport>(res);
+          if (cancelled) return;
+          if (!res.ok || !json?.success || !json.data) {
+            setLedgerReport(null);
+            setLedgerState('failed');
+            return;
+          }
+          setLedgerReport(json.data);
+          setLedgerState('ready');
+        } catch {
+          if (!cancelled) setLedgerState('failed');
+        }
+      })();
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [canOpenLedger, ledgerAccountId]);
+
   const go = (next: { tab?: TabId; folder?: SupplierFolderKey; type?: HistoryFilter }) => {
     const href = profileHref(supplierId, next.tab ?? tab, next.folder ?? folder, next.type ?? (next.tab && next.tab !== 'history' ? '' : historyType));
-    router.replace(href, { scroll: false });
+    // Only the query string changes, so update the URL in place. useSearchParams follows
+    // window.history, and this skips the server round trip that made the page jump.
+    if (`${window.location.pathname}${window.location.search}` !== href) {
+      window.history.replaceState(null, '', href);
+    }
   };
 
   const editHref = `/suppliers/${supplierId}/edit`;
 
   if (state === 'loading') {
-    return (
-      <div className="flex min-h-[40vh] items-center justify-center text-muted-foreground">
-        <div className="flex items-center gap-3">
-          <span className="size-8 animate-spin rounded-full border-2 border-emerald-500/30 border-t-emerald-400" />
-          Loading supplier…
-        </div>
-      </div>
-    );
+    return <ProfileSkeleton />;
   }
   if (state === 'missing' || !supplier) {
     return (
@@ -249,7 +456,6 @@ export default function SupplierProfileView({ supplierId }: { supplierId: string
   }
 
   const contacts = contactsForDisplay(supplier);
-  const ledger = ledgerText(supplier.payableLedger);
   const figure = (value: number | undefined, money = false) => {
     if (summaryFailed || value == null) return '—';
     return money ? formatCurrency(value) : String(value);
@@ -264,8 +470,9 @@ export default function SupplierProfileView({ supplierId }: { supplierId: string
     trnTone ? { label: 'TRN', hint: validityLabel(trnDays), tone: trnTone, folder: 'trn' as const } : null,
   ].filter((item): item is { label: string; hint: string | null; tone: 'expired' | 'soon'; folder: SupplierFolderKey } => Boolean(item));
 
-  const stats: Array<{ label: string; value: string; hint: string; href: string; tab: TabId; type?: HistoryFilter }> = [
-    { label: 'Open payable', value: figure(summary?.openPayable, true), hint: 'Unpaid bills', href: profileHref(supplierId, 'history', folder, ''), tab: 'history', type: '' },
+  const hasOpenPayable = !summaryFailed && (summary?.openPayable ?? 0) > 0;
+  const stats: Array<{ label: string; value: string; hint: string; href: string; tab: TabId; type?: HistoryFilter; highlight?: boolean }> = [
+    { label: 'Open payable', value: figure(summary?.openPayable, true), hint: 'Unpaid bills', href: profileHref(supplierId, 'history', folder, ''), tab: 'history', type: '', highlight: hasOpenPayable },
     { label: 'Purchase orders', value: figure(summary?.lpoCount), hint: 'All time', href: profileHref(supplierId, 'history', folder, 'lpo'), tab: 'history', type: 'lpo' },
     { label: 'Receipts', value: figure(summary?.receiptCount), hint: 'Goods received', href: profileHref(supplierId, 'history', folder, 'receipt'), tab: 'history', type: 'receipt' },
     { label: 'Files', value: figure(summary?.fileCount), hint: 'On Drive', href: profileHref(supplierId, 'documents', folder, ''), tab: 'documents' },
@@ -282,11 +489,11 @@ export default function SupplierProfileView({ supplierId }: { supplierId: string
               </div>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="truncate text-2xl font-semibold tracking-tight sm:text-3xl">{supplier.name}</h1>
+                  <h1 title={supplier.name} className="line-clamp-2 break-words text-2xl font-semibold tracking-tight sm:text-3xl">{supplier.name}</h1>
                   <Badge label={supplier.isActive ? 'Active' : 'Inactive'} variant={supplier.isActive ? 'green' : 'gray'} />
                   <Badge label={supplier.source === 'PARTY_API_SYNC' ? 'Synced' : 'Local'} variant={supplier.source === 'PARTY_API_SYNC' ? 'blue' : 'gray'} />
                 </div>
-                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+                <div className="mt-2 flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
                   {supplier.contactPerson ? <span>{supplier.contactPerson}</span> : <span>No primary contact</span>}
                   {supplier.phone ? (
                     <a href={`tel:${supplier.phone}`} className="inline-flex items-center gap-1 hover:text-foreground">
@@ -295,9 +502,9 @@ export default function SupplierProfileView({ supplierId }: { supplierId: string
                     </a>
                   ) : null}
                   {supplier.email ? (
-                    <a href={`mailto:${supplier.email}`} className="inline-flex items-center gap-1 hover:text-foreground">
-                      <Mail className="size-3.5" />
-                      {supplier.email}
+                    <a href={`mailto:${supplier.email}`} className="inline-flex min-w-0 max-w-full items-center gap-1 hover:text-foreground">
+                      <Mail className="size-3.5 shrink-0" />
+                      <span className="break-all">{supplier.email}</span>
                     </a>
                   ) : null}
                   {place ? (
@@ -316,11 +523,18 @@ export default function SupplierProfileView({ supplierId }: { supplierId: string
               </Button>
               {canEdit ? (
                 <Button type="button" variant="outline" data-nav-href={editHref} onClick={() => router.push(editHref)}>
+                  <Pencil className="size-4" />
                   Edit
                 </Button>
               ) : null}
               {canDelete ? (
-                <Button type="button" variant="destructive" onClick={() => setDeleteOpen(true)}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  onClick={() => setDeleteOpen(true)}
+                >
+                  <Trash2 className="size-4" />
                   Delete
                 </Button>
               ) : null}
@@ -334,32 +548,41 @@ export default function SupplierProfileView({ supplierId }: { supplierId: string
                 type="button"
                 data-nav-href={stat.href}
                 onClick={() => go({ tab: stat.tab, type: stat.type ?? '' })}
-                className="rounded-xl border border-border bg-background/70 px-3 py-2.5 text-left transition-colors hover:border-emerald-500/40 hover:bg-background"
+                className={cn(
+                  'rounded-xl border px-3 py-2.5 text-left transition-colors',
+                  stat.highlight
+                    ? 'border-amber-500/40 bg-amber-500/10 hover:border-amber-500/60'
+                    : 'border-border bg-background/70 hover:border-emerald-500/40 hover:bg-background',
+                  focusRing,
+                )}
               >
                 <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{stat.label}</p>
-                <p className="mt-1 truncate text-lg font-semibold tabular-nums">{stat.value}</p>
+                <p className={cn('mt-1 truncate text-lg font-semibold tabular-nums', stat.highlight && 'text-amber-800 dark:text-amber-200')}>{stat.value}</p>
                 <p className="text-[11px] text-muted-foreground">{stat.hint}</p>
               </button>
             ))}
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-1 border-t border-border bg-muted/40 px-3 py-2 sm:px-4">
+        <div role="tablist" aria-label="Supplier sections" className="flex gap-1 overflow-x-auto border-t border-border bg-muted/40 px-3 py-2 sm:flex-wrap sm:px-4">
           {TABS.map((item) => {
             const href = profileHref(supplierId, item.id, folder, item.id === 'history' ? historyType : '');
             return (
               <button
                 key={item.id}
                 type="button"
+                role="tab"
+                aria-selected={tab === item.id}
                 data-nav-href={href}
                 onClick={() => go({ tab: item.id })}
                 className={cn(
-                  'rounded-lg px-4 py-2 text-left text-sm transition-colors',
+                  'shrink-0 rounded-lg px-4 py-2 text-left text-sm transition-colors',
                   tab === item.id ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:bg-background/60 hover:text-foreground',
+                  focusRing,
                 )}
               >
-                <span className="font-medium">{item.label}</span>
-                <span className="mt-0.5 block text-[11px] font-normal text-muted-foreground">{item.hint}</span>
+                <span className="whitespace-nowrap font-medium">{item.label}</span>
+                <span className="mt-0.5 hidden text-[11px] font-normal text-muted-foreground sm:block">{item.hint}</span>
               </button>
             );
           })}
@@ -371,40 +594,86 @@ export default function SupplierProfileView({ supplierId }: { supplierId: string
           {alerts.map((alert) => {
             const href = profileHref(supplierId, 'documents', alert.folder, '');
             return (
-              <button
+              <Alert
                 key={alert.label}
-                type="button"
-                data-nav-href={href}
-                onClick={() => go({ tab: 'documents', folder: alert.folder })}
+                variant={alert.tone === 'expired' ? 'destructive' : 'default'}
                 className={cn(
-                  'rounded-xl border px-4 py-3 text-left text-sm',
-                  alert.tone === 'expired' ? 'border-destructive/30 bg-destructive/10 text-destructive' : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200',
+                  'flex items-center gap-3 rounded-xl',
+                  alert.tone === 'soon' && 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200',
                 )}
               >
-                <span className="font-medium">{alert.label}</span>
-                <span className="ml-2">{alert.hint}</span>
-                <span className="ml-2 text-xs opacity-80">Open folder</span>
-              </button>
+                <AlertTriangle className="size-4 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <AlertTitle className="mb-0">{alert.label}</AlertTitle>
+                  <AlertDescription className="mt-1 text-current opacity-90">{alert.hint}</AlertDescription>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="shrink-0 text-current hover:bg-current/10 hover:text-current"
+                  data-nav-href={href}
+                  onClick={() => go({ tab: 'documents', folder: alert.folder })}
+                >
+                  Open folder
+                  <ArrowRight className="size-4" />
+                </Button>
+              </Alert>
             );
           })}
         </div>
       ) : null}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
-        <div className="flex min-w-0 flex-col gap-4">
+        <div key={tab} className="flex min-h-[28rem] min-w-0 flex-col gap-4 transition-[opacity,translate] duration-200 ease-out starting:translate-y-1 starting:opacity-0">
           {tab === 'overview' ? (
             <>
-              <Section title="Contact">
-                <Field label="Primary contact" value={supplier.contactPerson || 'Not set'} />
-                <Field label="Email" value={supplier.email || 'Not set'} />
-                <Field label="Phone" value={supplier.phone || 'Not set'} />
-              </Section>
+              <section className="rounded-2xl border border-border bg-card p-4 shadow-sm">
+                <h2 className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">Contacts</h2>
+                {contacts.length === 0 ? (
+                  <p className="mt-3 text-sm text-muted-foreground">No contacts saved.</p>
+                ) : (
+                  <div className="mt-3 overflow-hidden rounded-xl border border-border">
+                    <div className="overflow-x-auto">
+                    <table className="w-full min-w-[480px] text-left text-sm">
+                      <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground">
+                        <tr>
+                          <th className="px-3 py-2 font-medium">Name</th>
+                          <th className="px-3 py-2 font-medium">Email</th>
+                          <th className="px-3 py-2 font-medium">Phone</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {contacts.map((contact, index) => (
+                          <tr key={`${contact.name}-${index}`} className="border-t border-border">
+                            <td className="px-3 py-2 font-medium">
+                              <span className="inline-flex flex-wrap items-center gap-2">
+                                {contact.name}
+                                {contact.primary ? <Badge label="Primary" variant="green" /> : null}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 text-muted-foreground">
+                              {contact.email ? <a href={`mailto:${contact.email}`} className="break-all hover:text-foreground">{contact.email}</a> : <span className="text-muted-foreground/60">—</span>}
+                            </td>
+                            <td className="px-3 py-2 text-muted-foreground">
+                              {contact.phone ? <a href={`tel:${contact.phone}`} className="whitespace-nowrap hover:text-foreground">{contact.phone}</a> : <span className="text-muted-foreground/60">—</span>}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              <AccountLedgerCard link={supplier.payableLedger} canOpen={canOpenLedger} report={ledgerReport} reportState={ledgerState} />
 
               <Section title="Address">
-                <Field label="City" value={supplier.city || 'Not set'} />
-                <Field label="Country" value={supplier.country || 'Not set'} />
+                <Field label="City" value={supplier.city} />
+                <Field label="Country" value={supplier.country} />
                 <div className="sm:col-span-2 lg:col-span-3">
-                  <Field label="Street address" value={supplier.address || 'Not set'} />
+                  <Field label="Street address" value={supplier.address} />
                 </div>
               </Section>
 
@@ -418,50 +687,13 @@ export default function SupplierProfileView({ supplierId }: { supplierId: string
                   ) : null
                 }
               >
-                <Field label="Trade license" value={supplier.tradeLicenseNumber || 'Not set'} />
-                <Field label="Authority" value={supplier.tradeLicenseAuthority || 'Not set'} />
-                <Field label="License expiry" value={formatDate(supplier.tradeLicenseExpiry) || 'Not set'} tone={licenseTone} hint={validityLabel(licenseDays)} />
-                <Field label="TRN" value={supplier.trnNumber || 'Not set'} />
-                <Field label="TRN expiry" value={formatDate(supplier.trnExpiry) || 'Not set'} tone={trnTone} hint={validityLabel(trnDays)} />
+                <Field label="Trade license" value={supplier.tradeLicenseNumber} />
+                <Field label="Authority" value={supplier.tradeLicenseAuthority} />
+                <Field label="License expiry" value={formatDate(supplier.tradeLicenseExpiry)} tone={licenseTone} hint={validityLabel(licenseDays)} />
+                <Field label="TRN" value={supplier.trnNumber} />
+                <Field label="TRN expiry" value={formatDate(supplier.trnExpiry)} tone={trnTone} hint={validityLabel(trnDays)} />
               </Section>
 
-              <Section title="Payable">
-                <div className="sm:col-span-2 lg:col-span-3">
-                  <Field label="Ledger" value={ledger || 'No payable ledger yet.'} />
-                </div>
-              </Section>
-
-              <section className="rounded-2xl border border-border bg-card p-4 shadow-sm">
-                <h2 className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">Contacts</h2>
-                {contacts.length === 0 ? (
-                  <p className="mt-3 text-sm text-muted-foreground">No contacts saved.</p>
-                ) : (
-                  <div className="mt-3 overflow-hidden rounded-xl border border-border">
-                    <table className="w-full text-left text-sm">
-                      <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground">
-                        <tr>
-                          <th className="px-3 py-2 font-medium">Name</th>
-                          <th className="px-3 py-2 font-medium">Email</th>
-                          <th className="px-3 py-2 font-medium">Phone</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {contacts.map((contact, index) => (
-                          <tr key={`${contact.name}-${index}`} className="border-t border-border">
-                            <td className="px-3 py-2 font-medium">{contact.name}</td>
-                            <td className="px-3 py-2 text-muted-foreground">
-                              {contact.email ? <a href={`mailto:${contact.email}`} className="hover:text-foreground">{contact.email}</a> : 'Not set'}
-                            </td>
-                            <td className="px-3 py-2 text-muted-foreground">
-                              {contact.phone ? <a href={`tel:${contact.phone}`} className="hover:text-foreground">{contact.phone}</a> : 'Not set'}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </section>
             </>
           ) : null}
 
@@ -499,10 +731,12 @@ export default function SupplierProfileView({ supplierId }: { supplierId: string
                 <dt className="text-muted-foreground">External ID</dt>
                 <dd className="font-mono text-xs">{supplier.externalPartyId ?? 'Not linked'}</dd>
               </div>
-              <div>
-                <dt className="text-muted-foreground">Open payable</dt>
-                <dd className="text-2xl font-semibold tabular-nums">{figure(summary?.openPayable, true)}</dd>
-              </div>
+              {supplier.source === 'PARTY_API_SYNC' ? (
+                <div>
+                  <dt className="text-muted-foreground">Last synced</dt>
+                  <dd className="font-mono text-xs">{formatDateTime(supplier.externalSyncedAt) || 'Not synced yet'}</dd>
+                </div>
+              ) : null}
             </dl>
           </div>
           <div className="rounded-2xl border border-dashed border-border bg-muted/30 p-5 text-xs leading-relaxed text-muted-foreground">

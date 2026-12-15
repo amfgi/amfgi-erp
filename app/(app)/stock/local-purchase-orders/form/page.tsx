@@ -212,6 +212,7 @@ export default function LocalPurchaseOrderFormPage() {
       total: subtotal + tax,
       lineCount: previewLines.length,
       filled: false,
+      status: 'unprocessed',
       partReceived: false,
       editable: true,
       company,
