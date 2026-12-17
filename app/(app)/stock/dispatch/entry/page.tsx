@@ -248,6 +248,8 @@ export default function DispatchMaterialsPage() {
   const [overrideReason, setOverrideReason] = useState('');
   const [submitting,   setSubmitting]   = useState(false);
   const [existingEntry, setExistingEntry] = useState<{ exists: boolean; lines: any[]; transactionIds: string[]; notes: string } | null>(null);
+  /** Set when a saved entry is being moved to another date: its lines stay in the form and its transactions are replaced on save. */
+  const [movingEntry, setMovingEntry] = useState<{ fromDate: string; transactionIds: string[] } | null>(null);
   const [budgetWarning, setBudgetWarning] = useState<DispatchBudgetWarningResult | null>(null);
   const [budgetWarningValidatedForKey, setBudgetWarningValidatedForKey] = useState<string | null>(null);
 
@@ -274,13 +276,14 @@ export default function DispatchMaterialsPage() {
     const dateParam = searchParams.get('date');
 
     if (jobId && dateParam) {
+      setMovingEntry(null);
       setSelectedJob(jobId);
       setDate(dateParam);
     }
   }, [searchParams]);
 
   // Check for existing entry when job or date changes
-  const { data: entryData } = useGetDispatchEntryQuery(
+  const { data: entryData, currentData: currentEntryData, isFetching: entryFetching } = useGetDispatchEntryQuery(
     { jobId: selectedJob, date },
     { skip: !selectedJob || !date }
   );
@@ -293,10 +296,17 @@ export default function DispatchMaterialsPage() {
   // Auto-populate form when entry data loads
   useEffect(() => {
     if (!selectedJob || !date) {
+      setMovingEntry(null);
       setExistingEntry(null);
       setLines(normalizeLines([emptyLine()]));
       setNotes('');
       setOverrideReason('');
+      return;
+    }
+
+    // Moving a saved entry: keep the loaded lines; the new date's entry is only used to detect a clash.
+    if (movingEntry) {
+      setExistingEntry(currentEntryData ?? null);
       return;
     }
 
@@ -327,7 +337,16 @@ export default function DispatchMaterialsPage() {
         setOverrideReason('');
       }
     }
-  }, [selectedJob, date, entryData]);
+  }, [selectedJob, date, entryData, currentEntryData, movingEntry]);
+
+  const movingEntryIds = useMemo(() => new Set(movingEntry?.transactionIds ?? []), [movingEntry]);
+  /** The job already has a different saved dispatch on the date the entry is being moved to. */
+  const moveTargetHasEntry = Boolean(
+    movingEntry &&
+      date !== movingEntry.fromDate &&
+      currentEntryData?.exists &&
+      currentEntryData.transactionIds.some((id: string) => !movingEntryIds.has(id))
+  );
 
   const handleJobChange = (newJobId: string) => {
     // If there's actual data in rows, show warning
@@ -337,11 +356,18 @@ export default function DispatchMaterialsPage() {
         pendingChange: { type: 'job', newValue: newJobId },
       });
     } else {
+      setMovingEntry(null);
       setSelectedJob(newJobId);
     }
   };
 
   const handleDateChange = (newDate: string) => {
+    if (!newDate || newDate === date) return;
+    // Already moving a saved entry: just retarget the date and keep the lines.
+    if (movingEntry) {
+      setDate(newDate);
+      return;
+    }
     // If there's actual data in rows, show warning
     if (hasData()) {
       setChangeWarningModal({
@@ -353,9 +379,22 @@ export default function DispatchMaterialsPage() {
     }
   };
 
+  /** A saved entry is loaded and the user picks another date: keep its lines and move it on save. */
+  const canMoveLoadedEntry =
+    !movingEntry && Boolean(existingEntry?.exists && existingEntry.transactionIds?.length);
+
+  const confirmMoveEntry = () => {
+    const pending = changeWarningModal.pendingChange;
+    if (!pending || pending.type !== 'date' || !existingEntry?.exists) return;
+    setMovingEntry({ fromDate: date, transactionIds: existingEntry.transactionIds });
+    setDate(pending.newValue);
+    setChangeWarningModal({ open: false, pendingChange: null });
+  };
+
   const confirmChange = () => {
     if (!changeWarningModal.pendingChange) return;
 
+    setMovingEntry(null);
     // Clear materials and notes, reset to 5 rows
     setLines(normalizeLines([emptyLine()]));
     setNotes('');
@@ -374,6 +413,17 @@ export default function DispatchMaterialsPage() {
   const getJob = (id: string) => jobs.find((j) => j.id === id);
   const selectedJobRecord = getJob(selectedJob);
   const selectedJobContacts = parseJobContacts(selectedJobRecord?.contactsJson);
+  /** Job's created date (local YYYY-MM-DD); a dispatch dated earlier only gets a warning. */
+  const jobCreatedYmd = useMemo(() => {
+    const raw = selectedJobRecord?.createdAt;
+    if (!raw) return null;
+    const created = new Date(raw);
+    if (Number.isNaN(created.getTime())) return null;
+    const mm = String(created.getMonth() + 1).padStart(2, '0');
+    const dd = String(created.getDate()).padStart(2, '0');
+    return `${created.getFullYear()}-${mm}-${dd}`;
+  }, [selectedJobRecord?.createdAt]);
+  const dispatchBeforeJobCreated = Boolean(jobCreatedYmd && date && date < jobCreatedYmd);
   const selectableJobs = useMemo(
     () => jobs.filter((job) => Boolean(job.parentJobId) && job.status !== 'COMPLETED' && job.status !== 'CANCELLED'),
     [jobs]
@@ -545,7 +595,7 @@ export default function DispatchMaterialsPage() {
         notes: notes?.trim() || undefined,
         overrideReason: overrideReason.trim() || undefined,
         date,
-        existingTransactionIds: existingEntry?.transactionIds,
+        existingTransactionIds: movingEntry ? movingEntry.transactionIds : existingEntry?.transactionIds,
         lines: linesToSubmit.map((l) => ({
           materialId: l.materialId,
           quantity: parseFloat(l.dispatchQty),
@@ -557,6 +607,7 @@ export default function DispatchMaterialsPage() {
 
       toast.success(`Dispatched ${linesToSubmit.length} item(s)`);
       setLines([]);
+      setMovingEntry(null);
       setSelectedJob('');
       setNotes('');
       setOverrideReason('');
@@ -584,6 +635,16 @@ export default function DispatchMaterialsPage() {
   const validateAndSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedJob) { toast.error('Select a job'); return; }
+    if (movingEntry && entryFetching) {
+      toast.error('Checking the new date for an existing dispatch. Try again in a moment.');
+      return;
+    }
+    if (moveTargetHasEntry) {
+      toast.error(
+        `This job already has a dispatch on ${date}. Pick another date, or open that entry and add these lines there.`
+      );
+      return;
+    }
 
     const validLines = lines.filter((l) => l.materialId && l.dispatchQty);
 
@@ -718,7 +779,7 @@ export default function DispatchMaterialsPage() {
       }
     }
 
-    if (existingEntry?.exists) {
+    if (!movingEntry && existingEntry?.exists) {
       setOverrideExistingModal({ open: true, pendingLines: validLines });
       return;
     }
@@ -767,7 +828,38 @@ export default function DispatchMaterialsPage() {
         </div>
       </header>
 
-      {existingEntry?.exists && (
+      {movingEntry && (
+        <div
+          className={cn(
+            'rounded-lg border p-4',
+            moveTargetHasEntry ? 'border-destructive/40 bg-destructive/10' : 'border-sky-500/30 bg-sky-500/10'
+          )}
+        >
+          {moveTargetHasEntry ? (
+            <p className="text-sm font-medium text-destructive">
+              This job already has a dispatch on {date}. The entry from {movingEntry.fromDate} cannot be moved
+              there. Pick another date, or open that entry and add these lines there.
+            </p>
+          ) : (
+            <p className="text-sm text-foreground">
+              Moving the dispatch from <strong>{movingEntry.fromDate}</strong> to <strong>{date}</strong>. Saving
+              will remove it from {movingEntry.fromDate} and post it on {date}.
+            </p>
+          )}
+        </div>
+      )}
+
+      {dispatchBeforeJobCreated && (
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
+          <p className="text-sm text-foreground">
+            ⚠️ Dispatch date <strong>{date}</strong> is before job{' '}
+            <strong>{selectedJobRecord?.jobNumber ?? ''}</strong> was created ({jobCreatedYmd}). Check the date
+            before saving.
+          </p>
+        </div>
+      )}
+
+      {!movingEntry && existingEntry?.exists && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
           <p className="text-sm text-foreground">
             ⚠️ <strong>Entry found</strong> for this job on {date}. Data has been loaded for editing. Saving will update the existing entry.
@@ -1105,23 +1197,39 @@ export default function DispatchMaterialsPage() {
       )}
 
       {/* Change Warning Modal */}
-      {changeWarningModal.open && changeWarningModal.pendingChange && (
+      {changeWarningModal.open && changeWarningModal.pendingChange && (() => {
+        // Changing the date of a saved dispatch only offers a move; discarding here is how double entries happened.
+        const isMoveOnly = changeWarningModal.pendingChange.type === 'date' && canMoveLoadedEntry;
+        return (
         <>
           <div
             className="fixed inset-0 bg-black/50 z-40"
             onClick={() => setChangeWarningModal({ open: false, pendingChange: null })}
           />
           <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 bg-slate-800 border border-slate-700 rounded-xl p-6 max-w-sm shadow-2xl">
-            <h2 className="text-lg font-semibold text-white mb-2">Unsaved Changes</h2>
+            <h2 className="text-lg font-semibold text-white mb-2">{isMoveOnly ? 'Move dispatch?' : 'Unsaved Changes'}</h2>
             <p className="text-slate-300 text-sm mb-4">
-              You have {lines.length} material{lines.length !== 1 ? 's' : ''} added. Changing the {changeWarningModal.pendingChange.type} will clear all unsaved materials and notes.
+              {isMoveOnly ? (
+                <>
+                  This is a saved dispatch for {date}. Move it to {changeWarningModal.pendingChange.newValue}? Its
+                  materials and notes stay in the form, and saving removes it from {date}.
+                </>
+              ) : (
+                <>
+                  You have {lines.length} material{lines.length !== 1 ? 's' : ''} added. Changing the {changeWarningModal.pendingChange.type} will clear all unsaved materials and notes.
+                </>
+              )}
             </p>
 
-            <div className="bg-amber-600/15 border border-amber-500/30 rounded-lg p-3 mb-6">
-              <p className="text-xs text-amber-300">
-                ⚠️ <strong>Save first</strong> to keep your changes, or continue to discard them.
-              </p>
-            </div>
+            {isMoveOnly ? (
+              <div className="mb-6" />
+            ) : (
+              <div className="bg-amber-600/15 border border-amber-500/30 rounded-lg p-3 mb-6">
+                <p className="text-xs text-amber-300">
+                  ⚠️ <strong>Save first</strong> to keep your changes, or continue to discard them.
+                </p>
+              </div>
+            )}
 
             <div className="flex gap-3 justify-end">
               <button
@@ -1130,16 +1238,26 @@ export default function DispatchMaterialsPage() {
               >
                 Cancel
               </button>
-              <button
-                onClick={confirmChange}
-                className="px-4 py-2 rounded-lg bg-amber-600 text-white hover:bg-amber-500 text-sm font-medium transition-colors"
-              >
-                Discard & Change
-              </button>
+              {isMoveOnly ? (
+                <button
+                  onClick={confirmMoveEntry}
+                  className="px-4 py-2 rounded-lg bg-sky-600 text-white hover:bg-sky-500 text-sm font-medium transition-colors"
+                >
+                  Move to new date
+                </button>
+              ) : (
+                <button
+                  onClick={confirmChange}
+                  className="px-4 py-2 rounded-lg bg-amber-600 text-white hover:bg-amber-500 text-sm font-medium transition-colors"
+                >
+                  Discard & Change
+                </button>
+              )}
             </div>
           </div>
         </>
-      )}
+        );
+      })()}
 
     </div>
   );
