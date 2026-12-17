@@ -272,4 +272,107 @@ describe('Batch-aware return integrity', () => {
     expect(decimalToNumberOrZero(refreshedWarehouseStock?.currentStock)).toBe(4);
     expect(decimalToNumberOrZero(refreshedBatch?.quantityAvailable)).toBe(4);
   });
+
+  it('deletes a dispatch line that has a linked return without a foreign key error', async () => {
+    const { warehouse, job, material, batch } = await seedDispatchScenario();
+
+    const response = await createBatchTransaction(
+      new Request('http://localhost/api/transactions/batch', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          type: 'STOCK_OUT',
+          jobId: job.id,
+          lines: [{ materialId: material.id, quantity: 6, returnQty: 2, warehouseId: warehouse.id }],
+        }),
+      })
+    );
+    expect(response.status).toBe(201);
+
+    const stockOutTxn = await prisma.transaction.findFirstOrThrow({
+      where: { companyId: ctx.amfgiCompany.id, materialId: material.id, type: 'STOCK_OUT' },
+    });
+    const returnTxn = await prisma.transaction.findFirstOrThrow({
+      where: { companyId: ctx.amfgiCompany.id, materialId: material.id, type: 'RETURN' },
+    });
+    expect(returnTxn.parentTransactionId).toBe(stockOutTxn.id);
+
+    const deleteResponse = await deleteTransaction(
+      new Request(`http://localhost/api/transactions/${stockOutTxn.id}`, { method: 'DELETE' }),
+      { params: Promise.resolve({ id: stockOutTxn.id }) }
+    );
+    expect(deleteResponse.status).toBe(200);
+
+    const remaining = await prisma.transaction.findMany({
+      where: { id: { in: [stockOutTxn.id, returnTxn.id] } },
+    });
+    const refreshedMaterial = await prisma.material.findUnique({ where: { id: material.id } });
+    const refreshedWarehouseStock = await prisma.materialWarehouseStock.findUnique({
+      where: {
+        companyId_materialId_warehouseId: {
+          companyId: ctx.amfgiCompany.id,
+          materialId: material.id,
+          warehouseId: warehouse.id,
+        },
+      },
+    });
+    const refreshedBatch = await prisma.stockBatch.findUnique({ where: { id: batch.id } });
+
+    expect(remaining).toHaveLength(0);
+    expect(decimalToNumberOrZero(refreshedMaterial?.currentStock)).toBe(10);
+    expect(decimalToNumberOrZero(refreshedWarehouseStock?.currentStock)).toBe(10);
+    expect(decimalToNumberOrZero(refreshedBatch?.quantityAvailable)).toBe(10);
+  });
+
+  it('moves a dispatch entry to a new date without leaving the old lines behind', async () => {
+    const { warehouse, job, material } = await seedDispatchScenario();
+
+    const initialResponse = await createBatchTransaction(
+      new Request('http://localhost/api/transactions/batch', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          type: 'STOCK_OUT',
+          jobId: job.id,
+          date: '2026-02-01',
+          lines: [{ materialId: material.id, quantity: 6, returnQty: 2, warehouseId: warehouse.id }],
+        }),
+      })
+    );
+    expect(initialResponse.status).toBe(201);
+
+    const original = await prisma.transaction.findFirstOrThrow({
+      where: { companyId: ctx.amfgiCompany.id, materialId: material.id, type: 'STOCK_OUT' },
+    });
+
+    const moveResponse = await createBatchTransaction(
+      new Request('http://localhost/api/transactions/batch', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          type: 'STOCK_OUT',
+          jobId: job.id,
+          date: '2026-02-05',
+          existingTransactionIds: [original.id],
+          lines: [{ materialId: material.id, quantity: 6, returnQty: 2, warehouseId: warehouse.id }],
+        }),
+      })
+    );
+    expect(moveResponse.status).toBe(201);
+
+    const live = await prisma.transaction.findMany({
+      where: {
+        companyId: ctx.amfgiCompany.id,
+        materialId: material.id,
+        type: { in: ['STOCK_OUT', 'RETURN'] },
+      },
+    });
+    const refreshedMaterial = await prisma.material.findUnique({ where: { id: material.id } });
+
+    expect(live.find((txn) => txn.id === original.id)).toBeUndefined();
+    expect(live.filter((txn) => txn.type === 'STOCK_OUT')).toHaveLength(1);
+    expect(live.filter((txn) => txn.type === 'RETURN')).toHaveLength(1);
+    expect(live.every((txn) => txn.date.toISOString().startsWith('2026-02-05'))).toBe(true);
+    expect(decimalToNumberOrZero(refreshedMaterial?.currentStock)).toBe(6);
+  });
 });
