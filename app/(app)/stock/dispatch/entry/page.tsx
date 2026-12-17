@@ -1197,19 +1197,22 @@ export default function DispatchMaterialsPage() {
       )}
 
       {/* Change Warning Modal */}
-      {changeWarningModal.open && changeWarningModal.pendingChange && (
+      {changeWarningModal.open && changeWarningModal.pendingChange && (() => {
+        // Changing the date of a saved dispatch only offers a move; discarding here is how double entries happened.
+        const isMoveOnly = changeWarningModal.pendingChange.type === 'date' && canMoveLoadedEntry;
+        return (
         <>
           <div
             className="fixed inset-0 bg-black/50 z-40"
             onClick={() => setChangeWarningModal({ open: false, pendingChange: null })}
           />
           <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 bg-slate-800 border border-slate-700 rounded-xl p-6 max-w-sm shadow-2xl">
-            <h2 className="text-lg font-semibold text-white mb-2">Unsaved Changes</h2>
+            <h2 className="text-lg font-semibold text-white mb-2">{isMoveOnly ? 'Move dispatch?' : 'Unsaved Changes'}</h2>
             <p className="text-slate-300 text-sm mb-4">
-              {changeWarningModal.pendingChange.type === 'date' && canMoveLoadedEntry ? (
+              {isMoveOnly ? (
                 <>
-                  This is a saved dispatch for {date}. You can move it to {changeWarningModal.pendingChange.newValue} and
-                  keep its materials, or discard and load {changeWarningModal.pendingChange.newValue} instead.
+                  This is a saved dispatch for {date}. Move it to {changeWarningModal.pendingChange.newValue}? Its
+                  materials and notes stay in the form, and saving removes it from {date}.
                 </>
               ) : (
                 <>
@@ -1218,11 +1221,15 @@ export default function DispatchMaterialsPage() {
               )}
             </p>
 
-            <div className="bg-amber-600/15 border border-amber-500/30 rounded-lg p-3 mb-6">
-              <p className="text-xs text-amber-300">
-                ⚠️ <strong>Save first</strong> to keep your changes, or continue to discard them.
-              </p>
-            </div>
+            {isMoveOnly ? (
+              <div className="mb-6" />
+            ) : (
+              <div className="bg-amber-600/15 border border-amber-500/30 rounded-lg p-3 mb-6">
+                <p className="text-xs text-amber-300">
+                  ⚠️ <strong>Save first</strong> to keep your changes, or continue to discard them.
+                </p>
+              </div>
+            )}
 
             <div className="flex gap-3 justify-end">
               <button
@@ -1231,24 +1238,26 @@ export default function DispatchMaterialsPage() {
               >
                 Cancel
               </button>
-              <button
-                onClick={confirmChange}
-                className="px-4 py-2 rounded-lg bg-amber-600 text-white hover:bg-amber-500 text-sm font-medium transition-colors"
-              >
-                Discard & Change
-              </button>
-              {changeWarningModal.pendingChange.type === 'date' && canMoveLoadedEntry ? (
+              {isMoveOnly ? (
                 <button
                   onClick={confirmMoveEntry}
                   className="px-4 py-2 rounded-lg bg-sky-600 text-white hover:bg-sky-500 text-sm font-medium transition-colors"
                 >
                   Move to new date
                 </button>
-              ) : null}
+              ) : (
+                <button
+                  onClick={confirmChange}
+                  className="px-4 py-2 rounded-lg bg-amber-600 text-white hover:bg-amber-500 text-sm font-medium transition-colors"
+                >
+                  Discard & Change
+                </button>
+              )}
             </div>
           </div>
         </>
-      )}
+        );
+      })()}
 
     </div>
   );
