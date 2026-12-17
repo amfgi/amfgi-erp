@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 
 import { Badge, type BadgeVariant } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/shadcn/button';
+import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
 import { Skeleton } from '@/components/ui/shadcn/skeleton';
-import { SUPPLIER_HISTORY_VISIBLE_TYPES, localTodayYmd, type SupplierHistoryType } from '@/lib/suppliers/supplierHistoryRules';
+import { SUPPLIER_HISTORY_VISIBLE_FILTERS, localTodayYmd, type SupplierHistoryFilter } from '@/lib/suppliers/supplierHistoryRules';
 import { cn } from '@/lib/utils';
 import { formatCurrency, formatDate } from '@/lib/utils/formatters';
 import { readApiJson } from '@/lib/utils/readApiResponse';
@@ -25,22 +26,31 @@ type HistoryRow = {
   payHref: string | null;
 };
 
-/** LPO and goods receipt rows carry no status in this list; only payments do. */
-const STATUSLESS_TYPES: ReadonlySet<string> = new Set(['lpo', 'receipt']);
-
-const TYPE_LABEL: Record<string, string> = {
-  lpo: 'Local purchase order',
-  receipt: 'Goods receipt',
+const FILTER_LABEL: Record<SupplierHistoryFilter, string> = {
+  purchase: 'LPO & goods receipt',
   payment: 'Payment',
   subcontract: 'Subcontract',
 };
 
-type TypeFilter = '' | SupplierHistoryType;
+type TypeFilter = '' | SupplierHistoryFilter;
+
+/**
+ * In this list an LPO still waiting on goods is Unprocessed, or Partly delivered once some
+ * goods came in. A goods receipt is Processed; payment state lives on the Payment tab.
+ * A cancelled or void receipt keeps that status so it is not read as done.
+ */
+function displayStatus(row: HistoryRow): string {
+  if (row.type === 'lpo') return row.status === 'Partially received' ? 'Partly delivered' : 'Unprocessed';
+  if (row.type === 'receipt') return row.status === 'Cancelled' || row.status === 'Void' ? row.status : 'Processed';
+  return row.status;
+}
 
 function statusVariant(status: string): BadgeVariant {
-  if (['Paid', 'Cleared', 'Received'].includes(status)) return 'green';
+  if (['Paid', 'Cleared', 'Received', 'Processed'].includes(status)) return 'green';
+  if (status === 'Unprocessed') return 'yellow';
+  if (status === 'Partly delivered') return 'blue';
   if (['Open', 'Pending', 'On transit', 'Partially received'].includes(status)) return 'yellow';
-  if (['Cancelled', 'Bounced'].includes(status)) return 'red';
+  if (['Cancelled', 'Bounced', 'Unpaid'].includes(status)) return 'red';
   if (status === 'Ordered') return 'blue';
   return 'gray';
 }
@@ -54,9 +64,11 @@ export default function SupplierHistory({
   type: TypeFilter;
   onTypeChange: (type: TypeFilter) => void;
 }) {
+  const router = useRouter();
   const today = localTodayYmd();
-  const showStatus = !STATUSLESS_TYPES.has(type);
-  const columnCount = showStatus ? 5 : 4;
+  const columnCount = 5;
+  // The list opens on LPOs and goods receipts. Other types are switched on with their own button.
+  const activeType: SupplierHistoryFilter = type || 'purchase';
   // No dates picked means all time. Picking a date narrows the list to that range.
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -84,7 +96,7 @@ export default function SupplierHistory({
       if (to) params.set('to', to);
     }
     if (query.trim()) params.set('q', query.trim());
-    if (type) params.set('type', type);
+    params.set('type', activeType);
     if (offset > 0) params.set('offset', String(offset));
     try {
       const res = await fetch(`/api/suppliers/${supplierId}/history?${params}`, { cache: 'no-store' });
@@ -104,7 +116,7 @@ export default function SupplierHistory({
         setLoadedOnce(true);
       }
     }
-  }, [allTime, from, offset, query, supplierId, to, type]);
+  }, [activeType, allTime, from, offset, query, supplierId, to]);
 
   useEffect(() => {
     void load();
@@ -134,11 +146,34 @@ export default function SupplierHistory({
             All time
           </Button>
         </div>
-        <div className="flex flex-wrap gap-1">
-          <button type="button" className={chipClass(type === '')} onClick={() => onTypeChange('')}>All</button>
-          {SUPPLIER_HISTORY_VISIBLE_TYPES.map((item) => (
-            <button key={item} type="button" className={chipClass(type === item)} onClick={() => onTypeChange(item)}>
-              {TYPE_LABEL[item]}
+        <div
+          role="tablist"
+          aria-label="History type"
+          className="relative grid w-full max-w-md rounded-xl bg-muted p-1"
+          style={{ gridTemplateColumns: `repeat(${SUPPLIER_HISTORY_VISIBLE_FILTERS.length}, minmax(0, 1fr))` }}
+        >
+          {/* The highlight slides under the active tab. */}
+          <span
+            aria-hidden
+            className="absolute inset-y-1 left-1 rounded-lg bg-background shadow-sm transition-transform duration-300 ease-out motion-reduce:transition-none"
+            style={{
+              width: `calc((100% - 0.5rem) / ${SUPPLIER_HISTORY_VISIBLE_FILTERS.length})`,
+              transform: `translateX(${Math.max(0, SUPPLIER_HISTORY_VISIBLE_FILTERS.indexOf(activeType)) * 100}%)`,
+            }}
+          />
+          {SUPPLIER_HISTORY_VISIBLE_FILTERS.map((item) => (
+            <button
+              key={item}
+              type="button"
+              role="tab"
+              aria-selected={activeType === item}
+              onClick={() => onTypeChange(item === 'purchase' ? '' : item)}
+              className={cn(
+                'relative z-10 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50',
+                activeType === item ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              {FILTER_LABEL[item]}
             </button>
           ))}
         </div>
@@ -146,12 +181,12 @@ export default function SupplierHistory({
 
       <div
         aria-busy={loading}
-        className={cn('overflow-x-auto rounded-2xl border border-border bg-card shadow-sm transition-opacity duration-200', loading && loadedOnce && 'opacity-60')}
+        className={cn('min-h-64 overflow-x-auto rounded-2xl border border-border bg-card shadow-sm transition-opacity duration-300 ease-out', loading && loadedOnce && 'opacity-50')}
       >
         <table className="w-full min-w-[560px] text-left text-sm">
           <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground">
             <tr>
-              {['Date', 'Reference', 'Amount', ...(showStatus ? ['Status'] : []), ''].map((heading) => (
+              {['Date', 'Reference', 'Amount', 'Status', ''].map((heading) => (
                 <th key={heading || 'open'} className="px-3 py-2 font-medium">{heading}</th>
               ))}
             </tr>
@@ -171,19 +206,35 @@ export default function SupplierHistory({
               </tr>
             ) : (
               rows.map((row) => (
-                <tr key={`${row.type}-${row.id}`} className="border-t border-border">
+                <tr
+                  key={`${row.type}-${row.id}`}
+                  role="link"
+                  tabIndex={0}
+                  data-nav-href={row.href}
+                  aria-label={`Open ${row.reference}`}
+                  onClick={() => router.push(row.href)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') router.push(row.href);
+                  }}
+                  className="cursor-pointer border-t border-border transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none"
+                >
                   <td className="px-3 py-2.5 whitespace-nowrap text-xs">{formatDate(row.occurredOn)}</td>
                   <td className="px-3 py-2.5 font-medium">{row.reference}</td>
                   <td className="px-3 py-2.5 tabular-nums">{row.amount == null ? '—' : formatCurrency(row.amount)}</td>
-                  {showStatus ? (
-                    <td className="px-3 py-2.5">
-                      {STATUSLESS_TYPES.has(row.type) ? null : <Badge label={row.status} variant={statusVariant(row.status)} />}
-                    </td>
-                  ) : null}
-                  <td className="px-3 py-2.5 text-right">
-                    <Link href={row.href} data-nav-href={row.href} className="text-xs font-medium text-emerald-700 underline-offset-2 hover:underline dark:text-emerald-300">Open</Link>
+                  <td className="px-3 py-2.5">
+                    <Badge label={displayStatus(row)} variant={statusVariant(displayStatus(row))} />
+                  </td>
+                  <td className="px-3 py-2 text-right">
                     {row.payHref ? (
-                      <Link href={row.payHref} data-nav-href={row.payHref} className="ml-3 text-xs font-medium text-emerald-700 underline-offset-2 hover:underline dark:text-emerald-300">Pay</Link>
+                      <Link
+                        href={row.payHref}
+                        data-nav-href={row.payHref}
+                        onClick={(event) => event.stopPropagation()}
+                        onKeyDown={(event) => event.stopPropagation()}
+                        className={buttonVariants({ variant: 'outline', size: 'sm', className: 'h-7 px-3' })}
+                      >
+                        Pay
+                      </Link>
                     ) : null}
                   </td>
                 </tr>
@@ -204,12 +255,5 @@ export default function SupplierHistory({
         </div>
       </div>
     </section>
-  );
-}
-
-function chipClass(active: boolean) {
-  return cn(
-    'rounded-full border px-2.5 py-1 text-xs transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50',
-    active ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-border bg-background text-muted-foreground hover:text-foreground',
   );
 }

@@ -24,6 +24,7 @@ import { Input } from '@/components/ui/shadcn/input';
 import { Select } from '@/components/ui/shadcn/select';
 import { formatMoney, filsToDecimalString, parseMoney } from '@/lib/accounting/rules';
 import { prepareJournalLines, type JournalLineInput } from '@/lib/accounting/posting';
+import { journalEditBlockReason } from '@/lib/accounting/journalEditability';
 
 import { DateField } from '@/components/ui/DateField';
 type AccountOption = { id: string; name: string; parentId: string | null; isActive: boolean };
@@ -43,6 +44,8 @@ type JournalEntry = {
   entryNumber: number;
   entryDate: string;
   status: 'DRAFT' | 'SAVED';
+  idempotencyKey: string | null;
+  reversedFromId: string | null;
   reversedById: string | null;
   lines: Array<JournalLine & { account?: { name: string } }>;
   attachments: Attachment[];
@@ -277,7 +280,8 @@ export default function JournalWorkspace() {
   );
 
   const prepared = prepareJournalLines(lines);
-  const locked = entry?.status === 'SAVED';
+  const lockReason = entry ? journalEditBlockReason(entry) : null;
+  const locked = lockReason !== null;
   const started = formHasWork(lines);
   const debitTotal = lines.reduce((sum, line) => {
     const parsed = parseMoney(line.debit);
@@ -369,7 +373,7 @@ export default function JournalWorkspace() {
   }
 
   async function removeDraft() {
-    if (locked) {
+    if (entry?.status === 'SAVED') {
       toast.error('A saved entry cannot be deleted. Reverse it.');
       return;
     }
@@ -714,7 +718,7 @@ export default function JournalWorkspace() {
             {prepared.ok
               ? `In balance. ${formatMoney(prepared.debitFils)}`
               : prepared.error}
-            {locked ? ' Saved entries are not edited.' : ''}
+            {lockReason ? ` ${lockReason}` : ''}
           </p>
         </div>
         {entry?.attachments?.length ? (

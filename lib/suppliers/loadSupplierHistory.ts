@@ -5,6 +5,7 @@ import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import {
   SUPPLIER_HISTORY_PAGE_SIZE,
   SUPPLIER_HISTORY_SHOW_SUBCONTRACT,
+  historyFilterTypes,
   historyOffset,
   historyRange,
   historyType,
@@ -103,6 +104,19 @@ export function presentHistoryRow(raw: RawHistory, lpoStates?: Map<string, LpoRe
       payHref: status === 'Open' ? payHref(reference) : null,
     };
   }
+  if (type === 'unpaid') {
+    return {
+      type,
+      id: raw.id,
+      occurredOn: raw.occurred_on,
+      reference,
+      detail: raw.detail?.trim() || 'Bill',
+      amount: num(raw.amount),
+      status: 'Unpaid',
+      href: payHref(reference),
+      payHref: payHref(reference),
+    };
+  }
   if (type === 'payment') {
     return {
       type,
@@ -156,15 +170,15 @@ export async function loadSupplierHistory(
   const fromYmd = range.from;
   const toYmd = range.to;
   const { companyId, supplierId, supplierName } = input;
-  const type = typeResult.type;
+  const types = historyFilterTypes(typeResult.type);
   const parts: Prisma.Sql[] = [];
 
   // A fully received LPO is already shown through its goods receipts, so the LPO row
   // itself is left out. A partly received LPO stays, since part of it is still due.
-  const lpoStates = !type || type === 'lpo' ? await lpoReceiveStatesForSupplier(companyId, supplierId) : new Map<string, LpoReceiveState>();
+  const lpoStates = types.has('lpo') ? await lpoReceiveStatesForSupplier(companyId, supplierId) : new Map<string, LpoReceiveState>();
   const receivedLpoIds = [...lpoStates].filter(([, state]) => state === 'processed').map(([id]) => id);
 
-  if (!type || type === 'lpo') {
+  if (types.has('lpo')) {
     parts.push(Prisma.sql`
       SELECT
         'lpo' AS type,
@@ -200,7 +214,7 @@ export async function loadSupplierHistory(
     `);
   }
 
-  if (!type || type === 'receipt') {
+  if (types.has('receipt')) {
     parts.push(Prisma.sql`
       SELECT
         'receipt' AS type,
@@ -301,7 +315,7 @@ export async function loadSupplierHistory(
     `);
   }
 
-  if (!type || type === 'payment') {
+  if (types.has('payment')) {
     parts.push(Prisma.sql`
       SELECT
         'payment' AS type,
@@ -335,7 +349,47 @@ export async function loadSupplierHistory(
     `);
   }
 
-  if (SUPPLIER_HISTORY_SHOW_SUBCONTRACT && (!type || type === 'subcontract')) {
+  if (types.has('unpaid')) {
+    // A live bill with money still owed. A partly paid bill shows only what is left to pay.
+    parts.push(Prisma.sql`
+      SELECT
+        'unpaid' AS type,
+        'unpaid:' || sb.id AS id,
+        to_char(sb."billDate", 'YYYY-MM-DD') AS occurred_on,
+        sb."billDate"::timestamp AT TIME ZONE 'UTC' AS sort_at,
+        sb."receiptNumber" AS reference,
+        COALESCE(sb."supplierInvoiceNumber", '') AS detail,
+        FALSE AS cancelled,
+        0::int AS live_count,
+        0::int AS void_count,
+        NULL::numeric AS live_total,
+        NULL::numeric AS paid,
+        NULL::numeric AS cost_total,
+        sb.total - COALESCE(pay.paid, 0) AS amount,
+        NULL::text AS cheque_status,
+        FALSE AS payment_void,
+        NULL::text AS transit_status
+      FROM "SupplierBill" sb
+      LEFT JOIN (
+        SELECT "billId", SUM(CASE WHEN "voidedAt" IS NULL THEN amount ELSE 0 END) AS paid
+        FROM "SupplierPayment"
+        GROUP BY "billId"
+      ) pay ON pay."billId" = sb.id
+      WHERE sb."companyId" = ${companyId}
+        AND sb."supplierId" = ${supplierId}
+        AND sb."voidedAt" IS NULL
+        AND sb.total - COALESCE(pay.paid, 0) >= 0.01
+        AND (${fromYmd}::date IS NULL OR sb."billDate" >= ${fromYmd}::date)
+        AND (${toYmd}::date IS NULL OR sb."billDate" <= ${toYmd}::date)
+        AND (
+          ${search}::text IS NULL
+          OR sb."receiptNumber" ILIKE '%' || ${search} || '%'
+          OR COALESCE(sb."supplierInvoiceNumber", '') ILIKE '%' || ${search} || '%'
+        )
+    `);
+  }
+
+  if (SUPPLIER_HISTORY_SHOW_SUBCONTRACT && types.has('subcontract')) {
     parts.push(Prisma.sql`
       SELECT
         'subcontract' AS type,

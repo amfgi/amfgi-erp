@@ -17,10 +17,11 @@ import { canManageAccounting } from '@/lib/accounting/access';
 import { formatMoney } from '@/lib/accounting/rules';
 import { canDeleteSuppliers, canEditSuppliers } from '@/lib/auth/supplierAccess';
 import { isSupplierFolder, type SupplierFolderKey } from '@/lib/suppliers/supplierFolders';
-import { localTodayYmd, SUPPLIER_HISTORY_VISIBLE_TYPES, type SupplierHistoryType } from '@/lib/suppliers/supplierHistoryRules';
+import { localTodayYmd, parseHistoryFilter, type SupplierHistoryFilter } from '@/lib/suppliers/supplierHistoryRules';
 import { readSuppliersDirectoryUrl } from '@/lib/suppliers/suppliersDirectoryUrl';
 import { cn } from '@/lib/utils';
 import { formatCurrency, formatDate, formatDateTime } from '@/lib/utils/formatters';
+import { replaceUrlInPlace } from '@/lib/utils/inPlaceUrl';
 import { readApiJson } from '@/lib/utils/readApiResponse';
 import { useSession } from 'next-auth/react';
 
@@ -80,7 +81,7 @@ const TABS = [
 ] as const;
 
 type TabId = (typeof TABS)[number]['id'];
-type HistoryFilter = '' | SupplierHistoryType;
+type HistoryFilter = '' | SupplierHistoryFilter;
 
 function calendarYmd(value: string | Date | null | undefined): string | null {
   if (value == null || value === '') return null;
@@ -271,8 +272,7 @@ function profileHref(supplierId: string, tab: TabId, folder: SupplierFolderKey, 
 }
 
 function historyTypeFromQuery(value: string | null): HistoryFilter {
-  if (value && (SUPPLIER_HISTORY_VISIBLE_TYPES as readonly string[]).includes(value)) return value as SupplierHistoryType;
-  return '';
+  return parseHistoryFilter(value) ?? '';
 }
 
 function Field({ label, value, tone, hint }: { label: string; value?: string | null; tone?: 'expired' | 'soon' | null; hint?: string | null }) {
@@ -433,10 +433,8 @@ export default function SupplierProfileView({ supplierId }: { supplierId: string
   const go = (next: { tab?: TabId; folder?: SupplierFolderKey; type?: HistoryFilter }) => {
     const href = profileHref(supplierId, next.tab ?? tab, next.folder ?? folder, next.type ?? (next.tab && next.tab !== 'history' ? '' : historyType));
     // Only the query string changes, so update the URL in place. useSearchParams follows
-    // window.history, and this skips the server round trip that made the page jump.
-    if (`${window.location.pathname}${window.location.search}` !== href) {
-      window.history.replaceState(null, '', href);
-    }
+    // window.history, and this skips the server round trip and the scroll reset that made the page jump.
+    replaceUrlInPlace(href);
   };
 
   const editHref = `/suppliers/${supplierId}/edit`;
@@ -473,8 +471,8 @@ export default function SupplierProfileView({ supplierId }: { supplierId: string
   const hasOpenPayable = !summaryFailed && (summary?.openPayable ?? 0) > 0;
   const stats: Array<{ label: string; value: string; hint: string; href: string; tab: TabId; type?: HistoryFilter; highlight?: boolean }> = [
     { label: 'Open payable', value: figure(summary?.openPayable, true), hint: 'Unpaid bills', href: profileHref(supplierId, 'history', folder, ''), tab: 'history', type: '', highlight: hasOpenPayable },
-    { label: 'Purchase orders', value: figure(summary?.lpoCount), hint: 'All time', href: profileHref(supplierId, 'history', folder, 'lpo'), tab: 'history', type: 'lpo' },
-    { label: 'Receipts', value: figure(summary?.receiptCount), hint: 'Goods received', href: profileHref(supplierId, 'history', folder, 'receipt'), tab: 'history', type: 'receipt' },
+    { label: 'Purchase orders', value: figure(summary?.lpoCount), hint: 'All time', href: profileHref(supplierId, 'history', folder, 'purchase'), tab: 'history', type: 'purchase' },
+    { label: 'Receipts', value: figure(summary?.receiptCount), hint: 'Goods received', href: profileHref(supplierId, 'history', folder, 'purchase'), tab: 'history', type: 'purchase' },
     { label: 'Files', value: figure(summary?.fileCount), hint: 'On Drive', href: profileHref(supplierId, 'documents', folder, ''), tab: 'documents' },
   ];
 

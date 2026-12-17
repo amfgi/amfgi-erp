@@ -3,17 +3,44 @@ import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 
 export const SUPPLIER_HISTORY_PAGE_SIZE = 50;
 
-export const SUPPLIER_HISTORY_TYPES = ['lpo', 'receipt', 'payment', 'subcontract'] as const;
+/** `unpaid` is a bill with money still owed; it is listed with payments. */
+export const SUPPLIER_HISTORY_TYPES = ['lpo', 'receipt', 'payment', 'unpaid', 'subcontract'] as const;
 
 export type SupplierHistoryType = (typeof SUPPLIER_HISTORY_TYPES)[number];
 
 /** Subcontract delivery notes are hidden from supplier history for now. Set to true to show them again. */
 export const SUPPLIER_HISTORY_SHOW_SUBCONTRACT = false;
 
-/** History types offered as filters and accepted by the history API. */
-export const SUPPLIER_HISTORY_VISIBLE_TYPES: readonly SupplierHistoryType[] = SUPPLIER_HISTORY_TYPES.filter(
+/**
+ * Filters offered on supplier history and accepted by the history API.
+ * `purchase` lists LPOs and goods receipts together in one list.
+ */
+export const SUPPLIER_HISTORY_FILTERS = ['purchase', 'payment', 'subcontract'] as const;
+
+export type SupplierHistoryFilter = (typeof SUPPLIER_HISTORY_FILTERS)[number];
+
+export const SUPPLIER_HISTORY_VISIBLE_FILTERS: readonly SupplierHistoryFilter[] = SUPPLIER_HISTORY_FILTERS.filter(
   (item) => item !== 'subcontract' || SUPPLIER_HISTORY_SHOW_SUBCONTRACT,
 );
+
+/** Older links used `lpo` or `receipt`; both now open the combined purchase list. */
+const LEGACY_HISTORY_FILTERS: Record<string, SupplierHistoryFilter> = { lpo: 'purchase', receipt: 'purchase' };
+
+/** Reads a history filter from a query value; unknown or empty values give null. */
+export function parseHistoryFilter(value: string | null | undefined): SupplierHistoryFilter | null {
+  const key = value?.trim();
+  if (!key) return null;
+  if ((SUPPLIER_HISTORY_VISIBLE_FILTERS as readonly string[]).includes(key)) return key as SupplierHistoryFilter;
+  return LEGACY_HISTORY_FILTERS[key] ?? null;
+}
+
+/** Row types that a history filter shows. */
+export function historyFilterTypes(filter: SupplierHistoryFilter | null): ReadonlySet<SupplierHistoryType> {
+  if (filter === 'purchase') return new Set(['lpo', 'receipt']);
+  if (filter === 'payment') return new Set(['payment', 'unpaid']);
+  if (filter) return new Set([filter]);
+  return new Set(SUPPLIER_HISTORY_TYPES.filter((item) => item !== 'subcontract' || SUPPLIER_HISTORY_SHOW_SUBCONTRACT));
+}
 
 export type ReceiptStatus = 'Cancelled' | 'Void' | 'Open' | 'Paid' | 'Received';
 
@@ -79,11 +106,10 @@ export function historyOffset(value: string | null): number {
   return Math.floor(parsed);
 }
 
-export function historyType(value: string | null): { ok: true; type: SupplierHistoryType | null } | { ok: false; error: string } {
+export function historyType(value: string | null): { ok: true; type: SupplierHistoryFilter | null } | { ok: false; error: string } {
   if (!value || !value.trim()) return { ok: true, type: null };
-  if ((SUPPLIER_HISTORY_VISIBLE_TYPES as readonly string[]).includes(value)) {
-    return { ok: true, type: value as SupplierHistoryType };
-  }
+  const filter = parseHistoryFilter(value);
+  if (filter) return { ok: true, type: filter };
   return { ok: false, error: 'Unknown history type.' };
 }
 

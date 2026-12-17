@@ -6,6 +6,7 @@ import Header from '@/components/layout/Header';
 import AppNavigationSidebar from '@/components/layout/Sidebar';
 import AppBreadcrumb from '@/components/layout/AppBreadcrumb';
 import { SidebarInset, SidebarProvider } from '@/components/ui/shadcn/sidebar';
+import { consumeKeepScroll } from '@/lib/utils/inPlaceUrl';
 
 const SIDEBAR_COLLAPSED_KEY = 'amfgi-sidebar-collapsed';
 const SCROLL_STATE_KEY_PREFIX = 'amfgi-scroll:';
@@ -80,6 +81,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   useLayoutEffect(() => {
     const main = mainRef.current;
     if (!main) return;
+    // An in-page tab or filter change keeps the page where it is.
+    if (consumeKeepScroll(routeScrollKey.slice(SCROLL_STATE_KEY_PREFIX.length))) return;
 
     let nextScrollTop = 0;
 

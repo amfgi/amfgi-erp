@@ -3,6 +3,7 @@ import { Prisma, type AccountNormalSide, type FinancialStatementSection } from '
 import { prisma } from '@/lib/db/prisma';
 import { filsToDecimalString, isContraType, isCostOfGoodsStructureKey, isPostingTypeKey, isProtectedAccountKey, parseMoney, sharedPostingParentProblem } from '@/lib/accounting/rules';
 import { prepareJournalLines, type JournalLineInput } from '@/lib/accounting/posting';
+import { journalEditBlockReason } from '@/lib/accounting/journalEditability';
 import { nextSerialFromHighest, normalizeDocumentSerialSettings } from '@/lib/sales/documentSerialSettings';
 import { highestIssuedJournalNumber } from '@/lib/sales/nextDocumentSerial';
 
@@ -899,9 +900,8 @@ export async function saveJournal(input: {
       where: { id: input.id, companyId: input.companyId },
     });
     if (!entry) throw new AccountingError('Journal entry not found.', 404);
-    if (entry.status === 'SAVED') {
-      throw new AccountingError('This entry is saved. Reverse it instead of editing it.', 409);
-    }
+    const blocked = journalEditBlockReason(entry);
+    if (blocked) throw new AccountingError(blocked, 409);
     await assertPostableAccounts(tx, input.companyId, prepared.lines.map((line) => line.accountId));
     await tx.journalLine.deleteMany({ where: { journalEntryId: entry.id } });
     await tx.journalLine.createMany({ data: lineCreateData(input.companyId, entry.id, prepared) });
@@ -911,7 +911,7 @@ export async function saveJournal(input: {
         status: 'SAVED',
         entryDate,
         idempotencyKey: key,
-        savedAt: new Date(),
+        savedAt: entry.savedAt ?? new Date(),
         createdById: entry.createdById ?? input.userId,
       },
       include: entryInclude,
@@ -943,9 +943,8 @@ export async function updateDraftLines(input: {
     where: { id: input.id, companyId: input.companyId },
   });
   if (!entry) throw new AccountingError('Journal entry not found.', 404);
-  if (entry.status === 'SAVED') {
-    throw new AccountingError('This entry is saved. Reverse it instead of editing it.', 409);
-  }
+  const blocked = journalEditBlockReason(entry);
+  if (blocked) throw new AccountingError(blocked, 409);
   const prepared = prepareJournalLines(input.lines);
   if (!prepared.ok) throw new AccountingError(prepared.error);
   return prisma.$transaction(async (tx) => {
