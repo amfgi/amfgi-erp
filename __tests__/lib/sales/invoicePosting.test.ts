@@ -2,19 +2,21 @@ import { prepareJournalLines, type PreparedJournalLine } from '@/lib/accounting/
 import { convertChoiceProblem } from '@/lib/customers/customerReceivable';
 import {
   CUSTOMER_LEDGER_CHOICE,
+  amountDueFils,
   assertReceiptOnOrAfterInvoice,
   assertVoidAllowed,
   customerLedgerNameClash,
-  directInvoiceIdentity,
   invoiceIssueKey,
   invoiceJournalLines,
+  draftInvoiceIdentity,
   invoiceListLabel,
-  invoiceListStatuses,
+  invoiceListWhere,
   invoiceReceiptKey,
   invoiceReceiptVoidKey,
   invoiceVoidKey,
   isCustomerLedgerAccount,
   journalsToReverse,
+  lineTotalFils,
   proformaVatFils,
   receiptJournalLines,
   salesAccountProblem,
@@ -223,12 +225,20 @@ describe('sales invoice journals', () => {
     expect(invoiceListLabel({ status: 'ISSUED', receivableAccountId: null, totalFils: 10000, receiptPaidFils: 0, legacyPaid: false })).toBe('Invoice');
   });
 
-  it('keeps drafts on the proforma list and issued or void documents on the invoice list', () => {
-    expect(invoiceListStatuses('proforma')).toEqual(['DRAFT']);
-    expect(invoiceListStatuses('invoice')).toEqual(['ISSUED', 'VOID']);
-    const issued = directInvoiceIdentity();
-    expect(issued).toEqual({ status: 'ISSUED', proformaNumber: null });
-    expect(invoiceListStatuses('proforma').includes(issued.status)).toBe(false);
+  it('labels invoice drafts and invoiced proformas', () => {
+    const base = { receivableAccountId: null, totalFils: 0, receiptPaidFils: 0, legacyPaid: false };
+    expect(invoiceListLabel({ ...base, status: 'DRAFT', kind: 'INVOICE' })).toBe('Draft');
+    expect(invoiceListLabel({ ...base, status: 'DRAFT', kind: 'PROFORMA', invoiced: true })).toBe('Invoiced');
+    expect(invoiceListLabel({ ...base, status: 'DRAFT', kind: 'PROFORMA' })).toBe('Pro forma');
+  });
+
+  it('splits the lists by kind and gives drafts no invoice number', () => {
+    expect(invoiceListWhere('invoice')).toEqual({ kind: 'INVOICE' });
+    expect(invoiceListWhere('proforma').OR?.[0]).toEqual({ kind: 'PROFORMA', status: 'DRAFT' });
+    expect(draftInvoiceIdentity('abc')).toEqual({ invoiceNumber: 'Draft', invoiceNumberKey: 'draft:abc' });
+  });
+
+  it('posts an invoice to the customer ledger with sales and VAT', () => {
     const posted = prepared(invoiceJournalLines({
       ...party,
       subtotalFils: 10000,
@@ -245,5 +255,25 @@ describe('sales invoice journals', () => {
     expect(shouldInsertInventoryAccount([])).toBe(true);
     expect(shouldInsertInventoryAccount(['Cost of Goods Sold', 'Sales'])).toBe(true);
     expect(shouldInsertInventoryAccount(['inventory'])).toBe(false);
+  });
+});
+
+describe('proforma line percent and payment received', () => {
+  it('bills the whole line when percent is left out or 100', () => {
+    expect(lineTotalFils(2.5, 12_000)).toBe(30_000);
+    expect(lineTotalFils(2.5, 12_000, 100)).toBe(30_000);
+  });
+
+  it('bills only the percent of quantity x unit price', () => {
+    expect(lineTotalFils(10, 50_000, 30)).toBe(150_000);
+    expect(lineTotalFils(1, 100_001, 50)).toBe(50_001);
+    expect(lineTotalFils(3, 3_333, 33.333)).toBe(3_333);
+  });
+
+  it('takes payment received off the total and never goes below zero', () => {
+    expect(amountDueFils(105_000, 40_000)).toBe(65_000);
+    expect(amountDueFils(105_000, 0)).toBe(105_000);
+    expect(amountDueFils(105_000, 105_000)).toBe(0);
+    expect(amountDueFils(105_000, 200_000)).toBe(0);
   });
 });

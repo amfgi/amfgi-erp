@@ -73,7 +73,9 @@ const ROUTES: RouteDef[] = [
   { pattern: '/sales/purchase-orders', label: 'Purchase orders', parent: '/sales' },
   { pattern: '/sales/purchase-orders/form', label: 'New', parent: '/sales/purchase-orders' },
   { pattern: '/sales/proformas', label: 'Proformas', parent: '/sales' },
+  { pattern: '/sales/proformas/form', label: 'New', parent: '/sales/proformas' },
   { pattern: '/sales/invoices', label: 'Invoices', parent: '/sales' },
+  { pattern: '/sales/invoices/form', label: 'New', parent: '/sales/invoices' },
   { pattern: '/sales/invoices/:id', label: 'Invoice', parent: '/sales/invoices' },
 
   { pattern: '/accounting', label: 'Accounting', parent: '/dashboard', link: false },
@@ -205,6 +207,8 @@ function labelFor(route: RouteDef, params: Record<string, string>, search: URLSe
     return 'New';
   }
   if (route.pattern === '/stock/local-purchase-orders/form' && search.get('edit')) return 'Edit';
+  // An invoice opens on the same page as a draft or once posted; only "New" and "Invoice" are certain from the URL.
+  if (route.pattern === '/sales/invoices/form') return search.get('id') ? 'Invoice' : 'New';
   if (route.pattern.endsWith('/form')) {
     return search.get('id') ? 'Edit' : route.label;
   }

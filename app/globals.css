@@ -675,6 +675,21 @@ html.quotation-editing body,
   print-color-adjust: exact;
 }
 
+/* The date box on the white sheet keeps paper colours in dark mode too, hovered or not. */
+.quotation-page input[aria-haspopup='dialog'] {
+  background-color: transparent !important;
+  color: #111111 !important;
+}
+
+.quotation-page button[aria-label='Open calendar'] {
+  color: #64748b !important;
+}
+
+.quotation-page button[aria-label='Open calendar']:hover {
+  background-color: #e8eef5 !important;
+  color: #1f3a5f !important;
+}
+
 .quotation-rich {
   display: flow-root;
   position: relative;
@@ -774,6 +789,25 @@ html.quotation-editing .quotation-picture[data-anchor='page'] {
 
 html.quotation-editing .quotation-section {
   padding-right: 1.25rem;
+}
+
+/*
+ * Proforma item rows and totals are separate tables so a page break falls between rows.
+ * Each one uses the line of the table above instead of drawing a second one on top of it.
+ */
+.quotation-pad table.sheet-joined,
+.quotation-pad table.sheet-joined > tbody > tr:first-child > td {
+  border-top-width: 0;
+}
+
+.quotation-pad section[data-page-top] table.sheet-joined,
+.quotation-pad section[data-page-top] table.sheet-joined > tbody > tr:first-child > td {
+  border-top-width: 1px;
+}
+
+/* Proforma blocks keep their tools inside, so every block uses the full page width. */
+html.quotation-editing .quotation-section.sheet-full-width {
+  padding-right: 0;
 }
 
 html.quotation-editing .quotation-section [contenteditable='true'],
@@ -879,6 +913,11 @@ html.quotation-editing .quotation-section button.quotation-section-grip {
   display: none !important;
 }
 
+/* Optional proforma parts that are still empty: shown while editing, left out of the PDF. */
+.quotation-capturing .sheet-if-filled {
+  display: none !important;
+}
+
 .quotation-capturing .quotation-section,
 .quotation-capturing .quotation-section-hot,
 .quotation-capturing .quotation-section.quotation-section-hot::after {
@@ -897,6 +936,10 @@ html.quotation-editing .quotation-section button.quotation-section-grip {
 @media print {
   .quotation-edit-only,
   .quotation-bubble {
+    display: none !important;
+  }
+
+  .sheet-if-filled {
     display: none !important;
   }
 

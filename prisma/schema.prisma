@@ -152,6 +152,7 @@ model Company {
   salesInvoices             SalesInvoice[]
   salesInvoiceReceipts      SalesInvoiceReceipt[]
   salesInvoiceLines         SalesInvoiceLine[]
+  salesInvoiceDeductions    SalesInvoiceDeduction[]
   salesInvoiceCounter       SalesInvoiceCounter?
 }
 
@@ -914,6 +915,7 @@ model Job {
   deliveryNotes            DeliveryNote[]
   referenceDeliveryNotes   DeliveryNote[] @relation("DeliveryNoteReferenceJob")
   salesQueries             SalesQuery[]
+  salesInvoices            SalesInvoice[]
 
   @@unique([companyId, id])
   @@unique([companyId, jobNumber])
@@ -1257,6 +1259,11 @@ model SalesQuery {
   @@index([assignedToId])
 }
 
+enum SalesInvoiceKind {
+  PROFORMA
+  INVOICE
+}
+
 enum SalesInvoiceStatus {
   DRAFT
   ISSUED
@@ -1275,11 +1282,22 @@ model SalesInvoice {
   invoiceNumberKey      String
   proformaNumber        String?
   status                SalesInvoiceStatus @default(DRAFT)
+  /// A draft is a proforma or an invoice not posted yet. Issued and void rows are invoices.
+  kind                  SalesInvoiceKind   @default(PROFORMA)
   invoiceDate           DateTime           @db.Date
   includeVat            Boolean?
   notes                 String?            @db.Text
+  /// Optional job and LPO shown on the proforma sheet.
+  jobId                 String?
+  lpoNumber             String?            @db.VarChar(100)
+  /// A4 sheet layout from the proforma editor (same idea as SalesQuery.quotationDocument).
+  document              Json?
+  /// On an invoice made from a proforma: that proforma, which stays as it was and shows as Invoiced.
+  sourceProformaId      String?
   subtotal              Decimal            @default(0) @db.Decimal(18, 2)
   vatAmount             Decimal            @default(0) @db.Decimal(18, 2)
+  /// Sum of the "payment received" rows. Shown on the sheet only; posting still uses subtotal + VAT.
+  deductionTotal        Decimal            @default(0) @db.Decimal(18, 2)
   originalSubtotal      Decimal            @default(0) @db.Decimal(18, 2)
   originalVatAmount     Decimal            @default(0) @db.Decimal(18, 2)
   receivableAccountId   String?
@@ -1296,7 +1314,11 @@ model SalesInvoice {
   company           Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
   salesQuery        SalesQuery?       @relation(fields: [companyId, salesQueryId], references: [companyId, id], onDelete: Restrict)
   customer          Customer          @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict)
+  job               Job?              @relation(fields: [companyId, jobId], references: [companyId, id], onDelete: Restrict)
+  sourceProforma    SalesInvoice?     @relation("ProformaInvoices", fields: [sourceProformaId], references: [id], onDelete: Restrict)
+  proformaInvoices  SalesInvoice[]    @relation("ProformaInvoices")
   lines             SalesInvoiceLine[]
+  deductions        SalesInvoiceDeduction[]
   customerCheques   CustomerCheque[]
   receipts          SalesInvoiceReceipt[]
   receivableAccount LedgerAccount?    @relation("InvoiceReceivable", fields: [receivableAccountId], references: [id], onDelete: Restrict)
@@ -1313,6 +1335,9 @@ model SalesInvoice {
   @@index([companyId, status, invoiceDate])
   @@index([companyId, salesQueryId])
   @@index([companyId, customerId])
+  @@index([companyId, jobId])
+  @@index([sourceProformaId])
+  @@index([companyId, kind, status])
   @@index([receivableAccountId])
   @@index([paymentAccountId])
 }
@@ -1323,11 +1348,29 @@ model SalesInvoiceLine {
   invoiceId      String
   item           String   @db.VarChar(200)
   description    String?  @db.Text
+  unit           String?  @db.VarChar(20)
   unitPrice      Decimal  @db.Decimal(18, 2)
   quantity       Decimal  @db.Decimal(18, 3)
   sourceQuantity Decimal  @db.Decimal(18, 3)
+  /// Share of quantity x unit price billed on this line. lineTotal = quantity x unitPrice x percent / 100.
+  percent        Decimal  @default(100) @db.Decimal(7, 3)
   lineTotal      Decimal  @db.Decimal(18, 2)
   sortOrder      Int      @default(0)
+
+  company Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invoice SalesInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, invoiceId, sortOrder])
+}
+
+/// "Payment received" rows under a proforma or invoice total. Typed by the user or filled from receipts.
+model SalesInvoiceDeduction {
+  id        String  @id @default(cuid())
+  companyId String
+  invoiceId String
+  label     String  @db.VarChar(300)
+  amount    Decimal @db.Decimal(18, 2)
+  sortOrder Int     @default(0)
 
   company Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
   invoice SalesInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)

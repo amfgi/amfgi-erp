@@ -1,6 +1,7 @@
 import { successResponse } from '@/lib/utils/apiResponse';
 import { requireSalesSession, salesErrorResponse } from '@/lib/sales/http';
-import { createProforma, listInvoices, type ProformaLineInput } from '@/lib/sales/invoiceService';
+import { createProforma, listInvoices } from '@/lib/sales/invoiceService';
+import { readProformaExtras, readProformaLine } from '@/lib/sales/proformaBody';
 import type { InvoiceListScope } from '@/lib/sales/invoicePosting';
 import { SalesError } from '@/lib/sales/service';
 
@@ -13,15 +14,8 @@ function readProformaBody(body: unknown) {
     invoiceDate: typeof record.invoiceDate === 'string' ? record.invoiceDate.trim() : '',
     notes: typeof record.notes === 'string' ? record.notes : '',
     includeVat: record.includeVat === true,
-    lines: lines.map((line): ProformaLineInput => {
-      const row = line && typeof line === 'object' ? line as Record<string, unknown> : {};
-      return {
-        item: typeof row.item === 'string' ? row.item : '',
-        description: typeof row.description === 'string' ? row.description : null,
-        quantity: Number(row.quantity),
-        unitPrice: Number(row.unitPrice),
-      };
-    }),
+    lines: lines.map(readProformaLine),
+    ...readProformaExtras(record),
   };
 }
 
@@ -52,6 +46,7 @@ export async function POST(req: Request) {
         companyId: session.companyId,
         userId: session.userId,
         ...proforma,
+        kind: body && typeof body === 'object' && (body as Record<string, unknown>).kind === 'invoice' ? 'INVOICE' : 'PROFORMA',
       }),
       201,
     );

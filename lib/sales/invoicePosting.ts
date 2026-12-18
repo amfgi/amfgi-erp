@@ -16,17 +16,29 @@ export const VAT_ACCOUNT_TYPE = 'Other Current Liability';
 export const CUSTOMER_LEDGER_CHOICE = 'customer';
 
 export type InvoiceStatusName = 'DRAFT' | 'ISSUED' | 'VOID';
-export type InvoiceListLabel = 'Pro forma' | 'Unpaid' | 'Part paid' | 'Paid' | 'Invoice' | 'Void';
+export type InvoiceListLabel = 'Pro forma' | 'Invoiced' | 'Draft' | 'Unpaid' | 'Part paid' | 'Paid' | 'Invoice' | 'Void';
+export type InvoiceKindName = 'PROFORMA' | 'INVOICE';
 export type InvoiceListScope = 'proforma' | 'invoice';
 
 /** Proformas are drafts. Invoices are the issued and void documents that have been in the accounts. */
-export function invoiceListStatuses(scope: InvoiceListScope): InvoiceStatusName[] {
-  return scope === 'proforma' ? ['DRAFT'] : ['ISSUED', 'VOID'];
+/**
+ * Which rows each list shows. Proformas are proforma drafts, plus older proformas that were converted in
+ * place (issued with a proforma number). Invoices are invoice drafts and every issued or void invoice.
+ */
+export function invoiceListWhere(scope: InvoiceListScope) {
+  return scope === 'proforma'
+    ? {
+        OR: [
+          { kind: 'PROFORMA' as const, status: 'DRAFT' as const },
+          { status: 'ISSUED' as const, proformaNumber: { not: null }, sourceProformaId: null },
+        ],
+      }
+    : { kind: 'INVOICE' as const };
 }
 
-/** A direct invoice is issued immediately and never receives a proforma number. */
-export function directInvoiceIdentity(): { status: 'ISSUED'; proformaNumber: null } {
-  return { status: 'ISSUED', proformaNumber: null };
+/** A draft invoice has no number until it is posted. Its key only has to be unique. */
+export function draftInvoiceIdentity(id: string) {
+  return { invoiceNumber: 'Draft', invoiceNumberKey: `draft:${id}` };
 }
 
 export function invoiceIssueKey(invoiceId: string): string {
@@ -51,8 +63,15 @@ export function decimalToFils(value: { toString(): string } | number | string): 
   return Math.round(numeric * 100);
 }
 
-export function lineTotalFils(quantity: number, unitPriceFils: number): number {
-  return Math.round(quantity * unitPriceFils);
+/** Quantity x unit price, times the billed percent (100 bills the whole line). */
+export function lineTotalFils(quantity: number, unitPriceFils: number, percent = 100): number {
+  if (percent === 100) return Math.round(quantity * unitPriceFils);
+  return Math.round((quantity * unitPriceFils * percent) / 100);
+}
+
+/** What the sheet asks the customer to pay after the "payment received" rows. Never below zero. */
+export function amountDueFils(totalFils: number, deductionFils: number): number {
+  return Math.max(0, totalFils - deductionFils);
 }
 
 /** VAT on one subtotal. Hundredths are the company rate (500 is 5%). A proforma save posts nothing. */
@@ -81,8 +100,12 @@ export function invoiceListLabel(input: {
   totalFils: number;
   receiptPaidFils: number;
   legacyPaid: boolean;
+  kind?: InvoiceKindName;
+  /** A proforma that has an invoice made from it (not void). */
+  invoiced?: boolean;
 }): InvoiceListLabel {
-  if (input.status === 'DRAFT') return 'Pro forma';
+  if (input.status === 'DRAFT' && input.kind === 'INVOICE') return 'Draft';
+  if (input.status === 'DRAFT') return input.invoiced ? 'Invoiced' : 'Pro forma';
   if (input.status === 'VOID') return 'Void';
   if (!input.receivableAccountId) return 'Invoice';
   const balance = invoiceOpenBalance(input);

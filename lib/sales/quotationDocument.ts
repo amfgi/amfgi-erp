@@ -140,7 +140,7 @@ function stablePictureId(src: string) {
 }
 
 /** Browser serialization that is not a real edit: empty fields, and <img /> versus <img>. */
-function looseHtml(value: string) {
+export function looseHtml(value: string) {
   const trimmed = value.trim();
   if (
     trimmed === ''
@@ -218,7 +218,7 @@ export function sanitizeRichText(value: string | null | undefined) {
     .replace(/<img\b[^>]*>/gi, (tag) => sanitizePictureTag(tag));
 }
 
-function moneyWordsUnderThousand(value: number): string {
+export function moneyWordsUnderThousand(value: number): string {
   const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
   const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
   if (value < 20) return ones[value];

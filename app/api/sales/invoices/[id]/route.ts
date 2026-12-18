@@ -1,6 +1,7 @@
 import { successResponse } from '@/lib/utils/apiResponse';
 import { requireSalesSession, salesErrorResponse } from '@/lib/sales/http';
-import { deleteProforma, getInvoice, updateProforma, type ProformaLineInput } from '@/lib/sales/invoiceService';
+import { deleteProforma, getInvoice, updateProforma } from '@/lib/sales/invoiceService';
+import { readProformaExtras, readProformaLine } from '@/lib/sales/proformaBody';
 import { SalesError } from '@/lib/sales/service';
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -14,15 +15,8 @@ function readProformaBody(body: unknown) {
     invoiceDate: typeof record.invoiceDate === 'string' ? record.invoiceDate.trim() : '',
     notes: typeof record.notes === 'string' ? record.notes : '',
     includeVat: record.includeVat === true,
-    lines: lines.map((line): ProformaLineInput => {
-      const row = line && typeof line === 'object' ? line as Record<string, unknown> : {};
-      return {
-        item: typeof row.item === 'string' ? row.item : '',
-        description: typeof row.description === 'string' ? row.description : null,
-        quantity: Number(row.quantity),
-        unitPrice: Number(row.unitPrice),
-      };
-    }),
+    lines: lines.map(readProformaLine),
+    ...readProformaExtras(record),
   };
 }
 
