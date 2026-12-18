@@ -58,7 +58,10 @@ async function cancelDownload(ticket: string) {
 }
 
 function hiddenFromPdf(node: Element) {
-  return node.classList.contains('quotation-edit-only') || node.classList.contains('quotation-bubble');
+  return node.classList.contains('quotation-edit-only')
+    || node.classList.contains('quotation-bubble')
+    // The date box on an editable sheet keeps its calendar button; it is not part of the paper.
+    || (node instanceof HTMLButtonElement && node.getAttribute('aria-label') === 'Open calendar');
 }
 
 function inkScore(canvas: HTMLCanvasElement) {
@@ -107,6 +110,26 @@ function placeImage(pdf: import('jspdf').jsPDF, image: string, width: number, he
   pdf.addImage(image, 'JPEG', (210 - fittedWidth) / 2, 0, fittedWidth, 297);
 }
 
+const STYLESHEET_WAIT_MS = 5_000;
+
+/**
+ * html2canvas copies the page into an iframe, where each <link> stylesheet is fetched again.
+ * It does not wait for them, so on a slow dev server the page was drawn with no CSS at all.
+ */
+function stylesheetsReady(clone: Document) {
+  const pending = [...clone.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"]')]
+    .filter((link) => !link.sheet)
+    .map((link) => new Promise<void>((resolve) => {
+      link.addEventListener('load', () => resolve(), { once: true });
+      link.addEventListener('error', () => resolve(), { once: true });
+    }));
+  if (!pending.length) return Promise.resolve();
+  return Promise.race([
+    Promise.all(pending).then(() => undefined),
+    new Promise<void>((resolve) => setTimeout(resolve, STYLESHEET_WAIT_MS)),
+  ]);
+}
+
 async function rasterize(page: HTMLElement, deadline: number) {
   const { default: html2canvas } = await import('html2canvas-pro');
   return withTimeout(html2canvas(page, {
@@ -120,6 +143,7 @@ async function rasterize(page: HTMLElement, deadline: number) {
     scrollX: 0,
     scrollY: -window.scrollY,
     ignoreElements: (node) => node instanceof Element && hiddenFromPdf(node),
+    onclone: (clone) => stylesheetsReady(clone),
   }), timeLeft(deadline));
 }
 

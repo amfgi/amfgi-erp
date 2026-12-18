@@ -5,7 +5,8 @@ import { useRouter } from 'next/navigation';
 import { Download, PackagePlus, Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-import LpoPdfHost, { waitForLpoPrintRoot } from '@/components/stock/LpoPdfHost';
+import LpoPdfHost, { LPO_PAGE_SELECTOR, lpoPdfName, waitForLpoPrintRoot } from '@/components/stock/LpoPdfHost';
+import { LpoDeleteConfirm } from '@/components/stock/LpoRowActions';
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/shadcn/tooltip';
@@ -77,13 +78,28 @@ export default function LpoViewModal({
   );
   const [remove, removeState] = useDeleteLocalPurchaseOrderMutation();
   const [printing, setPrinting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const deleteOrder = () => {
+    if (!order) return;
+    void remove(order.id)
+      .unwrap()
+      .then(() => {
+        setConfirmDelete(false);
+        toast.success('Local purchase order deleted');
+        onClose();
+      })
+      .catch((deleteError: { data?: { error?: string } }) => {
+        toast.error(deleteError?.data?.error ?? 'Could not delete');
+      });
+  };
 
   const download = async () => {
     if (!order || printing) return;
     setPrinting(true);
     try {
       const root = await waitForLpoPrintRoot('lpo-view-print-root');
-      await downloadQuotationPdf(root, order.lpoNumber, '.lpo-page');
+      await downloadQuotationPdf(root, lpoPdfName(order), LPO_PAGE_SELECTOR);
     } catch (downloadError) {
       toast.error(downloadError instanceof Error ? downloadError.message : 'Could not download the PDF');
     } finally {
@@ -113,18 +129,7 @@ export default function LpoViewModal({
               <IconButton
                 label="Delete"
                 disabled={removeState.isLoading}
-                onClick={() => {
-                  if (!window.confirm('Delete this local purchase order?')) return;
-                  void remove(order.id)
-                    .unwrap()
-                    .then(() => {
-                      toast.success('Local purchase order deleted');
-                      onClose();
-                    })
-                    .catch((deleteError: { data?: { error?: string } }) => {
-                      toast.error(deleteError?.data?.error ?? 'Could not delete');
-                    });
-                }}
+                onClick={() => setConfirmDelete(true)}
               >
                 <Trash2 className="size-4" />
               </IconButton>
@@ -206,6 +211,13 @@ export default function LpoViewModal({
           </div>
         ) : null}
       </Modal>
+      <LpoDeleteConfirm
+        open={confirmDelete && Boolean(order)}
+        lpoNumber={order?.lpoNumber ?? ''}
+        busy={removeState.isLoading}
+        onCancel={() => setConfirmDelete(false)}
+        onConfirm={deleteOrder}
+      />
       <LpoPdfHost order={order && printing ? order : null} rootId="lpo-view-print-root" />
     </>
   );

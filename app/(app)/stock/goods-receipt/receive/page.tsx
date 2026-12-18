@@ -9,6 +9,7 @@ import ScheduleSearchSelect from '@/components/hr/ScheduleSearchSelect';
 import GoodsReceiptLineGrid from '@/components/stock/GoodsReceiptLineGrid';
 import SearchSelect from '@/components/ui/SearchSelect';
 import QuickCreateMaterialModal from '@/components/stock/QuickCreateMaterialModal';
+import Modal from '@/components/ui/Modal';
 import { ReceiptCorrectionHistoryPanel } from '@/components/stock/ReceiptCorrectionHistoryPanel';
 import {
   usePagedMaterialSearch,
@@ -260,7 +261,14 @@ function ReceiptEditor({
   const [supplierKnownItem, setSupplierKnownItem] = useState<SupplierSelectItem | null>(null);
   const [lpoNumber, setLpoNumber] = useState(initialLpoNumber);
   const [localPurchaseOrderId, setLocalPurchaseOrderId] = useState(initialLocalPurchaseOrderId);
+  /** An LPO picked while items are already on the receipt waits here until the user confirms. */
+  const [pendingLpoId, setPendingLpoId] = useState<string | null>(null);
   const [lpoPickVersion, setLpoPickVersion] = useState(0);
+  const pickLpo = (id: string) => {
+    setLocalPurchaseOrderId(id);
+    setLpoPickVersion((version) => version + 1);
+    if (!id) setLpoNumber('');
+  };
   const [filledLpoNotice, setFilledLpoNotice] = useState(false);
   const appliedLpoKey = useRef<string | null>(null);
   const [supplierInvoiceNumber, setSupplierInvoiceNumber] = useState(initialSupplierInvoiceNumber);
@@ -828,10 +836,11 @@ function ReceiptEditor({
                 onChange={(id) => {
                   if (id === localPurchaseOrderId) return;
                   const hasLines = lines.some((line) => line.materialId);
-                  if (hasLines && !window.confirm('Replace the current items with this LPO?')) return;
-                  setLocalPurchaseOrderId(id);
-                  setLpoPickVersion((version) => version + 1);
-                  if (!id) setLpoNumber('');
+                  if (hasLines && id) {
+                    setPendingLpoId(id);
+                    return;
+                  }
+                  pickLpo(id);
                 }}
                 placeholder="Search LPO number or supplier"
                 openOnFocus
@@ -1024,6 +1033,29 @@ function ReceiptEditor({
       {isEditMode && editReceiptNumber ? (
         <ReceiptCorrectionHistoryPanel receiptNumber={editReceiptNumber} />
       ) : null}
+      <Modal
+        isOpen={Boolean(pendingLpoId)}
+        onClose={() => setPendingLpoId(null)}
+        title="Replace the items with this LPO?"
+        size="sm"
+        actions={(
+          <>
+            <Button type="button" variant="outline" onClick={() => setPendingLpoId(null)}>Cancel</Button>
+            <Button
+              type="button"
+              onClick={() => {
+                const id = pendingLpoId;
+                setPendingLpoId(null);
+                if (id) pickLpo(id);
+              }}
+            >
+              Replace
+            </Button>
+          </>
+        )}
+      >
+        <p className="text-sm text-foreground">The items already on this receipt will be replaced.</p>
+      </Modal>
     </div>
   );
 }

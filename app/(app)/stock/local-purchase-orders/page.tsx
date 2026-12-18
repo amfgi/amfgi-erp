@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
 
-import LpoPdfHost, { waitForLpoPrintRoot } from '@/components/stock/LpoPdfHost';
+import LpoPdfHost, { LPO_PAGE_SELECTOR, lpoPdfName, waitForLpoPrintRoot } from '@/components/stock/LpoPdfHost';
 import LpoRowActions from '@/components/stock/LpoRowActions';
 import LpoViewModal from '@/components/stock/LpoViewModal';
 import { Badge } from '@/components/ui/Badge';
@@ -123,7 +123,7 @@ export default function LocalPurchaseOrdersPage() {
     setPrinting(true);
     try {
       const root = await waitForLpoPrintRoot('lpo-print-root');
-      await downloadQuotationPdf(root, order.lpoNumber, '.lpo-page');
+      await downloadQuotationPdf(root, lpoPdfName(order), LPO_PAGE_SELECTOR);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not download the PDF');
     } finally {

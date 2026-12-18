@@ -11,6 +11,7 @@ import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { computeFactorToBase } from '@/lib/utils/materialUom';
 import { parseReceiptCancellationMetadata } from '@/lib/utils/receiptCancellation';
 import { parseReceiptLineMetadata } from '@/lib/utils/receiptLineMetadata';
+import { linesFromLpoDocument, lpoSheetProblem, readLpoDocument, type LpoDocument } from '@/lib/stock/lpoDocument';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -40,7 +41,32 @@ export type LpoWriteInput = {
   includeTax?: boolean;
   taxAmount?: number | null;
   lines: LpoLineInput[];
+  /** The A4 sheet. When sent, the lines, dates and VAT come from it and the sheet is kept as written. */
+  document?: unknown;
 };
+
+/**
+ * Reads the sheet when one is sent: its item rows become the lines, and its dates and VAT
+ * replace the plain fields. Without a sheet the input is used as it is (older callers).
+ */
+function fromSheet(input: LpoWriteInput): { input: LpoWriteInput; document: LpoDocument | null } {
+  if (input.document == null) return { input, document: null };
+  const document = readLpoDocument(input.document);
+  if (!document) throw new LpoError('The LPO sheet could not be read');
+  const problem = lpoSheetProblem(document);
+  if (problem) throw new LpoError(problem);
+  if (!document.date) throw new LpoError('Order date is required');
+  return {
+    document,
+    input: {
+      ...input,
+      orderDate: document.date,
+      expectedDate: document.expectedDate || null,
+      includeTax: document.includeVat,
+      lines: linesFromLpoDocument(document),
+    },
+  };
+}
 
 export type LpoStatusFilter = 'unprocessed' | 'processed' | 'all';
 
@@ -219,7 +245,9 @@ function activeReceived(slices: LpoReceivedSlice[] | undefined) {
 }
 
 const detailInclude = {
-  supplier: { select: { id: true, name: true } },
+  supplier: {
+    select: { id: true, name: true, address: true, city: true, country: true, contactPerson: true, phone: true, email: true, trnNumber: true },
+  },
   company: { select: { name: true, address: true, phone: true, email: true, letterheadUrl: true } },
   lines: {
     orderBy: { lineNo: 'asc' as const },
@@ -271,6 +299,8 @@ function present(
     orderDate: record.orderDate.toISOString(),
     expectedDate: record.expectedDate?.toISOString() ?? null,
     notes: record.notes,
+    supplier: record.supplier,
+    document: readLpoDocument(record.document),
     includeTax: record.includeTax,
     taxAmount: record.taxAmount == null ? null : decimalToNumberOrZero(record.taxAmount),
     subtotal,
@@ -391,7 +421,8 @@ async function storedTaxAmount(companyId: string, includeTax: boolean, lines: Lp
   return Number(hundredthsToDecimalString(vatFils(subtotalFils, hundredths)));
 }
 
-export async function createLocalPurchaseOrder(companyId: string, input: LpoWriteInput) {
+export async function createLocalPurchaseOrder(companyId: string, rawInput: LpoWriteInput) {
+  const { input, document } = fromSheet(rawInput);
   const lines = validateLines(input.lines);
   const supplier = await prisma.supplier.findFirst({
     where: { id: input.supplierId, companyId },
@@ -411,6 +442,7 @@ export async function createLocalPurchaseOrder(companyId: string, input: LpoWrit
         notes: cleanText(input.notes),
         includeTax: Boolean(input.includeTax),
         taxAmount: await storedTaxAmount(companyId, Boolean(input.includeTax), lines),
+        ...(document ? { document: document as unknown as Prisma.InputJsonValue } : {}),
       },
     });
     await writeLines(tx, companyId, header.id, lines);
@@ -419,13 +451,14 @@ export async function createLocalPurchaseOrder(companyId: string, input: LpoWrit
   return loadDetail(companyId, created.id);
 }
 
-export async function updateLocalPurchaseOrder(companyId: string, id: string, input: LpoWriteInput) {
+export async function updateLocalPurchaseOrder(companyId: string, id: string, rawInput: LpoWriteInput) {
   const current = await prisma.localPurchaseOrder.findFirst({ where: { id, companyId }, select: { id: true } });
   if (!current) throw new LpoError('Local purchase order not found', 404);
   const grouped = await slicesInLpoUom(companyId, id);
   if (activeReceived(grouped.received.get(id))) {
     throw new LpoError('This LPO has already been received and can no longer be edited', 409);
   }
+  const { input, document } = fromSheet(rawInput);
   const lines = validateLines(input.lines);
   const supplier = await prisma.supplier.findFirst({
     where: { id: input.supplierId, companyId },
@@ -443,7 +476,8 @@ export async function updateLocalPurchaseOrder(companyId: string, id: string, in
         supplierId: supplier.id,
         orderDate: parseDay(input.orderDate, 'Order date'),
         expectedDate: cleanText(input.expectedDate) ? parseDay(input.expectedDate as string, 'Expected date') : null,
-        notes: cleanText(input.notes),
+        // The sheet keeps its own notes in sections; the old notes field stays as it was.
+        ...(document ? { document: document as unknown as Prisma.InputJsonValue } : { notes: cleanText(input.notes) }),
         includeTax: Boolean(input.includeTax),
         taxAmount: await storedTaxAmount(companyId, Boolean(input.includeTax), lines),
       },

@@ -1595,6 +1595,8 @@ model LocalPurchaseOrder {
   notes        String?   @db.Text
   includeTax   Boolean   @default(false)
   taxAmount    Decimal?  @db.Decimal(18, 4)
+  /// The A4 sheet (lib/stock/lpoDocument.ts). Lines are rebuilt from it on save. Null on LPOs made before the editor.
+  document     Json?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 

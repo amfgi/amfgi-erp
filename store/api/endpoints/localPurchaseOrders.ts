@@ -1,3 +1,4 @@
+import type { LpoDocument } from '@/lib/stock/lpoDocument';
 import { appApi } from '../appApi';
 
 export type LocalPurchaseOrderLine = {
@@ -34,6 +35,19 @@ export type LocalPurchaseOrderDetail = {
   orderDate: string;
   expectedDate: string | null;
   notes: string | null;
+  supplier?: {
+    id: string;
+    name: string;
+    address: string | null;
+    city: string | null;
+    country: string | null;
+    contactPerson: string | null;
+    phone: string | null;
+    email: string | null;
+    trnNumber: string | null;
+  };
+  /** The A4 sheet. Null on LPOs made before the sheet editor. */
+  document?: LpoDocument | null;
   includeTax: boolean;
   taxAmount: number | null;
   subtotal: number;
@@ -68,6 +82,8 @@ export type LocalPurchaseOrderWrite = {
     unitCost: number;
     warehouseId: string;
   }>;
+  /** The A4 sheet. When sent, the server takes the lines, dates and VAT from it. */
+  document?: LpoDocument;
 };
 
 const listTag = { type: 'LocalPurchaseOrder' as const, id: 'LIST' };

@@ -103,6 +103,7 @@ export default function InvoiceDocumentModal({
   const [busy, setBusy] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [voidOpen, setVoidOpen] = useState(false);
+  const [chequeVoidId, setChequeVoidId] = useState<string | null>(null);
   const [documentsDialogOpen, setDocumentsDialogOpen] = useState(false);
   const [postDate, setPostDate] = useState(dubaiToday);
   const [paymentAccountId, setPaymentAccountId] = useState('');
@@ -252,13 +253,14 @@ export default function InvoiceDocumentModal({
     setPaymentOpen(true);
   }
 
-  async function voidReceipt(receiptId: string) {
+  async function voidReceipt(receiptId: string, confirmed = false) {
     if (!invoice || busy) return;
     const receipt = invoice.receipts.find((row) => row.id === receiptId);
-    if (receipt?.batchCheque && receipt.method === 'CHEQUE') {
-      const confirmed = window.confirm('This cheque covers every document in this payment. Voiding it voids all of them.');
-      if (!confirmed) return;
+    if (!confirmed && receipt?.batchCheque && receipt.method === 'CHEQUE') {
+      setChequeVoidId(receiptId);
+      return;
     }
+    setChequeVoidId(null);
     setBusy(true);
     setError('');
     try {
@@ -514,6 +516,23 @@ export default function InvoiceDocumentModal({
               ? 'The receipts are reversed first, then the invoice. The customer ledger, sales, and VAT go back to where they were.'
               : 'A reversal is saved. The customer ledger, sales, and VAT go back to where they were before this invoice.'}
         </p>
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(chequeVoidId)}
+        onClose={() => {
+          if (!busy) setChequeVoidId(null);
+        }}
+        title="Void this cheque?"
+        size="sm"
+        actions={(
+          <>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setChequeVoidId(null)}>Cancel</Button>
+            <Button type="button" variant="destructive" disabled={busy} onClick={() => chequeVoidId && void voidReceipt(chequeVoidId, true)}>Void cheque</Button>
+          </>
+        )}
+      >
+        <p className="text-sm text-foreground">This cheque covers every document in this payment. Voiding it voids all of them.</p>
       </Modal>
 
     </>
