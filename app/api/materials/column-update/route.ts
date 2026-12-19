@@ -3,7 +3,10 @@ import { prisma } from '@/lib/db/prisma';
 import {
   MATERIAL_COLUMN_UPDATE_APPLY_CHUNK,
   MATERIAL_COLUMN_UPDATE_MAX_ROWS,
+  MATERIAL_TEXT_LIMITS,
+  canonicalStockType,
   classifyMaterialColumnSheet,
+  isDynamicAssembly,
   namesMatch,
   partitionColumnChanges,
   type CatalogMaterial,
@@ -23,7 +26,7 @@ export const maxDuration = 60;
 const cellSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 
 const textChangeSchema = z.object({
-  field: z.enum(['description', 'unit', 'stockType', 'externalItemName']),
+  field: z.enum(['name', 'description', 'unit', 'stockType', 'externalItemName', 'ids']),
   label: z.string(),
   from: z.string().nullable(),
   to: z.string().min(1),
@@ -67,7 +70,7 @@ const applyRowSchema = z.object({
   rowNumber: z.number().int().positive(),
   materialId: z.string().min(1).max(100),
   itemName: z.string().min(1).max(500),
-  changes: z.array(changeSchema).min(1).max(12),
+  changes: z.array(changeSchema).min(1).max(16),
 });
 
 const applySchema = z.object({
@@ -90,6 +93,7 @@ const materialSelect = {
   allowNegativeConsumption: true,
   assemblyUseDynamicCost: true,
   externalItemName: true,
+  ids: true,
   unitCost: true,
   reorderLevel: true,
 } satisfies Prisma.MaterialSelect;
@@ -110,6 +114,7 @@ function toCatalog(row: MaterialRow): CatalogMaterial {
     allowNegativeConsumption: row.allowNegativeConsumption,
     assemblyUseDynamicCost: row.assemblyUseDynamicCost,
     externalItemName: row.externalItemName,
+    ids: row.ids,
     unitCost: decimalToNumber(row.unitCost) ?? null,
     reorderLevel: decimalToNumber(row.reorderLevel) ?? null,
   };
@@ -117,12 +122,18 @@ function toCatalog(row: MaterialRow): CatalogMaterial {
 
 function invalidChange(change: MaterialColumnChange, lookups: ColumnLookups) {
   switch (change.field) {
+    case 'name':
+      return change.to.length > MATERIAL_TEXT_LIMITS.name ? 'Item Name is too long' : null;
     case 'description':
-      return change.to.length > 500 ? 'Description is too long' : null;
+      return change.to.length > MATERIAL_TEXT_LIMITS.description ? 'Description is too long' : null;
     case 'stockType':
-      return change.to.length > 50 ? 'Stock Type is too long' : null;
+      return canonicalStockType(change.to, lookups.stockTypes) === change.to
+        ? null
+        : 'Stock Type is not one of the allowed types';
     case 'externalItemName':
-      return change.to.length > 100 ? 'External Item Name is too long' : null;
+      return change.to.length > MATERIAL_TEXT_LIMITS.externalItemName ? 'External Item Name is too long' : null;
+    case 'ids':
+      return change.to.length > MATERIAL_TEXT_LIMITS.ids ? 'IDs is too long' : null;
     case 'unit':
       return lookups.units.some((unit) => unit.name === change.to) ? null : 'Unit not found';
     case 'unitCost':
@@ -144,8 +155,14 @@ function patchFrom(changes: MaterialColumnChange[]): Prisma.MaterialUncheckedUpd
   const data: Prisma.MaterialUncheckedUpdateInput = {};
   for (const change of changes) {
     switch (change.field) {
+      case 'name':
+        data.name = change.to;
+        break;
       case 'description':
         data.description = change.to;
+        break;
+      case 'ids':
+        data.ids = change.to;
         break;
       case 'unit':
         data.unit = change.to;
@@ -202,12 +219,13 @@ function logFrom(changes: MaterialColumnChange[]) {
 }
 
 async function loadLookups(companyId: string): Promise<ColumnLookups> {
-  const [units, categories, warehouses] = await Promise.all([
+  const [units, categories, warehouses, usedStockTypes] = await Promise.all([
     prisma.unit.findMany({ where: { companyId }, select: { id: true, name: true } }),
     prisma.category.findMany({ where: { companyId }, select: { id: true, name: true } }),
     prisma.warehouse.findMany({ where: { companyId }, select: { id: true, name: true } }),
+    prisma.material.findMany({ where: { companyId }, distinct: ['stockType'], select: { stockType: true } }),
   ]);
-  return { units, categories, warehouses };
+  return { units, categories, warehouses, stockTypes: usedStockTypes.map((row) => row.stockType) };
 }
 
 async function loadCatalog(companyId: string) {
@@ -247,6 +265,7 @@ export async function POST(req: Request) {
     const [catalog, lookups] = await Promise.all([loadCatalog(companyId), loadLookups(companyId)]);
     const classification = classifyMaterialColumnSheet(parsed.data.rows as SheetCell[][], catalog, lookups);
     const summary = {
+      new: classification.rows.filter((row) => row.status === 'new').length,
       update: classification.rows.filter((row) => row.status === 'update').length,
       unchanged: classification.rows.filter((row) => row.status === 'unchanged').length,
       skipped: classification.rows.filter((row) => row.status === 'skipped').length,
@@ -299,13 +318,6 @@ export async function POST(req: Request) {
             appliedFields: [] as string[],
           };
         }
-        if (!namesMatch(existing.name, row.itemName)) {
-          return {
-            status: 'skipped' as const,
-            reason: 'Item Name does not match this Material ID',
-            appliedFields: [] as string[],
-          };
-        }
 
         const changes = row.changes as MaterialColumnChange[];
         const invalid = changes
@@ -317,6 +329,42 @@ export async function POST(req: Request) {
 
         const catalog = toCatalog(existing);
         const { writable, drifted } = partitionColumnChanges(catalog, changes);
+
+        const rename = writable.find((change) => change.field === 'name');
+        if (rename && rename.field === 'name') {
+          const taken = await tx.material.findFirst({
+            where: {
+              companyId,
+              name: { equals: rename.to, mode: 'insensitive' },
+              NOT: { id: existing.id },
+            },
+            select: { id: true },
+          });
+          if (taken) {
+            return {
+              status: 'skipped' as const,
+              reason: 'Another material already uses this Item Name',
+              appliedFields: [] as string[],
+            };
+          }
+        }
+
+        if (writable.some((change) => change.field === 'unitCost')) {
+          const nextStockType = writable.find((change) => change.field === 'stockType')?.to;
+          const nextDynamic = writable.find((change) => change.field === 'assemblyUseDynamicCost')?.to;
+          if (
+            isDynamicAssembly(
+              typeof nextStockType === 'string' ? nextStockType : existing.stockType,
+              typeof nextDynamic === 'boolean' ? nextDynamic : existing.assemblyUseDynamicCost
+            )
+          ) {
+            return {
+              status: 'skipped' as const,
+              reason: 'Unit Cost of this Stock Assembly comes from its components and cannot be imported',
+              appliedFields: [] as string[],
+            };
+          }
+        }
         const unitChange = writable.find((change) => change.field === 'unit');
         if (unitChange && unitChange.field === 'unit') {
           const unitRow = await tx.unit.findUnique({
@@ -351,7 +399,7 @@ export async function POST(req: Request) {
               ? drifted
                   .map((change) => `${change.label} no longer matches the reviewed value, so it was left unchanged`)
                   .join('; ')
-              : 'Nothing left to change';
+              : 'Already up to date';
           return { status: 'skipped' as const, reason, appliedFields: [] as string[] };
         }
 

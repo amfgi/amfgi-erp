@@ -535,6 +535,7 @@ model Material {
   stockType                String
   allowNegativeConsumption Boolean                  @default(false)
   externalItemName         String?
+  ids                      String?                  @db.Text
   currentStock             Decimal                  @default(0) @db.Decimal(18, 3)
   reorderLevel             Decimal?                 @db.Decimal(18, 3)
   unitCost                 Decimal?                 @db.Decimal(18, 4)
