@@ -55,6 +55,7 @@ export interface Material {
   stockType: string;
   allowNegativeConsumption: boolean;
   externalItemName?: string;
+  ids?: string | null;
   currentStock: number;
   reorderLevel?: number | null;
   unitCost?: number;
@@ -265,7 +266,7 @@ export const materialsApi = appApi.injectEndpoints({
 
     previewMaterialColumnUpdate: builder.mutation<
       MaterialColumnClassification & {
-        summary: { update: number; unchanged: number; skipped: number };
+        summary: { new: number; update: number; unchanged: number; skipped: number };
       },
       { rows: (string | number | boolean | null)[][] }
     >({
@@ -276,7 +277,7 @@ export const materialsApi = appApi.injectEndpoints({
       }),
       transformResponse: (r: {
         data: MaterialColumnClassification & {
-          summary: { update: number; unchanged: number; skipped: number };
+          summary: { new: number; update: number; unchanged: number; skipped: number };
         };
       }) => r.data,
     }),

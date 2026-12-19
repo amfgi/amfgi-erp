@@ -24,6 +24,7 @@ const UpdateSchema = z.object({
   stockType:           z.string().min(1).max(50).optional(),
   allowNegativeConsumption: z.boolean().optional(),
   externalItemName:    z.string().min(1).max(100).optional(),
+  ids:                 z.string().max(2000).nullable().optional(),
   unitCost:            z.number().finite().min(0).optional(),
   reorderLevel:        z.number().finite().min(0).nullable().optional(),
   netWeight:           z.number().finite().min(0).nullable().optional(),
@@ -187,6 +188,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
             parsed.data.grossWeight !== undefined ? decimalToNumber(parsed.data.grossWeight) ?? null : undefined,
           dimension:
             parsed.data.dimension !== undefined ? (parsed.data.dimension?.trim() || null) : undefined,
+          ids: parsed.data.ids !== undefined ? (parsed.data.ids?.trim() || null) : undefined,
           assemblyOutputQuantity:
             parsed.data.assemblyOutputQuantity !== undefined
               ? decimalToNumber(parsed.data.assemblyOutputQuantity) ?? 1

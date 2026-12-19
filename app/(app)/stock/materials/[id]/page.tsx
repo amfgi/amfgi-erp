@@ -264,6 +264,7 @@ function MaterialEditor({
   const [stockType, setStockType] = useState(material?.stockType ?? '');
   const [allowNegativeConsumption, setAllowNegativeConsumption] = useState(material?.allowNegativeConsumption ?? false);
   const [externalItemName, setExternalItemName] = useState(material?.externalItemName ?? '');
+  const [ids, setIds] = useState(material?.ids ?? '');
   const [reorderLevel, setReorderLevel] = useState(material?.reorderLevel?.toString() ?? '');
   const [unitCost, setUnitCost] = useState(material?.unitCost?.toString() ?? '');
   const [netWeight, setNetWeight] = useState(material?.netWeight?.toString() ?? '');
@@ -303,6 +304,7 @@ function MaterialEditor({
     setStockType(material.stockType ?? '');
     setAllowNegativeConsumption(material.allowNegativeConsumption ?? false);
     setExternalItemName(material.externalItemName ?? '');
+    setIds(material.ids ?? '');
     setReorderLevel(material.reorderLevel?.toString() ?? '');
     setUnitCost(material.unitCost?.toString() ?? '');
     setNetWeight(material.netWeight?.toString() ?? '');
@@ -538,6 +540,7 @@ function MaterialEditor({
         stockType: stockType.trim(),
         allowNegativeConsumption,
         externalItemName: externalItemName.trim() || undefined,
+        ids: ids.trim() || (isCreateMode ? undefined : null),
         imageUrl,
         photoGallery: galleryFiles,
         documentFiles,
@@ -566,6 +569,8 @@ function MaterialEditor({
           allowNegativeConsumption: { from: null, to: allowNegativeConsumption ? 'Yes' : 'No' },
           externalItemName: { from: null, to: externalItemName || null },
         };
+
+        if (ids.trim()) changes.ids = { from: null, to: ids.trim() };
 
         if (description) changes.description = { from: null, to: description };
         const createdReorderLevel = parseReorderLevelInput(reorderLevel);
@@ -640,6 +645,12 @@ function MaterialEditor({
         changes.externalItemName = {
           from: material.externalItemName || null,
           to: externalItemName || null,
+        };
+      }
+      if (ids.trim() !== (material.ids ?? '')) {
+        changes.ids = {
+          from: material.ids || null,
+          to: ids.trim() || null,
         };
       }
       const nextReorderLevel = parseReorderLevelInput(reorderLevel);
@@ -983,6 +994,16 @@ function MaterialEditor({
                   onChange={(e) => setExternalItemName(e.target.value)}
                   className={inputClassName()}
                   placeholder="e.g. QuickBooks item code"
+                />
+              </FieldShell>
+
+              <FieldShell label="IDs" hint="Codes, tags or numbers. Saved exactly as typed.">
+                <input
+                  value={ids}
+                  onChange={(e) => setIds(e.target.value)}
+                  maxLength={2000}
+                  className={inputClassName()}
+                  placeholder="e.g. abcd, Abcd, GHGF"
                 />
               </FieldShell>
 
