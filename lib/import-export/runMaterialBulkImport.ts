@@ -17,6 +17,7 @@ export type MaterialImportRow = {
   allowNegativeConsumption?: boolean;
   assemblyUseDynamicCost?: boolean;
   externalItemName?: string;
+  ids?: string;
   unitCost?: number;
   reorderLevel?: number;
   currentStock?: number;
@@ -155,6 +156,7 @@ async function createMaterialRow(
       allowNegativeConsumption: row.allowNegativeConsumption ?? false,
       assemblyUseDynamicCost: row.assemblyUseDynamicCost ?? true,
       externalItemName: row.externalItemName?.trim() || null,
+      ids: row.ids?.trim() || null,
       unitCost: decimalToNumber(row.unitCost) ?? null,
       reorderLevel: decimalToNumber(row.reorderLevel) ?? null,
       currentStock: decimalToNumber(row.currentStock) ?? 0,
