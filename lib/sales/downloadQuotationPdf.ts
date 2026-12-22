@@ -133,7 +133,17 @@ async function capturePage(page: HTMLElement, fileDeadline: number) {
   return canvas;
 }
 
+/** A letterhead that failed to load would silently give a PDF without it. */
+function assertLetterheadLoaded(pages: HTMLElement[]) {
+  const failed = pages.some((page) => {
+    const pad = page.querySelector<HTMLImageElement>(':scope > img');
+    return Boolean(pad?.complete && pad.naturalWidth === 0);
+  });
+  if (failed) throw new Error('The letterhead could not be loaded. Refresh the page and try again.');
+}
+
 async function buildPdf(pages: HTMLElement[], fileDeadline: number) {
+  assertLetterheadLoaded(pages);
   const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
   for (let index = 0; index < pages.length; index += 1) {
