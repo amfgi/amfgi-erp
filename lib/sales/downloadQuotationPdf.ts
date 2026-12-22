@@ -107,6 +107,60 @@ function placeImage(pdf: import('jspdf').jsPDF, image: string, width: number, he
   pdf.addImage(image, 'JPEG', (210 - fittedWidth) / 2, 0, fittedWidth, 297);
 }
 
+const STYLESHEET_WAIT_MS = 5_000;
+
+/**
+ * html2canvas copies the page into an iframe, where each <link> stylesheet is fetched again.
+ * It does not wait for them, so on a slow dev server the page was drawn with no CSS at all.
+ */
+function stylesheetsReady(clone: Document) {
+  const pending = [...clone.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"]')]
+    .filter((link) => !link.sheet)
+    .map((link) => new Promise<void>((resolve) => {
+      link.addEventListener('load', () => resolve(), { once: true });
+      link.addEventListener('error', () => resolve(), { once: true });
+    }));
+  if (!pending.length) return Promise.resolve();
+  return Promise.race([
+    Promise.all(pending).then(() => undefined),
+    new Promise<void>((resolve) => setTimeout(resolve, STYLESHEET_WAIT_MS)),
+  ]);
+}
+
+const INPUT_TEXT_STYLES = [
+  'width', 'height', 'min-width', 'flex', 'align-self', 'vertical-align', 'box-sizing',
+  'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+  'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+  'font-family', 'font-size', 'font-weight', 'font-style', 'letter-spacing', 'color', 'text-align',
+  'text-decoration-line', 'text-decoration-color', 'text-decoration-style',
+];
+
+/**
+ * html2canvas draws the text of an input a little lower than plain text, so values sat below their labels.
+ * In the copy that is drawn, each input becomes plain text in the same box.
+ */
+function inputsAsText(clone: Document) {
+  const view = clone.defaultView;
+  if (!view) return;
+  const inputs = [...clone.querySelectorAll<HTMLInputElement>('.quotation-capturing input')]
+    .filter((input) => input.type === 'text' && input.getClientRects().length > 0);
+  // Read every box first: replacing one input could move the others.
+  const texts = inputs.map((input) => {
+    const style = view.getComputedStyle(input);
+    const text = clone.createElement('span');
+    // An empty box has no text line and would push its row taller.
+    text.textContent = input.value || '\u200b';
+    for (const name of INPUT_TEXT_STYLES) text.style.setProperty(name, style.getPropertyValue(name));
+    const inner = input.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    text.style.display = style.display === 'block' ? 'block' : 'inline-block';
+    text.style.lineHeight = `${inner}px`;
+    text.style.whiteSpace = 'pre';
+    text.style.overflow = 'visible';
+    return text;
+  });
+  inputs.forEach((input, index) => input.replaceWith(texts[index]));
+}
+
 async function rasterize(page: HTMLElement, deadline: number) {
   const { default: html2canvas } = await import('html2canvas-pro');
   return withTimeout(html2canvas(page, {
@@ -120,6 +174,10 @@ async function rasterize(page: HTMLElement, deadline: number) {
     scrollX: 0,
     scrollY: -window.scrollY,
     ignoreElements: (node) => node instanceof Element && hiddenFromPdf(node),
+    onclone: async (clone) => {
+      await stylesheetsReady(clone);
+      inputsAsText(clone);
+    },
   }), timeLeft(deadline));
 }
 
