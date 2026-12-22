@@ -61,6 +61,7 @@ const UpdateSchema = z.object({
     .optional(),
   incomeAccountId: optionalAccountId(),
   cogsAccountId: optionalAccountId(),
+  inventoryAccountId: optionalAccountId(),
 });
 
 function optionalAccountId() {
@@ -119,6 +120,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     name: material.name,
     incomeAccountId: material.incomeAccountId,
     cogsAccountId: material.cogsAccountId,
+    inventoryAccountId: material.inventoryAccountId,
   });
 
   const { materialUoms, materialWarehouseStocks, ...rest } = material;
@@ -206,7 +208,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
             })
           : null;
 
-      const { incomeAccountId, cogsAccountId, ...materialInput } = parsed.data;
+      const { incomeAccountId, cogsAccountId, inventoryAccountId, ...materialInput } = parsed.data;
       await tx.material.update({
         where: { id },
         data: {
@@ -236,13 +238,15 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
         },
       });
 
-      if (incomeAccountId || cogsAccountId) {
+      if (incomeAccountId || cogsAccountId || inventoryAccountId) {
         await ensureAccountingDefaults(tx, companyId);
         await saveChangedMaterialLedgerChoices(tx, {
           companyId,
           materialId: id,
+          userId: session.user.id ?? null,
           ...(incomeAccountId ? { incomeAccountId } : {}),
           ...(cogsAccountId ? { cogsAccountId } : {}),
+          ...(inventoryAccountId ? { inventoryAccountId } : {}),
         });
       }
 
@@ -403,7 +407,7 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
   }
 
   await prisma.$transaction(async (tx) => {
-    await permanentlyDeleteMaterial(tx, { companyId, materialId: id });
+    await permanentlyDeleteMaterial(tx, { companyId, materialId: id, userId: session.user.id ?? null });
   });
 
   publishLiveUpdate({

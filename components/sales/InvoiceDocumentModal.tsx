@@ -2,15 +2,18 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import MoneyDirectionBadge from '@/components/accounting/MoneyDirectionBadge';
+import PaymentAccountSelect from '@/components/accounting/PaymentAccountSelect';
 import PaymentDocuments from '@/components/accounting/PaymentDocuments';
 import Modal from '@/components/ui/Modal';
-import SearchSelect from '@/components/ui/SearchSelect';
 import { Button } from '@/components/ui/shadcn/button';
 import {
   nextPaymentAccountMemory,
   selectionFromPaymentAccountMemory,
   type PaymentAccountMemory,
 } from '@/lib/accounting/paymentAccountMemory';
+import type { PaymentAccountOption } from '@/lib/accounting/paymentAccountOptions';
+import { paymentMethodLabel, readPaymentMethod, type PaymentMethod } from '@/lib/accounting/paymentMethod';
 import { filsToDecimalString, formatMoney } from '@/lib/accounting/rules';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
 import { formatDate } from '@/lib/utils/formatters';
@@ -52,7 +55,7 @@ export type SalesInvoiceView = {
     id: string;
     date: string;
     amountFils: number;
-    method: 'CASH' | 'CHEQUE';
+    method: PaymentMethod;
     voided: boolean;
     cheque: { number: string; status: 'PENDING' | 'CLEARED' | 'VOID' | 'BOUNCED' } | null;
     batchCheque?: boolean;
@@ -60,8 +63,8 @@ export type SalesInvoiceView = {
 };
 
 type FormOptions = {
-  cashAccounts: Array<{ id: string; label: string }>;
-  bankAccounts: Array<{ id: string; label: string }>;
+  cashAccounts: PaymentAccountOption[];
+  bankAccounts: PaymentAccountOption[];
   paymentAccountMemory?: PaymentAccountMemory;
 };
 
@@ -106,9 +109,9 @@ export default function InvoiceDocumentModal({
   const [chequeVoidId, setChequeVoidId] = useState<string | null>(null);
   const [documentsDialogOpen, setDocumentsDialogOpen] = useState(false);
   const [postDate, setPostDate] = useState(dubaiToday);
-  const [paymentAccountId, setPaymentAccountId] = useState('');
-  const [payMethod, setPayMethod] = useState<'CASH' | 'CHEQUE'>('CASH');
+  const [cashAccountId, setCashAccountId] = useState('');
   const [bankAccountId, setBankAccountId] = useState('');
+  const [payMethod, setPayMethod] = useState<PaymentMethod>('CASH');
   const [chequeNumber, setChequeNumber] = useState('');
   const [chequeDate, setChequeDate] = useState('');
   const [payAmount, setPayAmount] = useState('');
@@ -123,11 +126,11 @@ export default function InvoiceDocumentModal({
     );
     if (!keepUserEdits) {
       setPayMethod(selection.method);
-      setPaymentAccountId(selection.cashAccountId);
+      setCashAccountId(selection.cashAccountId);
       setBankAccountId(selection.bankAccountId);
       return;
     }
-    setPaymentAccountId((current) => current || selection.cashAccountId);
+    setCashAccountId((current) => current || selection.cashAccountId);
     setBankAccountId((current) => current || selection.bankAccountId);
   }, []);
 
@@ -179,15 +182,6 @@ export default function InvoiceDocumentModal({
     };
   }, [applyRememberedAccounts, paymentOpen]);
 
-  const cashItems = useMemo(
-    () => (options?.cashAccounts ?? []).map((account) => ({ id: account.id, label: account.label, searchText: account.label })),
-    [options],
-  );
-  const bankItems = useMemo(
-    () => (options?.bankAccounts ?? []).map((account) => ({ id: account.id, label: account.label, searchText: account.label })),
-    [options],
-  );
-
   function resetPaymentChoice() {
     paymentChoiceDirty.current = false;
     applyRememberedAccounts(options, false);
@@ -197,22 +191,18 @@ export default function InvoiceDocumentModal({
 
   function choosePayMethod(value: string) {
     paymentChoiceDirty.current = true;
-    setPayMethod(value === 'CHEQUE' ? 'CHEQUE' : 'CASH');
+    setPayMethod(readPaymentMethod(value));
   }
 
-  function chooseCashAccount(id: string) {
+  function chooseAccount(id: string) {
     paymentChoiceDirty.current = true;
-    setPaymentAccountId(id);
-  }
-
-  function chooseBankAccount(id: string) {
-    paymentChoiceDirty.current = true;
-    setBankAccountId(id);
+    if (payMethod === 'DEPOSIT') setBankAccountId(id);
+    else setCashAccountId(id);
   }
 
   function noteUsedPaymentAccount() {
     memoryRevision.current += 1;
-    const accountId = payMethod === 'CHEQUE' ? bankAccountId : paymentAccountId;
+    const accountId = payMethod === 'CHEQUE' ? '' : payMethod === 'DEPOSIT' ? bankAccountId : cashAccountId;
     setOptions((current) => {
       if (!current) return current;
       return {
@@ -224,7 +214,6 @@ export default function InvoiceDocumentModal({
 
   function chequeProblem(): string | null {
     if (payMethod !== 'CHEQUE') return null;
-    if (!bankAccountId) return 'Choose a bank account.';
     if (!chequeNumber.trim()) return 'Enter the cheque number.';
     if (!chequeDate) return 'Enter the cheque date.';
     return null;
@@ -232,9 +221,9 @@ export default function InvoiceDocumentModal({
 
   function paymentPayload(): Record<string, string> {
     if (payMethod === 'CHEQUE') {
-      return { method: 'CHEQUE', bankAccountId, chequeNumber: chequeNumber.trim(), chequeDate, amount: payAmount };
+      return { method: 'CHEQUE', chequeNumber: chequeNumber.trim(), chequeDate, amount: payAmount };
     }
-    return { method: 'CASH', paymentAccountId, amount: payAmount };
+    return { method: payMethod, paymentAccountId: payMethod === 'DEPOSIT' ? bankAccountId : cashAccountId, amount: payAmount };
   }
 
   const savedTotalFils = invoice ? decimalToFils(invoice.subtotal) + decimalToFils(invoice.vatAmount) : 0;
@@ -377,8 +366,8 @@ export default function InvoiceDocumentModal({
                           : receipt.cheque?.status === 'BOUNCED'
                             ? 'Bounced'
                             : '';
-                      const methodLabel = receipt.method === 'CASH'
-                        ? 'Cash'
+                      const methodLabel = receipt.method !== 'CHEQUE'
+                        ? paymentMethodLabel(receipt.method)
                         : ['Cheque', receipt.cheque?.number, chequeStatus].filter(Boolean).join(' · ');
                       const canVoid = canManage && !receipt.voided && receipt.cheque?.status !== 'CLEARED';
                       return (
@@ -430,58 +419,38 @@ export default function InvoiceDocumentModal({
       >
         <div className="flex flex-col gap-4">
           {error ? <p className="text-sm text-destructive">{error}</p> : null}
+          <MoneyDirectionBadge type="RECEIVABLE" className="self-start" />
           <p className="text-sm text-foreground">Open {moneyFromFils(invoice?.openFils ?? 0)}</p>
           <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             Amount
             <input value={payAmount} inputMode="decimal" onChange={(event) => setPayAmount(event.target.value)} className={FIELD} />
           </label>
-          {payMethod === 'CHEQUE' ? (
-            <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Issue date
-              <p className="mt-1.5 text-sm font-normal normal-case text-foreground">{formatDate(dubaiToday())}</p>
-            </div>
-          ) : (
-            <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Date
-              <DateField min={invoice?.invoiceDate} max={dubaiToday()} value={postDate} onChange={(event) => setPostDate(event.target.value)} className={FIELD} />
-            </label>
-          )}
+          <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Date
+            <DateField min={invoice?.invoiceDate} max={dubaiToday()} value={postDate} onChange={(event) => setPostDate(event.target.value)} className={FIELD} />
+          </label>
           <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             Method
             <select value={payMethod} onChange={(event) => choosePayMethod(event.target.value)} className={FIELD}>
               <option value="CASH">Cash</option>
+              <option value="DEPOSIT">Deposit</option>
               <option value="CHEQUE">Cheque</option>
             </select>
           </label>
-          {payMethod === 'CASH' ? (
+          {payMethod !== 'CHEQUE' ? (
             <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Petty cash or bank</p>
-              <SearchSelect
-                items={cashItems}
-                value={paymentAccountId}
-                onChange={chooseCashAccount}
-                placeholder="Petty cash or bank"
-                openOnFocus
-                minCharactersToSearch={0}
-                dropdownInPortal
-                inputProps={{ className: FIELD }}
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{payMethod === 'DEPOSIT' ? 'Bank' : 'Petty cash'}</p>
+              <PaymentAccountSelect
+                key={payMethod}
+                items={(payMethod === 'DEPOSIT' ? options?.bankAccounts : options?.cashAccounts) ?? []}
+                value={payMethod === 'DEPOSIT' ? bankAccountId : cashAccountId}
+                onChange={chooseAccount}
+                placeholder={payMethod === 'DEPOSIT' ? 'Choose a bank' : 'Petty cash'}
+                className={FIELD}
               />
             </div>
           ) : (
             <>
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Bank</p>
-                <SearchSelect
-                  items={bankItems}
-                  value={bankAccountId}
-                  onChange={chooseBankAccount}
-                  placeholder="Bank"
-                  openOnFocus
-                  minCharactersToSearch={0}
-                  dropdownInPortal
-                  inputProps={{ className: FIELD }}
-                />
-              </div>
               <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 Cheque number
                 <input value={chequeNumber} onChange={(event) => setChequeNumber(event.target.value)} className={FIELD} />
@@ -490,6 +459,7 @@ export default function InvoiceDocumentModal({
                 Cheque date
                 <DateField value={chequeDate} onChange={(event) => setChequeDate(event.target.value)} className={FIELD} />
               </label>
+              <p className="text-xs text-muted-foreground">You choose the bank on the Cheques page, when this cheque is cleared.</p>
             </>
           )}
         </div>

@@ -60,6 +60,7 @@ describe('permanentlyDeleteMaterial', () => {
         }),
       },
       material: {
+        findFirst: jest.fn(async () => null),
         delete: jest.fn(async () => {
           calls.push('material');
           return { id: 'mat-1' };

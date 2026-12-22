@@ -6,13 +6,16 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
 
 import BatchPaymentModal from '@/components/accounting/BatchPaymentModal';
+import MoneyDirectionBadge from '@/components/accounting/MoneyDirectionBadge';
+import PaymentAccountSelect from '@/components/accounting/PaymentAccountSelect';
 import PaymentDocuments from '@/components/accounting/PaymentDocuments';
-import SearchSelect from '@/components/ui/SearchSelect';
 import { Badge } from '@/components/ui/shadcn/badge';
 import { Button } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
 import { selectionFromPaymentAccountMemory } from '@/lib/accounting/paymentAccountMemory';
+import type { PaymentAccountOption } from '@/lib/accounting/paymentAccountOptions';
+import { paymentMethodLabel, readPaymentMethod, type PaymentMethod } from '@/lib/accounting/paymentMethod';
 import { filsToDecimalString, formatMoney } from '@/lib/accounting/rules';
 import { EARLIER_OR_TODAY_MESSAGE, documentDateProblem } from '@/lib/documents/documentDateLimit';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
@@ -20,7 +23,6 @@ import { formatDate } from '@/lib/utils/formatters';
 import { cn } from '@/lib/utils';
 
 import { DateField } from '@/components/ui/DateField';
-type AccountOption = { id: string; label: string; searchText?: string };
 type ReceiptOption = {
   id: string;
   label: string;
@@ -39,7 +41,7 @@ type PaymentRow = {
   id: string;
   date: string;
   amountFils: number;
-  method: 'CASH' | 'CHEQUE';
+  method: PaymentMethod;
   voided: boolean;
   cheque: { id: string; number: string; status: string; bankName: string } | null;
   batchCheque?: boolean;
@@ -111,9 +113,9 @@ export default function PayBillPage() {
   const [options, setOptions] = useState<ReceiptOption[]>([]);
   const [receiptsReady, setReceiptsReady] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [cashAccounts, setCashAccounts] = useState<AccountOption[]>([]);
-  const [bankAccounts, setBankAccounts] = useState<AccountOption[]>([]);
-  const [method, setMethod] = useState<'CASH' | 'CHEQUE'>('CASH');
+  const [cashAccounts, setCashAccounts] = useState<PaymentAccountOption[]>([]);
+  const [bankAccounts, setBankAccounts] = useState<PaymentAccountOption[]>([]);
+  const [method, setMethod] = useState<PaymentMethod>('CASH');
   const [date, setDate] = useState(() => dubaiTodayYmd());
   const [amount, setAmount] = useState('');
   const [cashAccountId, setCashAccountId] = useState('');
@@ -147,8 +149,8 @@ export default function PayBillPage() {
         const res = await fetch('/api/accounting/pay-bills/accounts', { cache: 'no-store' });
         const json = await res.json().catch(() => ({}));
         if (!res.ok) return;
-        const cash = (json.data?.cashAccounts ?? []) as AccountOption[];
-        const banks = (json.data?.bankAccounts ?? []) as AccountOption[];
+        const cash = (json.data?.cashAccounts ?? []) as PaymentAccountOption[];
+        const banks = (json.data?.bankAccounts ?? []) as PaymentAccountOption[];
         setCashAccounts(cash);
         setBankAccounts(banks);
         const selection = selectionFromPaymentAccountMemory(
@@ -245,7 +247,7 @@ export default function PayBillPage() {
           date: paymentDate,
           amount,
           cashAccountId: method === 'CASH' ? cashAccountId : undefined,
-          bankAccountId: method === 'CHEQUE' ? bankAccountId : undefined,
+          bankAccountId: method === 'CASH' ? undefined : bankAccountId,
           chequeNumber: method === 'CHEQUE' ? chequeNumber : undefined,
           chequeDate: method === 'CHEQUE' ? chequeDate : undefined,
         }),
@@ -285,7 +287,7 @@ export default function PayBillPage() {
       <div>
         <h1 className="text-xl font-semibold text-foreground">Pay bill</h1>
         <p className="text-sm text-muted-foreground">
-          Pay the open supplier balance. Cash leaves the account you choose. A cheque stays in Cheques payable until it clears.
+          Pay the open supplier balance. Cash leaves petty cash. A deposit leaves the bank you choose. A cheque stays in Cheques payable until it clears.
         </p>
       </div>
 
@@ -437,41 +439,38 @@ export default function PayBillPage() {
             {preview.cancelled ? <p className="text-sm text-muted-foreground">This receipt is cancelled.</p> : null}
             {preview.openFils > 0 && !preview.cancelled ? (
               <div className="flex flex-col gap-3 rounded-lg border border-border p-3">
-                <p className="text-sm font-medium text-foreground">Payment</p>
+                <div className="flex items-center gap-2">
+                  <p className="text-sm font-medium text-foreground">Payment</p>
+                  <MoneyDirectionBadge type="PAYABLE" />
+                </div>
                   <div className="flex flex-col">
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr]">
                       <div className="relative min-w-0">
                         <MethodPane show={method === 'CASH'}>
-                          <PayField label="Account">
-                            <SearchSelect
+                          <PayField label="Petty cash">
+                            <PaymentAccountSelect
                               items={cashAccounts}
                               value={cashAccountId}
                               onChange={(id) => {
                                 paymentChoiceDirty.current = true;
                                 setCashAccountId(id);
                               }}
-                              openOnFocus
-                              browseAllOnOpen
-                              minCharactersToSearch={0}
-                              placeholder="Petty cash or bank account"
-                              inputProps={{ className: PICKER }}
+                              placeholder="Petty cash"
+                              className={PICKER}
                             />
                           </PayField>
                         </MethodPane>
-                        <MethodPane show={method === 'CHEQUE'}>
+                        <MethodPane show={method !== 'CASH'}>
                           <PayField label="Bank account">
-                            <SearchSelect
+                            <PaymentAccountSelect
                               items={bankAccounts}
                               value={bankAccountId}
                               onChange={(id) => {
                                 paymentChoiceDirty.current = true;
                                 setBankAccountId(id);
                               }}
-                              openOnFocus
-                              browseAllOnOpen
-                              minCharactersToSearch={0}
                               placeholder="Bank"
-                              inputProps={{ className: PICKER }}
+                              className={PICKER}
                             />
                           </PayField>
                         </MethodPane>
@@ -482,10 +481,11 @@ export default function PayBillPage() {
                           value={method}
                           onChange={(event) => {
                             paymentChoiceDirty.current = true;
-                            setMethod(event.target.value === 'CHEQUE' ? 'CHEQUE' : 'CASH');
+                            setMethod(readPaymentMethod(event.target.value));
                           }}
                         >
                           <option value="CASH">Cash</option>
+                          <option value="DEPOSIT">Deposit</option>
                           <option value="CHEQUE">Cheque</option>
                         </select>
                       </PayField>
@@ -525,7 +525,7 @@ export default function PayBillPage() {
                   {preview.payments.map((payment) => (
                     <tr key={payment.id} className="border-b border-border/70 last:border-0">
                       <td className="px-3 py-2">{formatDate(payment.date)}</td>
-                      <td className="px-3 py-2">{payment.method === 'CHEQUE' ? `Cheque ${payment.cheque?.number ?? ''}` : 'Cash'}</td>
+                      <td className="px-3 py-2">{payment.method === 'CHEQUE' ? `Cheque ${payment.cheque?.number ?? ''}` : paymentMethodLabel(payment.method)}</td>
                       <td className="px-3 py-2 tabular-nums">{formatMoney(payment.amountFils)}</td>
                       <td className="px-3 py-2">
                         {payment.cheque?.status === 'BOUNCED'

@@ -1,3 +1,4 @@
+import type { PaymentMethod } from '@/lib/accounting/paymentMethod';
 import { filsToDecimalString } from '@/lib/accounting/rules';
 import { receiptJournalLines } from '@/lib/sales/invoicePosting';
 import type { JournalLineInput } from '@/lib/accounting/posting';
@@ -107,9 +108,9 @@ export function supplierSliceJournal(input: {
 
 export type ChequeBatchStatus = 'PENDING' | 'CLEARED' | 'VOID' | 'BOUNCED';
 
-/** Cash stays on one document. A cheque batch closes every slice, and a cleared cheque cannot be voided. */
+/** Cash and a deposit stay on one document. A cheque batch closes every slice, and a cleared cheque cannot be voided. */
 export function voidBatchDecision(input: {
-  method: 'CASH' | 'CHEQUE';
+  method: PaymentMethod;
   chequeStatus: ChequeBatchStatus | null;
   liveSliceCount: number;
 }): 'single' | 'refuse' | 'reverse-all' | 'mark-cheque' {

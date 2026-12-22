@@ -1,5 +1,6 @@
 import { auth }              from '@/auth';
 import { prisma } from '@/lib/db/prisma';
+import { notInvoiceStock } from '@/lib/sales/invoiceStock';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 
@@ -34,6 +35,7 @@ export async function GET(req: Request) {
     where: {
       companyId: session.user.activeCompanyId,
       type: 'STOCK_OUT',
+      ...notInvoiceStock,
       date: { gte: startDate, lte: endDate },
     },
     include: {

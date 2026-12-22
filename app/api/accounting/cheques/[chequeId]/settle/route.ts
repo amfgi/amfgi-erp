@@ -9,6 +9,7 @@ const SettleSchema = z.object({
   outcome: z.enum(['CLEAR', 'BOUNCE']),
   date: z.string().min(1),
   type: z.enum(['PAYABLE', 'RECEIVABLE']).optional(),
+  bankAccountId: z.string().nullish(),
 });
 
 export async function POST(
@@ -29,6 +30,7 @@ export async function POST(
             userId: ctx.userId,
             chequeId,
             clearedOn: parsed.data.date,
+            bankAccountId: parsed.data.bankAccountId,
           })
         : (receivable ? bounceCustomerCheque : bounceSupplierCheque)(tx, {
             companyId: ctx.companyId,

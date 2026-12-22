@@ -1,7 +1,8 @@
 import { prisma } from '@/lib/db/prisma';
+import { readChequeBankFilter } from '@/lib/accounting/chequeBankFilter';
 import { listCustomerCheques, type ChequeRegisterRow } from '@/lib/accounting/customerCheques';
 import { accountingErrorResponse, requireAccountingCompany } from '@/lib/accounting/http';
-import { listCheques } from '@/lib/accounting/supplierPayables';
+import { listCheques, listPaymentAccounts } from '@/lib/accounting/supplierPayables';
 import { successResponse } from '@/lib/utils/apiResponse';
 
 export async function GET(req: Request) {
@@ -20,7 +21,7 @@ export async function GET(req: Request) {
         issuedAt: row.issuedAt,
         chequeNumber: row.chequeNumber,
         partyName: row.supplierName,
-        documentNumber: row.receiptNumber,
+        documentNumber: row.invoiceNumber,
         bankAccountId: row.bankAccountId,
         bankName: row.bankName,
         amountFils: row.amountFils,
@@ -32,9 +33,11 @@ export async function GET(req: Request) {
     const rows: ChequeRegisterRow[] = [...payable, ...receivable].sort(
       (left, right) => right.issueDate.localeCompare(left.issueDate) || right.issuedAt.localeCompare(left.issuedAt),
     );
-    const banks = [...new Map(rows.map((row) => [row.bankAccountId, { id: row.bankAccountId, name: row.bankName }])).values()]
-      .sort((left, right) => left.name.localeCompare(right.name));
-    return successResponse({ rows, banks });
+    const [{ cashAccounts, bankAccounts }, bankFilter] = await Promise.all([
+      listPaymentAccounts(prisma, ctx.companyId),
+      readChequeBankFilter(prisma, ctx.userId, ctx.companyId),
+    ]);
+    return successResponse({ rows, bankAccounts, filterAccounts: [...bankAccounts, ...cashAccounts], bankFilter });
   } catch (error) {
     return accountingErrorResponse(error);
   }

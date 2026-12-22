@@ -1,4 +1,4 @@
-import { isSystemJournal, journalEditBlockReason } from '@/lib/accounting/journalEditability';
+import { isSystemJournal, journalEditBlockReason, systemJournalSource } from '@/lib/accounting/journalEditability';
 
 const manual = {
   status: 'SAVED' as const,
@@ -30,5 +30,22 @@ describe('journal editability', () => {
   it('locks both sides of a reversal', () => {
     expect(journalEditBlockReason({ ...manual, reversedById: 'r' })).toMatch(/has been reversed/);
     expect(journalEditBlockReason({ ...manual, reversedFromId: 'o' })).toMatch(/reverses another entry/);
+  });
+
+  it.each([
+    ['supplier-bill:abc', 'supplier bill'],
+    ['supplier-bill-void:abc', 'supplier bill'],
+    ['sales-invoice-issue:abc', 'sales invoice'],
+    ['sales-invoice-receipt:abc', 'customer payment'],
+    ['petty-cash-deposit-cancel:abc', 'petty cash deposit'],
+    ['dispatch-cogs-return:abc', 'dispatch'],
+    ['something-new:abc', 'another document'],
+  ])('says what posted a system journal (%s)', (key, source) => {
+    expect(systemJournalSource({ idempotencyKey: key })).toBe(source);
+  });
+
+  it('does not mark a manual journal as system', () => {
+    expect(systemJournalSource(manual)).toBeNull();
+    expect(systemJournalSource({ idempotencyKey: null })).toBeNull();
   });
 });

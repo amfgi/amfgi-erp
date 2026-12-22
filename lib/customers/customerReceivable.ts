@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 
+import { childAccountName } from '@/lib/accounting/accountPath';
 import { receivableControlProblem, type PostingSideFacts } from '@/lib/accounting/rules';
 import { CUSTOMER_LEDGER_CHOICE, customerLedgerNameClash } from '@/lib/sales/invoicePosting';
 
@@ -42,6 +43,7 @@ export type ReceivableLedgerChoice = {
 
 type ControlFacts = PostingSideFacts & {
   id: string;
+  name: string;
   accountTypeId: string;
 };
 
@@ -135,6 +137,7 @@ function nameClashMessage(name: string): string {
 
 const controlSelect = {
   id: true,
+  name: true,
   isActive: true,
   parentId: true,
   accountTypeId: true,
@@ -159,6 +162,7 @@ const leafSelect = {
 
 function controlFrom(row: {
   id: string;
+  name: string;
   isActive: boolean;
   parentId: string | null;
   accountTypeId: string;
@@ -170,6 +174,7 @@ function controlFrom(row: {
   if (!row) return null;
   return {
     id: row.id,
+    name: row.name,
     accountTypeId: row.accountTypeId,
     isActive: row.isActive,
     isRoot: row.parentId == null,
@@ -224,6 +229,10 @@ function requireControl(control: ControlFacts | null): ControlFacts {
   return control;
 }
 
+function ledgerName(leaf: LeafFacts, control: ControlFacts): string {
+  return leaf.parentId === control.id ? childAccountName(control.name, leaf.name) : leaf.name;
+}
+
 function usable(leaf: LeafFacts | null, control: ControlFacts): boolean {
   return leafFactsProblem(leaf, control.id, control.accountTypeId) === null;
 }
@@ -260,7 +269,7 @@ function sharedWith(account: LeafFacts, people: Array<{ id: string; name: string
 function dedicatedView(account: LeafFacts, control: ControlFacts, people: Array<{ id: string; name: string; receivableAccountId: string | null }>, customerId: string) {
   return {
     accountId: account.id,
-    accountName: account.name,
+    accountName: ledgerName(account, control),
     inactive: !usable(account, control),
     sharedWith: sharedWith(account, people, customerId),
   };
@@ -326,7 +335,7 @@ export async function receivableLinksForCustomers(
     result.set(customer.id, {
       mode,
       accountId: current.id,
-      accountName: current.name,
+      accountName: ledgerName(current, control),
       inactive: !usable(current, control),
       sharedWith: sharedWith(current, people, customer.id),
       dedicated,
@@ -351,7 +360,7 @@ export async function listReceivableLedgerChoices(
   const people = await peopleForAccounts(db, companyId, leaves);
   return leaves.map((leaf) => ({
     id: leaf.id,
-    name: leaf.name,
+    name: ledgerName(leaf, control),
     code: leaf.code,
     sharedWith: sharedWith(leaf, people, exceptCustomerId ?? null),
   }));

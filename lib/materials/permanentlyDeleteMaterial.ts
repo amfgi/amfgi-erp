@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { removeMaterialStockValue } from '@/lib/accounting/inventoryLedger';
 import { removePrivateMaterialLeaf } from '@/lib/accounting/materialLedgers';
 
 type Tx = Prisma.TransactionClient;
@@ -19,9 +20,11 @@ export async function countMaterialBlockingLinks(
 /** Remove a material and non-ledger child rows. Caller must ensure no blocking ledger links remain. */
 export async function permanentlyDeleteMaterial(
   tx: Tx,
-  params: { companyId: string; materialId: string }
+  params: { companyId: string; materialId: string; userId?: string | null }
 ) {
-  const { companyId, materialId } = params;
+  const { companyId, materialId, userId = null } = params;
+
+  await removeMaterialStockValue(tx, { companyId, userId, materialId });
 
   const batchIds = (
     await tx.stockBatch.findMany({
@@ -46,10 +49,11 @@ export async function permanentlyDeleteMaterial(
   await tx.priceLog.deleteMany({ where: { companyId, materialId } });
   const material = await tx.material.findFirst({
     where: { id: materialId, companyId },
-    select: { name: true, incomeAccountId: true, cogsAccountId: true },
+    select: { name: true, incomeAccountId: true, cogsAccountId: true, inventoryAccountId: true },
   });
   await tx.material.delete({ where: { id: materialId } });
   if (!material) return;
   await removePrivateMaterialLeaf(tx, companyId, material.incomeAccountId, material.name);
   await removePrivateMaterialLeaf(tx, companyId, material.cogsAccountId, material.name);
+  await removePrivateMaterialLeaf(tx, companyId, material.inventoryAccountId, material.name);
 }

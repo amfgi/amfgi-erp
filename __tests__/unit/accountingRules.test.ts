@@ -227,6 +227,7 @@ const cashFacts = {
   reportsOn: 'BALANCE_SHEET' as const,
   normalSide: 'DEBIT' as const,
   increaseSide: 'DEBIT' as const,
+  pettyCash: true,
 };
 
 describe('posting side checks', () => {
@@ -263,11 +264,19 @@ describe('posting side checks', () => {
     expect(actions.some((action) => action.kind === 'insert-account' && action.systemKey === 'cheques_receivable')).toBe(false);
   });
 
-  it('rejects cash taken from Inventory and keeps petty cash out of cheque banks', () => {
+  it('rejects cash taken from Inventory and from a petty cash account outside the bank type', () => {
     expect(cashAccountProblem({ ...cashFacts, accountKey: 'inventory' }, 'Inventory')).toMatch(/cannot be the account/);
     expect(cashAccountProblem({ ...cashFacts, accountKey: 'cheques_receivable' }, 'Cheques receivable')).toMatch(/cannot be the account/);
+    expect(cashAccountProblem(cashFacts, 'Petty cash')).toMatch(/Choose petty cash/);
+    expect(cashAccountProblem({ ...cashFacts, typeKey: 'bank', accountKey: null }, 'Petty Cash')).toBeNull();
     expect(chequeBankProblem(cashFacts, 'Petty cash')).toMatch(/bank account/);
-    expect(chequeBankProblem({ ...cashFacts, typeKey: 'bank', accountKey: 'bank' }, 'Bank')).toBeNull();
+    expect(chequeBankProblem({ ...cashFacts, typeKey: 'bank', accountKey: 'bank', pettyCash: false }, 'Bank')).toBeNull();
+  });
+
+  it('keeps bank accounts out of Cash and petty cash out of Deposit and Cheque', () => {
+    const child = { ...cashFacts, typeKey: 'bank', accountKey: null };
+    expect(cashAccountProblem({ ...child, pettyCash: false }, 'RAK Bank')).toMatch(/Choose petty cash/);
+    expect(chequeBankProblem(child, 'Petty Cash')).toMatch(/is petty cash/);
   });
 
   it('renames the mapped rows and moves Inventory onto Current assets', () => {

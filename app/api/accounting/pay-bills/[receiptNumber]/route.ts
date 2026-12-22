@@ -1,11 +1,12 @@
 import { prisma } from '@/lib/db/prisma';
 import { accountingErrorResponse, requireAccountingCompany } from '@/lib/accounting/http';
 import { paySupplierBill, previewReceiptBill } from '@/lib/accounting/supplierPayables';
+import { PAYMENT_METHODS } from '@/lib/accounting/paymentMethod';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
 import { z } from 'zod';
 
 const PaySchema = z.object({
-  method: z.enum(['CASH', 'CHEQUE']),
+  method: z.enum(PAYMENT_METHODS),
   date: z.string().min(1),
   amount: z.string().min(1),
   cashAccountId: z.string().optional(),

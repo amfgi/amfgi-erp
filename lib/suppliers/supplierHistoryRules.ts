@@ -159,6 +159,7 @@ export function stockBatchMatchesSupplier(
 export function paymentStatus(input: { voided: boolean; chequeStatus: string | null }): string {
   if (input.voided) return 'Void';
   if (!input.chequeStatus) return 'Cash';
+  if (input.chequeStatus === 'DEPOSIT') return 'Deposit';
   if (input.chequeStatus === 'PENDING') return 'Pending';
   if (input.chequeStatus === 'CLEARED') return 'Cleared';
   if (input.chequeStatus === 'BOUNCED') return 'Bounced';

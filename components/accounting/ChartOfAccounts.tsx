@@ -3,19 +3,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, CornerDownRight } from 'lucide-react';
 
 import SearchSelect from '@/components/ui/SearchSelect';
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
+import { accountPathName } from '@/lib/accounting/accountPath';
+import { isPettyCashAccount, namedPettyCash } from '@/lib/accounting/paymentMethod';
 import { formatMoney } from '@/lib/accounting/rules';
 
 import { DateField } from '@/components/ui/DateField';
 type AccountTypeRow = {
   id: string;
   name: string;
+  systemKey: string | null;
   isActive: boolean;
   statementGroup?: { name: string } | null;
 };
@@ -27,6 +30,7 @@ type AccountRow = {
   description: string | null;
   note: string | null;
   isActive: boolean;
+  isPettyCash: boolean | null;
   accountTypeId: string;
   parentId: string | null;
   accountType: { name: string } | null;
@@ -44,6 +48,8 @@ type AccountForm = {
   description: string;
   note: string;
   isActive: boolean;
+  /** Null until the box is ticked or cleared, so a new account named petty cash starts ticked. */
+  isPettyCash: boolean | null;
 };
 
 type ApiFailure = { error?: string; details?: { code?: string } };
@@ -106,6 +112,7 @@ const emptyAccount: AccountForm = {
   description: '',
   note: '',
   isActive: true,
+  isPettyCash: null,
 };
 
 async function readJson(res: Response): Promise<ApiFailure & { data?: unknown }> {
@@ -229,7 +236,7 @@ export default function ChartOfAccounts() {
       .filter((row) => accountForm.accountTypeId !== '' && row.accountTypeId === accountForm.accountTypeId && !blocked.has(row.id))
       .map((row) => ({
         id: row.id,
-        label: row.parentId ? `— ${row.name}` : row.name,
+        label: accountPathName(row.id, accounts),
         searchText: row.accountType?.name ?? '',
       }));
   }, [accounts, accountForm.id, accountForm.accountTypeId]);
@@ -257,17 +264,7 @@ export default function ChartOfAccounts() {
   }, [accounts, byParent]);
 
   function pathName(account: AccountRow): string {
-    const names = [account.name];
-    let parentId = account.parentId;
-    const seen = new Set<string>();
-    while (parentId && !seen.has(parentId)) {
-      seen.add(parentId);
-      const parent = accounts.find((row) => row.id === parentId);
-      if (!parent) break;
-      names.unshift(parent.name);
-      parentId = parent.parentId;
-    }
-    return names.join(':');
+    return accountPathName(account.id, accounts);
   }
 
   function accountMatches(account: AccountRow, query: string): boolean {
@@ -337,10 +334,14 @@ export default function ChartOfAccounts() {
       description: row.description ?? '',
       note: row.note ?? '',
       isActive: row.isActive,
+      isPettyCash: isPettyCashAccount(row),
     });
     setConfirmChildren(false);
     setEditorOpen(true);
   }
+
+  const bankType = types.find((row) => row.id === accountForm.accountTypeId)?.systemKey === 'bank';
+  const pettyCash = accountForm.isPettyCash ?? namedPettyCash(accountForm.name);
 
   async function saveAccount() {
     setSaving(true);
@@ -353,6 +354,7 @@ export default function ChartOfAccounts() {
         description: accountForm.description,
         note: accountForm.note,
         isActive: accountForm.isActive,
+        isPettyCash: bankType ? pettyCash : undefined,
         applyToChildren: confirmChildren,
       };
       const res = await fetch(accountForm.id ? `/api/accounting/accounts/${accountForm.id}` : '/api/accounting/accounts', {
@@ -535,8 +537,8 @@ export default function ChartOfAccounts() {
                         className={`cursor-pointer border-b border-border/70 hover:bg-muted/60 ${index % 2 === 1 ? 'bg-muted/30' : ''}`}
                         onClick={() => openAccount(account.id)}
                       >
-                        <td className="px-3 py-2" style={{ paddingLeft: 12 + depth * 20 }}>
-                          <span className="inline-flex items-center gap-1">
+                        <td className="px-3 py-2" style={{ paddingLeft: 12 + depth * 24 }}>
+                          <span className="flex items-center gap-1">
                             {children.length > 0 ? (
                               <button
                                 type="button"
@@ -552,7 +554,10 @@ export default function ChartOfAccounts() {
                             ) : (
                               <span className="inline-block size-4" />
                             )}
-                            <span>{pathName(account)}{account.isActive ? '' : ' (inactive)'}</span>
+                            {depth > 0 ? <CornerDownRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden /> : null}
+                            <span className={children.length > 0 ? 'font-semibold' : undefined} title={pathName(account)}>
+                              {account.name}{account.isActive ? '' : ' (inactive)'}
+                            </span>
                           </span>
                         </td>
                         <td className="px-3 py-2">{account.accountType?.name}</td>
@@ -642,6 +647,12 @@ export default function ChartOfAccounts() {
             <input type="checkbox" checked={accountForm.isActive} onChange={(event) => setAccountForm({ ...accountForm, isActive: event.target.checked })} />
             Active
           </label>
+          {bankType ? (
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={pettyCash} onChange={(event) => setAccountForm({ ...accountForm, isPettyCash: event.target.checked })} />
+              Petty cash (used for Cash payments)
+            </label>
+          ) : null}
           {confirmChildren ? (
             <p className="rounded-md border border-border bg-muted px-3 py-2 text-sm">Saving will apply this type to the subaccounts. Save again to confirm.</p>
           ) : null}

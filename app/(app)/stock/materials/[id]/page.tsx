@@ -251,8 +251,10 @@ function MaterialEditor({
   const { data: ledgerChoices } = useGetMaterialLedgerChoicesQuery();
   const incomeChoices = ledgerChoices?.income ?? [];
   const expenseChoices = ledgerChoices?.cost ?? [];
+  const inventoryChoices = ledgerChoices?.inventory ?? [];
   const incomeDefaultId = incomeChoices.find((row) => row.systemKey === 'sales')?.id ?? '';
   const expenseDefaultId = expenseChoices.find((row) => row.systemKey === 'cost_of_goods_sold')?.id ?? '';
+  const inventoryDefaultId = inventoryChoices.find((row) => row.systemKey === 'inventory')?.id ?? '';
 
   const [unitModal, setUnitModal] = useState(false);
   const [categoryModal, setCategoryModal] = useState(false);
@@ -272,6 +274,8 @@ function MaterialEditor({
   const [externalItemName, setExternalItemName] = useState(material?.externalItemName ?? '');
   const [incomeAccountId, setIncomeAccountId] = useState(material?.incomeAccountId ?? '');
   const [cogsAccountId, setCogsAccountId] = useState(material?.cogsAccountId ?? '');
+  const [inventoryAccountId, setInventoryAccountId] = useState(material?.inventoryAccountId ?? '');
+  const [confirmStockMove, setConfirmStockMove] = useState(false);
   const [ids, setIds] = useState(material?.ids ?? '');
   const [reorderLevel, setReorderLevel] = useState(material?.reorderLevel?.toString() ?? '');
   const [unitCost, setUnitCost] = useState(material?.unitCost?.toString() ?? '');
@@ -337,11 +341,13 @@ function MaterialEditor({
     const savedExpense = material?.cogsAccountId ?? '';
     const nextIncome = savedIncome || incomeDefaultId;
     const nextExpense = savedExpense || expenseDefaultId;
-    if (!nextIncome || !nextExpense) return;
+    const nextInventory = material?.inventoryAccountId || inventoryDefaultId;
+    if (!nextIncome || !nextExpense || !nextInventory) return;
     setIncomeAccountId(nextIncome);
     setCogsAccountId(nextExpense);
+    setInventoryAccountId(nextInventory);
     accountSelectionReady.current = true;
-  }, [material?.incomeAccountId, material?.cogsAccountId, incomeDefaultId, expenseDefaultId]);
+  }, [material?.incomeAccountId, material?.cogsAccountId, material?.inventoryAccountId, incomeDefaultId, expenseDefaultId, inventoryDefaultId]);
 
   const materialUoms = material?.materialUoms ?? [];
   const availableDerivedUnits = units.filter((entry) => !materialUoms.some((uom) => uom.unitId === entry.id));
@@ -496,7 +502,13 @@ function MaterialEditor({
       : { label: 'Healthy stock', tone: 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200' };
   }, [isCreateMode, material]);
 
-  const handleSave = async () => {
+  const accountLabel = (id: string, fallback?: string | null) =>
+    inventoryChoices.find((row) => row.id === id)?.label ?? fallback ?? 'Inventory';
+  const savedInventoryAccountId = material?.inventoryAccountId || inventoryDefaultId;
+  const stockValueToMove =
+    !isCreateMode && inventoryAccountId && inventoryAccountId !== savedInventoryAccountId ? material?.stockValue ?? 0 : 0;
+
+  const handleSave = async (stockMoveConfirmed = false) => {
     if (!name.trim()) {
       toast.error('Item Name is required');
       return;
@@ -524,6 +536,10 @@ function MaterialEditor({
     }
     if (incomeAccountId && cogsAccountId && incomeAccountId === cogsAccountId) {
       toast.error('Income and cost of goods have to be different accounts.');
+      return;
+    }
+    if (stockValueToMove !== 0 && !stockMoveConfirmed) {
+      setConfirmStockMove(true);
       return;
     }
 
@@ -582,6 +598,7 @@ function MaterialEditor({
         assemblyUseDynamicCost: isStockAssembly ? assemblyUseDynamicCost : true,
         ...(incomeAccountId ? { incomeAccountId } : {}),
         ...(cogsAccountId ? { cogsAccountId } : {}),
+        ...(inventoryAccountId ? { inventoryAccountId } : {}),
       };
 
       if (isCreateMode) {
@@ -827,7 +844,7 @@ function MaterialEditor({
           <Button variant="secondary" size="sm" onClick={() => router.back()}>
             Cancel
           </Button>
-          <Button size="sm" onClick={handleSave} disabled={isLoading || isUploadingAssets}>
+          <Button size="sm" onClick={() => void handleSave()} disabled={isLoading || isUploadingAssets}>
             {isLoading || isUploadingAssets ? 'Saving…' : submitButtonText}
           </Button>
         </div>
@@ -1024,7 +1041,7 @@ function MaterialEditor({
                 />
               </FieldShell>
 
-              <FieldShell label="Income account" hint="Saved on this material. Sales invoices still post to Sales of Product Income.">
+              <FieldShell label="Income account" hint="Credited when an invoice line sells this material.">
                 <SearchSelect
                   items={incomeChoices}
                   value={incomeAccountId}
@@ -1037,12 +1054,25 @@ function MaterialEditor({
                 />
               </FieldShell>
 
-              <FieldShell label="Expense account" hint="Debited when this material leaves stock on a worksheet or dispatch note.">
+              <FieldShell label="Expense account" hint="Debited when this material leaves stock on a dispatch or an invoice.">
                 <SearchSelect
                   items={expenseChoices}
                   value={cogsAccountId}
                   onChange={setCogsAccountId}
                   placeholder="Cost of sales"
+                  openOnFocus
+                  minCharactersToSearch={0}
+                  dropdownInPortal
+                  inputProps={{ className: inputClassName() }}
+                />
+              </FieldShell>
+
+              <FieldShell label="Inventory asset account" hint="Holds what this material's stock is worth. Purchases add to it, dispatches and invoices take from it.">
+                <SearchSelect
+                  items={inventoryChoices}
+                  value={inventoryAccountId}
+                  onChange={setInventoryAccountId}
+                  placeholder="Inventory"
                   openOnFocus
                   minCharactersToSearch={0}
                   dropdownInPortal
@@ -1195,7 +1225,7 @@ function MaterialEditor({
               <Button type="button" variant="ghost" onClick={() => router.back()}>
                 Cancel
               </Button>
-              <Button onClick={handleSave} disabled={isLoading || isUploadingAssets}>
+              <Button onClick={() => void handleSave()} disabled={isLoading || isUploadingAssets}>
                 {isLoading || isUploadingAssets ? 'Saving…' : submitButtonText}
               </Button>
             </div>
@@ -1446,7 +1476,7 @@ function MaterialEditor({
               </div>
 
               <div className="mt-5 flex justify-end">
-                <Button onClick={handleSave} disabled={isLoading || isUploadingAssets}>
+                <Button onClick={() => void handleSave()} disabled={isLoading || isUploadingAssets}>
                   {isLoading || isUploadingAssets ? 'Saving…' : submitButtonText}
                 </Button>
               </div>
@@ -1741,6 +1771,32 @@ function MaterialEditor({
           </SectionShell>
         </aside>
       </div>
+
+      <Modal
+        isOpen={confirmStockMove}
+        onClose={() => setConfirmStockMove(false)}
+        title="Move the stock value?"
+        size="sm"
+        actions={
+          <>
+            <Button type="button" variant="outline" size="sm" onClick={() => setConfirmStockMove(false)}>Cancel</Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setConfirmStockMove(false);
+                void handleSave(true);
+              }}
+            >
+              Move and save
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-muted-foreground">
+          {`${currencyCode} ${stockValueToMove.toFixed(2)} of stock moves from ${accountLabel(savedInventoryAccountId, material?.inventoryAccountName)} to ${accountLabel(inventoryAccountId)} in the ledger, dated today. Older entries stay as they are.`}
+        </p>
+      </Modal>
 
       <Modal isOpen={unitModal} onClose={() => setUnitModal(false)} title="Create New Unit">
         <form onSubmit={handleCreateUnit} className="space-y-4">

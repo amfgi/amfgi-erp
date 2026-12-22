@@ -2,17 +2,18 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import SearchSelect from '@/components/ui/SearchSelect';
+import MoneyDirectionBadge from '@/components/accounting/MoneyDirectionBadge';
+import PaymentAccountSelect from '@/components/accounting/PaymentAccountSelect';
 import { DateField } from '@/components/ui/DateField';
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
 import { selectionFromPaymentAccountMemory, type PaymentAccountMemory } from '@/lib/accounting/paymentAccountMemory';
+import type { PaymentAccountOption } from '@/lib/accounting/paymentAccountOptions';
+import { readPaymentMethod, type PaymentMethod } from '@/lib/accounting/paymentMethod';
 import { formatMoney } from '@/lib/accounting/rules';
 import { EARLIER_OR_TODAY_MESSAGE, documentDateProblem } from '@/lib/documents/documentDateLimit';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
-
-type AccountOption = { id: string; label: string; searchText?: string };
 
 export type BatchPaymentRow = {
   id: string;
@@ -23,6 +24,7 @@ export type BatchPaymentRow = {
 };
 
 const FIELD = 'h-9 w-full';
+const DEPOSIT_LATER = 'You choose the bank on the Cheques page, when this cheque is cleared.';
 
 export default function BatchPaymentModal({
   kind,
@@ -41,9 +43,9 @@ export default function BatchPaymentModal({
   const today = dubaiTodayYmd();
   const earliest = rows.reduce((max, row) => (row.documentDate > max ? row.documentDate : max), rows[0]?.documentDate ?? today);
   const totalFils = rows.reduce((sum, row) => sum + row.openFils, 0);
-  const [cashAccounts, setCashAccounts] = useState<AccountOption[]>([]);
-  const [bankAccounts, setBankAccounts] = useState<AccountOption[]>([]);
-  const [method, setMethod] = useState<'CASH' | 'CHEQUE'>('CASH');
+  const [cashAccounts, setCashAccounts] = useState<PaymentAccountOption[]>([]);
+  const [bankAccounts, setBankAccounts] = useState<PaymentAccountOption[]>([]);
+  const [method, setMethod] = useState<PaymentMethod>('CASH');
   const [date, setDate] = useState(today);
   const [cashAccountId, setCashAccountId] = useState('');
   const [bankAccountId, setBankAccountId] = useState('');
@@ -60,8 +62,8 @@ export default function BatchPaymentModal({
       .then(async (response) => {
         const body = await response.json().catch(() => ({}));
         if (!response.ok || cancelled) return;
-        const cash = (body.data?.cashAccounts ?? []) as AccountOption[];
-        const banks = (body.data?.bankAccounts ?? []) as AccountOption[];
+        const cash = (body.data?.cashAccounts ?? []) as PaymentAccountOption[];
+        const banks = (body.data?.bankAccounts ?? []) as PaymentAccountOption[];
         const memory = body.data?.paymentAccountMemory as PaymentAccountMemory | undefined;
         const selection = selectionFromPaymentAccountMemory(
           memory,
@@ -82,12 +84,11 @@ export default function BatchPaymentModal({
   }, [kind]);
 
   const dateProblem = useMemo(() => {
-    if (customerCheque) return '';
     if (!date) return 'Enter a date.';
     if (documentDateProblem(date, today, EARLIER_OR_TODAY_MESSAGE)) return EARLIER_OR_TODAY_MESSAGE;
     if (earliest && date < earliest) return 'The date cannot be before the document date.';
     return '';
-  }, [customerCheque, date, earliest, today]);
+  }, [date, earliest, today]);
 
   async function submit() {
     if (saving) return;
@@ -96,11 +97,15 @@ export default function BatchPaymentModal({
       return;
     }
     if (method === 'CASH' && !cashAccountId) {
-      setError(kind === 'invoices' ? 'Choose petty cash or a bank account.' : 'Choose the account the money leaves.');
+      setError('Choose petty cash.');
       return;
     }
-    if (method === 'CHEQUE' && (!bankAccountId || !chequeNumber.trim() || !chequeDate)) {
-      setError(!bankAccountId ? 'Choose a bank account.' : !chequeNumber.trim() ? 'Enter the cheque number.' : 'Enter the cheque date.');
+    if (method === 'DEPOSIT' && !bankAccountId) {
+      setError('Choose a bank account.');
+      return;
+    }
+    if (method === 'CHEQUE' && ((!customerCheque && !bankAccountId) || !chequeNumber.trim() || !chequeDate)) {
+      setError(!customerCheque && !bankAccountId ? 'Choose a bank account.' : !chequeNumber.trim() ? 'Enter the cheque number.' : 'Enter the cheque date.');
       return;
     }
     setSaving(true);
@@ -112,10 +117,10 @@ export default function BatchPaymentModal({
         body: JSON.stringify({
           batchKey: batchKey.current,
           method,
-          date: customerCheque ? today : date,
-          paymentAccountId: cashAccountId,
+          date,
+          paymentAccountId: method === 'DEPOSIT' ? bankAccountId : cashAccountId,
           cashAccountId,
-          bankAccountId: method === 'CHEQUE' ? bankAccountId : undefined,
+          bankAccountId: method === 'CASH' || customerCheque ? undefined : bankAccountId,
           chequeNumber: method === 'CHEQUE' ? chequeNumber.trim() : undefined,
           chequeDate: method === 'CHEQUE' ? chequeDate : undefined,
           invoiceIds: kind === 'invoices' ? rows.map((row) => row.id) : undefined,
@@ -153,6 +158,7 @@ export default function BatchPaymentModal({
       )}
     >
       <div className="flex flex-col gap-3">
+        <MoneyDirectionBadge type={kind === 'invoices' ? 'RECEIVABLE' : 'PAYABLE'} className="self-start" />
         <div className="max-h-40 overflow-auto rounded-md border border-border">
           <table className="w-full text-sm">
             <tbody>
@@ -178,47 +184,40 @@ export default function BatchPaymentModal({
             <select
               className="flex h-9 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground"
               value={method}
-              onChange={(event) => setMethod(event.target.value === 'CHEQUE' ? 'CHEQUE' : 'CASH')}
+              onChange={(event) => setMethod(readPaymentMethod(event.target.value))}
             >
               <option value="CASH">Cash</option>
+              <option value="DEPOSIT">Deposit</option>
               <option value="CHEQUE">Cheque</option>
             </select>
           </label>
           {method === 'CASH' ? (
             <label className="flex flex-col gap-1.5 text-sm text-muted-foreground">
-              Account
-              <SearchSelect
+              Petty cash
+              <PaymentAccountSelect
                 items={cashAccounts}
                 value={cashAccountId}
                 onChange={setCashAccountId}
-                openOnFocus
-                minCharactersToSearch={0}
-                dropdownInPortal
-                placeholder={kind === 'invoices' ? 'Petty cash or bank account' : 'Petty cash or bank account'}
-                inputProps={{ className: FIELD }}
+                placeholder="Petty cash"
+                className={FIELD}
               />
             </label>
-          ) : (
+          ) : customerCheque ? null : (
             <label className="flex flex-col gap-1.5 text-sm text-muted-foreground">
               Bank
-              <SearchSelect
+              <PaymentAccountSelect
                 items={bankAccounts}
                 value={bankAccountId}
                 onChange={setBankAccountId}
-                openOnFocus
-                minCharactersToSearch={0}
-                dropdownInPortal
                 placeholder="Bank"
-                inputProps={{ className: FIELD }}
+                className={FIELD}
               />
             </label>
           )}
-          {customerCheque ? null : (
-            <label className="flex flex-col gap-1.5 text-sm text-muted-foreground">
-              {kind === 'invoices' ? 'Receipt date' : 'Issue date'}
-              <DateField className="w-full" min={earliest} max={today} value={date} onChange={(event) => setDate(event.target.value)} />
-            </label>
-          )}
+          <label className="flex flex-col gap-1.5 text-sm text-muted-foreground">
+            {kind === 'invoices' ? 'Receipt date' : 'Issue date'}
+            <DateField className="w-full" min={earliest} max={today} value={date} onChange={(event) => setDate(event.target.value)} />
+          </label>
           {method === 'CHEQUE' ? (
             <>
               <label className="flex flex-col gap-1.5 text-sm text-muted-foreground">
@@ -232,6 +231,7 @@ export default function BatchPaymentModal({
             </>
           ) : null}
         </div>
+        {customerCheque ? <p className="text-xs text-muted-foreground">{DEPOSIT_LATER}</p> : null}
         {error ? <p className="text-sm text-destructive">{error}</p> : null}
       </div>
     </Modal>

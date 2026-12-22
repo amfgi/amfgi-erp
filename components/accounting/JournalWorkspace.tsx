@@ -18,13 +18,15 @@ import {
 import { HoverTooltip } from '@/components/ui/HoverTooltip';
 import Modal from '@/components/ui/Modal';
 import SearchSelect from '@/components/ui/SearchSelect';
+import { Badge } from '@/components/ui/shadcn/badge';
 import { Button } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
 import { Select } from '@/components/ui/shadcn/select';
 import { formatMoney, filsToDecimalString, parseMoney } from '@/lib/accounting/rules';
 import { prepareJournalLines, type JournalLineInput } from '@/lib/accounting/posting';
-import { journalEditBlockReason } from '@/lib/accounting/journalEditability';
+import { accountPathNames } from '@/lib/accounting/accountPath';
+import { journalEditBlockReason, systemJournalSource } from '@/lib/accounting/journalEditability';
 
 import { DateField } from '@/components/ui/DateField';
 type AccountOption = { id: string; name: string; parentId: string | null; isActive: boolean };
@@ -56,7 +58,7 @@ const VAT_ITEMS = ['', 'SR 5%', 'ZR 0%', 'EX Exempt', 'OS Out of scope'];
 const COLUMNS = ['account', 'debit', 'credit', 'memo', 'name', 'vat', 'bill', 'job'] as const;
 type ColumnKey = (typeof COLUMNS)[number];
 const DEFAULT_WIDTHS: Record<ColumnKey, number> = {
-  account: 220,
+  account: 300,
   debit: 110,
   credit: 110,
   memo: 180,
@@ -108,6 +110,26 @@ type PendingLeave = { kind: 'list' } | { kind: 'new' } | { kind: 'open'; id: str
 function moneyInput(value: number): string {
   if (!value) return '';
   return filsToDecimalString(Math.round(value * 100));
+}
+
+/** The debit side of the entry. A saved entry has the same amount on the credit side. */
+function journalTotalFils(row: JournalEntry): number {
+  return row.lines.reduce((sum, line) => sum + Math.round((Number(line.debit) || 0) * 100), 0);
+}
+
+/** Marks an entry the system posted, and says what it was posted from. */
+function SystemJournalBadge({ entry }: { entry: Pick<JournalEntry, 'idempotencyKey'> }) {
+  const source = systemJournalSource(entry);
+  if (!source) return null;
+  return (
+    <Badge
+      variant="outline"
+      title={`Posted by the system: ${source}`}
+      className="px-1.5 py-0 text-[11px] font-medium text-muted-foreground"
+    >
+      System
+    </Badge>
+  );
 }
 
 async function readJson(res: Response) {
@@ -269,14 +291,16 @@ export default function JournalWorkspace() {
   }, [applyEntry, loadAccounts, loadJournalList, router, showBlank, viewKey]);
 
   const childIds = useMemo(() => new Set(accounts.map((row) => row.parentId).filter(Boolean)), [accounts]);
+  const accountPaths = useMemo(() => accountPathNames(accounts), [accounts]);
   const accountItems = useMemo(
     () => accounts
       .filter((row) => (row.isActive && !childIds.has(row.id)) || lines.some((line) => line.accountId === row.id))
       .map((row) => ({
         id: row.id,
-        label: row.parentId ? `— ${row.name}` : row.name,
-      })),
-    [accounts, childIds, lines],
+        label: accountPaths.get(row.id) ?? row.name,
+      }))
+      .sort((left, right) => left.label.localeCompare(right.label)),
+    [accountPaths, accounts, childIds, lines],
   );
 
   const prepared = prepareJournalLines(lines);
@@ -523,7 +547,7 @@ export default function JournalWorkspace() {
     const body = lines
       .filter((line) => line.accountId)
       .map((line) => {
-        const name = accounts.find((row) => row.id === line.accountId)?.name ?? line.accountId;
+        const name = accountPaths.get(line.accountId) ?? line.accountId;
         return `<tr><td>${name}</td><td>${line.debit}</td><td>${line.credit}</td><td>${line.memo}</td><td>${line.partyName}</td><td>${line.vatItem}</td><td>${line.jobLabel}</td></tr>`;
       })
       .join('');
@@ -589,23 +613,30 @@ export default function JournalWorkspace() {
                   <th className="px-3 py-2 font-medium">Date</th>
                   <th className="px-3 py-2 font-medium">Status</th>
                   <th className="px-3 py-2 font-medium">Accounts</th>
+                  <th className="px-3 py-2 text-right font-medium">Total amount</th>
                 </tr>
               </thead>
               <tbody>
                 {!journalListReady ? (
                   <tr>
-                    <td className="px-3 py-6 text-muted-foreground" colSpan={4}>Loading…</td>
+                    <td className="px-3 py-6 text-muted-foreground" colSpan={5}>Loading…</td>
                   </tr>
                 ) : journalRows.length === 0 ? (
                   <tr>
-                    <td className="px-3 py-6 text-muted-foreground" colSpan={4}>No journals yet.</td>
+                    <td className="px-3 py-6 text-muted-foreground" colSpan={5}>No journals yet.</td>
                   </tr>
                 ) : journalRows.map((row) => (
                   <tr key={row.id} className="cursor-pointer border-b border-border/70 hover:bg-muted/60" onClick={() => openEntry(row.id)}>
-                    <td className="px-3 py-2 font-medium">{row.entryNumber}</td>
-                    <td className="px-3 py-2">{dateInputValue(row.entryDate)}</td>
+                    <td className="px-3 py-2 font-medium">
+                      <span className="flex items-center gap-2">
+                        {row.entryNumber}
+                        <SystemJournalBadge entry={row} />
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2">{dateInputValue(row.entryDate)}</td>
                     <td className="px-3 py-2">{row.status === 'SAVED' ? 'Saved' : 'Draft'}</td>
                     <td className="px-3 py-2">{accountLabel(row) || '—'}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{formatMoney(journalTotalFils(row))}</td>
                   </tr>
                 ))}
               </tbody>
@@ -714,6 +745,7 @@ export default function JournalWorkspace() {
           <label className="flex items-center gap-1.5 text-muted-foreground">Entry no.
             <Input className="h-7 w-20 rounded-md px-2 text-xs" value={entry?.entryNumber ?? nextNumber ?? ''} readOnly />
           </label>
+          {entry ? <SystemJournalBadge entry={entry} /> : null}
           <p className={prepared.ok ? 'text-emerald-700 dark:text-emerald-400/90' : started ? 'text-destructive' : 'text-muted-foreground'}>
             {prepared.ok
               ? `In balance. ${formatMoney(prepared.debitFils)}`

@@ -74,6 +74,7 @@ describe('supplier history rules', () => {
     expect(paymentStatus({ voided: false, chequeStatus: 'CLEARED' })).toBe('Cleared');
     expect(paymentStatus({ voided: false, chequeStatus: 'BOUNCED' })).toBe('Bounced');
     expect(paymentStatus({ voided: false, chequeStatus: null })).toBe('Cash');
+    expect(paymentStatus({ voided: false, chequeStatus: 'DEPOSIT' })).toBe('Deposit');
   });
 
   it('rejects a from date after to, ignores dates for all time, and treats a negative offset as zero', () => {

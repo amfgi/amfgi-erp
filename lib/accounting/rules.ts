@@ -113,7 +113,7 @@ export const CHART_ACCOUNTS = [
   { key: 'long_term_debt', name: 'Long-term debt', typeKey: 'long_term_liability', protected: false },
   { key: 'dividend_disbursed', name: 'Dividend disbursed', typeKey: 'equity', protected: false },
   { key: 'equity_in_earnings_of_subsidiaries', name: 'Equity in earnings of subsidiaries', typeKey: 'equity', protected: false },
-  { key: 'opening_balance_equity', name: 'Opening Balance Equity', typeKey: 'equity', protected: false },
+  { key: 'opening_balance_equity', name: 'Opening Balance Equity', typeKey: 'equity', protected: true },
   { key: 'other_comprehensive_income', name: 'Other comprehensive income', typeKey: 'equity', protected: false },
   { key: 'retained_earnings', name: 'Retained Earnings', typeKey: 'equity', protected: false },
   { key: 'share_capital', name: 'Share capital', typeKey: 'equity', protected: false },
@@ -125,6 +125,7 @@ export const CHART_ACCOUNTS = [
   { key: 'services', name: 'Services', typeKey: 'income', protected: false },
   { key: 'uncategorised_income', name: 'Uncategorised Income', typeKey: 'income', protected: false },
   { key: 'cost_of_goods_sold', name: 'Cost of sales', typeKey: 'cost_of_goods_sold', protected: true },
+  { key: 'inventory_adjustment', name: 'Inventory adjustment', typeKey: 'cost_of_goods_sold', protected: true },
   { key: 'freight_and_delivery_cos', name: 'Freight and delivery - COS', typeKey: 'cost_of_goods_sold', protected: false },
   { key: 'amortisation_expense', name: 'Amortisation expense', typeKey: 'expense', protected: false },
   { key: 'bad_debts', name: 'Bad debts', typeKey: 'expense', protected: false },
@@ -217,6 +218,16 @@ const MATERIAL_CHOICE_BLOCKED_KEYS = new Set<string>([
   'bank',
   'goods_billed_not_received',
   'goods_received_not_billed',
+  'inventory_adjustment',
+]);
+
+/** Current assets that hold something other than stock. */
+const INVENTORY_CHOICE_BLOCKED_KEYS = new Set<string>([
+  'allowance_for_bad_debt',
+  'prepaid_expenses',
+  'undeposited_funds',
+  'goods_billed_not_received',
+  'cheques_receivable',
 ]);
 
 export function isPostingTypeKey(key: string | null | undefined): key is (typeof POSTING_TYPE_KEYS)[number] {
@@ -231,9 +242,12 @@ export function isCostOfGoodsStructureKey(key: string | null | undefined): boole
   return key === 'cost_of_goods_sold';
 }
 
-/** Sales of Product Income and Cost of sales stay postable totals. They cannot grow subaccounts. */
+/** Sales of Product Income, Cost of sales and Inventory stay postable. They cannot grow subaccounts. */
 export function sharedPostingParentProblem(parent: { name: string; systemKey: string | null } | null): string | null {
   if (!parent) return null;
+  if (parent.systemKey === 'inventory') {
+    return `${parent.name} cannot have subaccounts, because stock is posted to it directly. Add the account without a parent.`;
+  }
   if (parent.systemKey !== 'sales' && parent.systemKey !== 'cost_of_goods_sold') return null;
   return `${parent.name} is the total. Post to it directly.`;
 }
@@ -295,8 +309,10 @@ export type CashAccountFacts = {
   reportsOn: FinancialStatementSection;
   normalSide: AccountNormalSide;
   increaseSide: AccountNormalSide;
+  pettyCash: boolean;
 };
 
+/** Cash is only petty cash. Money that moves through a bank account is a deposit or a cheque. */
 export function cashAccountProblem(facts: CashAccountFacts, accountName: string): string | null {
   if (!facts.isActive) return 'Choose the account the money leaves.';
   if (facts.childCount > 0) return `${accountName} has subaccounts. Post to a subaccount.`;
@@ -304,14 +320,12 @@ export function cashAccountProblem(facts: CashAccountFacts, accountName: string)
     return 'Cash comes from an asset account.';
   }
   if (facts.accountKey === 'accounts_receivable' || facts.typeKey === 'accounts_receivable') {
-    return 'Accounts Receivable is what customers owe. Pay from petty cash or a bank account.';
-  }
-  if (facts.typeKey !== 'bank' && facts.typeKey !== 'other_current_asset') {
-    return 'Pay from petty cash or a bank account.';
+    return 'Accounts Receivable is what customers owe. Choose petty cash.';
   }
   if (facts.accountKey && BLOCKED_CASH_ACCOUNT_KEYS.has(facts.accountKey as ChartAccountKey)) {
     return `${accountName} cannot be the account the money leaves.`;
   }
+  if (facts.typeKey !== 'bank' || !facts.pettyCash) return 'Choose petty cash.';
   return null;
 }
 
@@ -319,6 +333,7 @@ export function chequeBankProblem(facts: CashAccountFacts, accountName: string):
   if (!facts.isActive) return 'Choose a bank account.';
   if (facts.childCount > 0) return `${accountName} has subaccounts. Post to a subaccount.`;
   if (facts.typeKey !== 'bank') return 'Choose a bank account.';
+  if (facts.pettyCash) return `${accountName} is petty cash. Choose a bank account.`;
   return null;
 }
 
@@ -387,10 +402,10 @@ export function planChartSeed(input: {
   const plannedTypeKey = new Map<string, ChartTypeKey>();
 
   const groups = input.scope === 'protected'
-    ? CHART_GROUPS.filter((row) => CHART_TYPES.some((type) => type.groupKey === row.key && isPostingTypeKey(type.key)) || row.key === 'cost_of_goods_sold')
+    ? CHART_GROUPS.filter((row) => CHART_TYPES.some((type) => type.groupKey === row.key && isPostingTypeKey(type.key)) || row.key === 'cost_of_goods_sold' || row.key === 'equity')
     : CHART_GROUPS;
   const types = input.scope === 'protected'
-    ? CHART_TYPES.filter((row) => isPostingTypeKey(row.key) || row.key === 'cost_of_goods_sold' || row.key === 'current_assets')
+    ? CHART_TYPES.filter((row) => isPostingTypeKey(row.key) || row.key === 'cost_of_goods_sold' || row.key === 'current_assets' || row.key === 'equity')
     : CHART_TYPES;
   const accounts = input.scope === 'protected'
     ? CHART_ACCOUNTS.filter((row) => row.protected)
@@ -568,6 +583,8 @@ export type MaterialLedgerAccountSnapshot = {
   increaseSide: AccountNormalSide;
   reportsOn: FinancialStatementSection;
   normalSide: AccountNormalSide;
+  typeKey?: string | null;
+  pettyCash?: boolean;
 };
 
 export type MaterialLinkSnapshot = {
@@ -625,6 +642,26 @@ function descendantIds(parentId: string, accounts: Array<{ id: string; parentId:
     for (const child of children.get(id) ?? []) stack.push(child);
   }
   return out;
+}
+
+/** Only an active current-asset account can hold stock. */
+export function materialInventoryAccountProblem(
+  account: MaterialLedgerAccountSnapshot | null,
+  inventory: MaterialParentSnapshot | null,
+): string | null {
+  if (!account) return 'Choose an account from this company.';
+  if (inventory && account.companyId !== inventory.companyId) return 'Choose an account from this company.';
+  if (!account.isActive) return `${account.name} is inactive.`;
+  if (account.customerId || account.supplierId) return `${account.name} belongs to a customer or supplier.`;
+  if (account.childCount > 0) return `${account.name} has subaccounts. Choose one of those.`;
+  if (account.pettyCash || (account.systemKey && INVENTORY_CHOICE_BLOCKED_KEYS.has(account.systemKey))) {
+    return `${account.name} cannot hold stock.`;
+  }
+  const currentAsset = account.typeKey === 'current_assets' || account.accountTypeId === inventory?.accountTypeId;
+  if (!currentAsset || account.reportsOn !== 'BALANCE_SHEET' || account.increaseSide !== 'DEBIT' || account.normalSide !== 'DEBIT') {
+    return `${account.name} has to be a current asset account.`;
+  }
+  return null;
 }
 
 export function materialAccountProblem(

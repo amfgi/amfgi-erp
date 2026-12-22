@@ -4,6 +4,7 @@ import {
   emptyLpoRow,
   linesFromLpoDocument,
   linkLpoMaterial,
+  LPO_SHIP_TO,
   lpoAmountWords,
   lpoSheetProblem,
   lpoTotals,
@@ -48,6 +49,19 @@ describe('LPO sheet rows', () => {
     expect(lpoSheetProblem(sheet([{ ...tank, warehouseId: '' }]))).toBe('Choose the warehouse to receive into');
     expect(lpoSheetProblem(sheet([tank, tank]))).toMatch(/already on the LPO/);
     expect(lpoSheetProblem(sheet([{}]))).toMatch(/at least one item/);
+  });
+});
+
+describe('ship to', () => {
+  it('starts an Al Muraqib LPO with the fixed delivery address', () => {
+    const document = emptyLpoDocument({ company: { name: 'Almuraqib Fiber Glass Industry LLC', address: 'P.O. Box 123456, Dubai' } });
+    expect(document.shipTo).toBe(LPO_SHIP_TO);
+    expect(LPO_SHIP_TO).toContain('Plot#812 Al Bataeh, P.O.Box:2719, Sharjah');
+  });
+
+  it('gives another company the address on its profile', () => {
+    const document = emptyLpoDocument({ company: { name: 'Other Company LLC', address: 'Dubai', phone: '04 000 0000' } });
+    expect(document.shipTo).toBe('<b>Other Company LLC</b><br>Dubai<br>Tel: 04 000 0000');
   });
 });
 

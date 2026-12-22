@@ -1,3 +1,4 @@
+import { readPaymentMethod } from '@/lib/accounting/paymentMethod';
 import { successResponse } from '@/lib/utils/apiResponse';
 import { requireSalesSession, salesErrorResponse } from '@/lib/sales/http';
 import { receiveInvoicePayment } from '@/lib/sales/invoiceService';
@@ -12,7 +13,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const record = body && typeof body === 'object' ? body as Record<string, unknown> : {};
     const date = typeof record.date === 'string' ? record.date.trim() : '';
     const paymentAccountId = typeof record.paymentAccountId === 'string' ? record.paymentAccountId.trim() : '';
-    const method = record.method === 'CHEQUE' ? 'CHEQUE' : 'CASH';
+    const method = readPaymentMethod(record.method);
     const amount = !Object.prototype.hasOwnProperty.call(record, 'amount')
       ? null
       : typeof record.amount === 'string'
@@ -26,7 +27,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       paymentAccountId,
       method,
       amount,
-      bankAccountId: method === 'CHEQUE' && typeof record.bankAccountId === 'string' ? record.bankAccountId : null,
       chequeNumber: method === 'CHEQUE' && typeof record.chequeNumber === 'string' ? record.chequeNumber : null,
       chequeDate: method === 'CHEQUE' && typeof record.chequeDate === 'string' ? record.chequeDate : null,
     }));

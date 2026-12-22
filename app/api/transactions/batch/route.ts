@@ -34,6 +34,7 @@ import {
   mergeStockBatchReceiptMeta,
 } from '@/lib/utils/receiptHeaderMetadata';
 import { buildStockBatchReceiptLineMeta } from '@/lib/utils/receiptLineMetadata';
+import { assertNotInvoiceStock } from '@/lib/sales/invoiceStock';
 import { applyMaterialWarehouseDelta, resolveEffectiveWarehouse } from '@/lib/warehouses/stockWarehouses';
 import {
   isDeliveryNoteStockMovement,
@@ -510,6 +511,7 @@ export async function POST(req: Request) {
 
       // Delete existing transactions and reverse stock if updating
       if (existingTransactionIds && existingTransactionIds.length > 0) {
+        await assertNotInvoiceStock(tx, companyId, existingTransactionIds);
         await tx.stockExceptionApproval.deleteMany({
           where: {
             companyId,

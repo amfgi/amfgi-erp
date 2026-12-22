@@ -1,5 +1,13 @@
 import { Prisma } from '@prisma/client';
-import { assertReceiptHasNoActivePayment, resyncUnpaidReceiptBill } from '@/lib/accounting/supplierPayables';
+import { resyncDispatchExpense } from '@/lib/accounting/dispatchExpense';
+import { postStockAdjustmentEntry } from '@/lib/accounting/inventoryLedger';
+import {
+  assertReceiptHasNoActivePayment,
+  assertReceiptNotReturned,
+  followCorrectedBill,
+  receiptBilledSubtotal,
+  resyncUnpaidReceiptBill,
+} from '@/lib/accounting/supplierPayables';
 import { assertReceiptPrepaidNotUsedLater } from '@/lib/stock/lpoBillState';
 import { decimalEqualsNullable, decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { inventoryPriceFromReceiptLine } from '@/lib/stock/receiptInventoryPrice';
@@ -260,27 +268,82 @@ async function loadReceiptBatches(
   return batches as LoadedBatch[];
 }
 
-async function recalculateParentTransaction(tx: Tx, transactionId: string) {
+/** `costDelta` is what the corrected batch price adds. Quantity issued without a batch keeps its own cost. */
+async function recalculateParentTransaction(tx: Tx, transactionId: string, costDelta: number) {
   const links = await tx.transactionBatch.findMany({
     where: { transactionId },
   });
-  const totalCost = links.reduce((sum, link) => sum + decimalToNumberOrZero(link.costAmount), 0);
+  const linkedCost = links.reduce((sum, link) => sum + decimalToNumberOrZero(link.costAmount), 0);
   const transaction = await tx.transaction.findUnique({
     where: { id: transactionId },
-    select: { quantity: true, notes: true },
+    select: { type: true, quantity: true, totalCost: true, notes: true },
   });
   if (!transaction) return;
 
-  const quantity = decimalToNumberOrZero(transaction.quantity);
+  // A stock count loss is saved with a minus quantity and cost.
+  const quantity = Math.abs(decimalToNumberOrZero(transaction.quantity));
+  const sign = decimalToNumberOrZero(transaction.quantity) < 0 ? -1 : 1;
+  const totalCost = transaction.type === 'STOCK_OUT'
+    ? Math.max(linkedCost, decimalToNumberOrZero(transaction.totalCost) + costDelta)
+    : linkedCost;
   const averageCost = quantity > CORRECTION_TOLERANCE ? totalCost / quantity : 0;
 
   await tx.transaction.update({
     where: { id: transactionId },
     data: {
-      totalCost: d(totalCost),
+      totalCost: d(sign * totalCost),
       averageCost: d(averageCost),
     },
   });
+}
+
+/** The ledger entries of stock already issued follow the corrected cost. */
+async function resyncIssuedStockEntries(
+  tx: Tx,
+  input: { companyId: string; userId: string | null; transactionIds: Set<string> },
+) {
+  const rows = await tx.transaction.findMany({
+    where: { companyId: input.companyId, id: { in: [...input.transactionIds] } },
+    select: { id: true, type: true, parentTransactionId: true, materialId: true, totalCost: true },
+  });
+  const stockOutIds = new Set<string>();
+  for (const row of rows) {
+    if (row.type === 'STOCK_OUT') stockOutIds.add(row.id);
+    else if (row.type === 'RETURN' && row.parentTransactionId) stockOutIds.add(row.parentTransactionId);
+    else if (row.type === 'ADJUSTMENT') {
+      await postStockAdjustmentEntry(tx, {
+        companyId: input.companyId,
+        userId: input.userId,
+        transactionId: row.id,
+        materialId: row.materialId,
+        value: decimalToNumberOrZero(row.totalCost),
+        onlyIfPosted: true,
+      });
+    }
+  }
+  if (stockOutIds.size === 0) return;
+  const stockOuts = await tx.transaction.findMany({
+    where: { companyId: input.companyId, id: { in: [...stockOutIds] } },
+    select: {
+      id: true,
+      materialId: true,
+      totalCost: true,
+      children: { where: { type: 'RETURN' }, select: { id: true, batchesUsed: { select: { costAmount: true } } } },
+    },
+  });
+  for (const row of stockOuts) {
+    await resyncDispatchExpense(tx, {
+      companyId: input.companyId,
+      userId: input.userId,
+      materialId: row.materialId,
+      stockOutId: row.id,
+      stockOutCost: decimalToNumberOrZero(row.totalCost),
+      returns: row.children.map((child) => ({
+        id: child.id,
+        cost: child.batchesUsed.reduce((sum, link) => sum + decimalToNumberOrZero(link.costAmount), 0),
+      })),
+    });
+  }
 }
 
 export async function requestReceiptLineCorrection(args: {
@@ -309,6 +372,7 @@ export async function requestReceiptLineCorrection(args: {
   }
 
   await assertReceiptHasNoActivePayment(tx, companyId, receiptNumber);
+  await assertReceiptNotReturned(tx, companyId, receiptNumber);
 
   const pending = await tx.stockExceptionApproval.findFirst({
     where: {
@@ -422,6 +486,7 @@ export async function applyReceiptLineCorrections(args: {
   }
 
   await assertReceiptHasNoActivePayment(tx, companyId, receiptNumber);
+  await assertReceiptNotReturned(tx, companyId, receiptNumber);
 
   const batches = await loadReceiptBatches(tx, companyId, receiptNumber, uniqueBatchIds);
   const batchById = new Map(batches.map((batch) => [batch.id, batch]));
@@ -482,6 +547,8 @@ export async function applyReceiptLineCorrections(args: {
   const correctedAtIso = correctedAt.toISOString();
   const correctionMarker = `[GRN-CORRECTION:${receiptNumber}]`;
 
+  const subtotalBefore = await receiptBilledSubtotal(tx, companyId, receiptNumber);
+  const issuedTransactionIds = new Set<string>();
   for (const plan of linePlans) {
     const batch = batchById.get(plan.batchId)!;
     const input = lines.find((line) => line.batchId === plan.batchId);
@@ -542,7 +609,7 @@ export async function applyReceiptLineCorrections(args: {
       });
     }
 
-    const affectedTransactionIds = new Set<string>();
+    const costDeltaByTransaction = new Map<string, number>();
     for (const link of batch.transactionLinks) {
       if (link.transaction.type === 'REVERSAL') continue;
 
@@ -556,10 +623,12 @@ export async function applyReceiptLineCorrections(args: {
           costAmount: d(costAfter),
         },
       });
-      affectedTransactionIds.add(link.transactionId);
+      const costDelta = costAfter - decimalToNumberOrZero(link.costAmount);
+      costDeltaByTransaction.set(link.transactionId, (costDeltaByTransaction.get(link.transactionId) ?? 0) + costDelta);
+      issuedTransactionIds.add(link.transactionId);
     }
 
-    for (const transactionId of affectedTransactionIds) {
+    for (const [transactionId, costDelta] of costDeltaByTransaction) {
       const parent = await tx.transaction.findUnique({
         where: { id: transactionId },
         select: { notes: true },
@@ -572,7 +641,7 @@ export async function applyReceiptLineCorrections(args: {
             : buildReceiptCorrectionTransactionNote(receiptNumber, batch.batchNumber, reason),
         },
       });
-      await recalculateParentTransaction(tx, transactionId);
+      await recalculateParentTransaction(tx, transactionId, costDelta);
     }
 
     if (Math.abs(plan.stockDelta) > CORRECTION_TOLERANCE && batch.warehouseId) {
@@ -665,6 +734,12 @@ export async function applyReceiptLineCorrections(args: {
     });
   }
 
+  await resyncIssuedStockEntries(tx, {
+    companyId,
+    userId: decidedBy?.id ?? actor?.id ?? null,
+    transactionIds: issuedTransactionIds,
+  });
+  await followCorrectedBill(tx, { companyId, receiptNumber, subtotalBefore });
   await resyncUnpaidReceiptBill(tx, {
     companyId,
     userId: decidedBy?.id ?? actor?.id ?? null,

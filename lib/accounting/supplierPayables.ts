@@ -14,9 +14,13 @@ import {
   supplierSliceJournal,
   voidBatchDecision,
 } from '@/lib/accounting/batchPayment';
+import { assertSettlementDate, nextChequeClearKey, reverseChequeClear } from '@/lib/accounting/customerCheques';
 import { rememberPaymentAccount } from '@/lib/accounting/paymentAccountMemory';
 import { insertSavedJournalTx, insertSavedReversalTx, AccountingError } from '@/lib/accounting/service';
 import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
+import { isPettyCashAccount, type PaymentMethod } from '@/lib/accounting/paymentMethod';
+import { loadAccountPathName, loadAccountPathNames } from '@/lib/accounting/accountPath';
+import { byLabel, paymentAccountOption } from '@/lib/accounting/paymentAccountOptions';
 import {
   cashAccountProblem,
   chartAccountName,
@@ -26,6 +30,7 @@ import {
   type CashAccountFacts,
   type ChartAccountKey,
 } from '@/lib/accounting/rules';
+import { createStockAccounts, nextStockEntryKey, reverseStockEntry, splitFils, stockEntryStands } from '@/lib/accounting/stockLedger';
 import { epsilonToFils } from '@/lib/accounting/vatRate';
 import { EARLIER_OR_TODAY_MESSAGE, documentDateProblem } from '@/lib/documents/documentDateLimit';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
@@ -48,6 +53,7 @@ export const CHEQUES_PAYABLE_NAME = chartAccountName('cheques_payable');
 export const VAT_ACCOUNT_NAME = chartAccountName('vat');
 
 type ReceiptBatch = {
+  materialId: string;
   supplierId: string | null;
   supplier: string | null;
   receivedDate: Date;
@@ -64,7 +70,10 @@ type BillFigures = {
   subtotalFils: number;
   taxFils: number;
   totalFils: number;
-  inventoryFils: number;
+  /** What the receipt adds to stock, per material. */
+  inventory: Array<{ materialId: string; fils: number }>;
+  /** Units received earlier and billed now at another price. Their stock value stays, so the gap is a stock cost. */
+  priceDifferenceFils: number;
   prepaidDebitFils: number;
   prepaidCreditFils: number;
   unbilledDebitFils: number;
@@ -122,6 +131,56 @@ async function payableAccountForBill(tx: Tx, companyId: string, supplierId: stri
   }
 }
 
+/** What the supplier billed for one receipt line, before VAT. */
+function billedLineValue(batch: Pick<ReceiptBatch, 'meta' | 'totalCost'>): number {
+  const line = parseReceiptLineMetadata(batch.meta);
+  if (line.displayUnitCost == null) return decimalToNumberOrZero(batch.totalCost);
+  const quantity = line.billQuantity ?? line.displayQuantity;
+  return quantity == null ? decimalToNumberOrZero(batch.totalCost) : quantity * line.displayUnitCost;
+}
+
+export async function receiptBilledSubtotal(tx: Tx, companyId: string, receiptNumber: string): Promise<number> {
+  const batches = await loadReceiptBatches(tx, companyId, receiptNumber);
+  return batches.reduce((sum, batch) => sum + billedLineValue(batch), 0);
+}
+
+/** VAT at the rate the bill had, and the total, once its lines add up to a new subtotal. */
+export function correctedBillAmounts(input: { subtotalBefore: number; subtotalAfter: number; taxBefore: number }) {
+  const taxFils = input.subtotalBefore > 0 ? Math.round((toFils(input.taxBefore) * input.subtotalAfter) / input.subtotalBefore) : toFils(input.taxBefore);
+  return { taxAmount: taxFils / 100, billAmount: (toFils(input.subtotalAfter) + taxFils) / 100 };
+}
+
+/** A corrected line price changes what the supplier billed, so the VAT and total saved on the receipt follow it. */
+export async function followCorrectedBill(
+  tx: Tx,
+  input: { companyId: string; receiptNumber: string; subtotalBefore: number },
+): Promise<void> {
+  const subtotalAfter = await receiptBilledSubtotal(tx, input.companyId, input.receiptNumber);
+  if (toFils(subtotalAfter) === toFils(input.subtotalBefore)) return;
+  const batches = await tx.stockBatch.findMany({
+    where: { companyId: input.companyId, receiptNumber: input.receiptNumber },
+    select: { id: true, meta: true },
+  });
+  for (const batch of batches) {
+    const header = parseReceiptHeaderMetadata(batch.meta);
+    if (header.billAmount == null && header.taxAmount == null) continue;
+    const next = correctedBillAmounts({ subtotalBefore: input.subtotalBefore, subtotalAfter, taxBefore: header.includeTax ? header.taxAmount ?? 0 : 0 });
+    await tx.stockBatch.update({
+      where: { id: batch.id },
+      data: {
+        meta: {
+          ...(batch.meta as Prisma.JsonObject),
+          ...(buildStockBatchReceiptHeaderMeta({
+            ...header,
+            ...(header.billAmount != null ? { billAmount: next.billAmount } : {}),
+            ...(header.includeTax && header.taxAmount != null ? { taxAmount: next.taxAmount } : {}),
+          }) as Prisma.JsonObject),
+        },
+      },
+    });
+  }
+}
+
 function figuresFromBatches(batches: ReceiptBatch[]): BillFigures | null {
   if (batches.length === 0) return null;
   if (batches.some((batch) => parseReceiptCancellationMetadata(batch.notes).isCancelled)) {
@@ -132,6 +191,8 @@ function figuresFromBatches(batches: ReceiptBatch[]): BillFigures | null {
   if (!supplierId) throw new AccountingError('Supplier is required. Search and select a supplier before posting.');
   let billSubtotal = 0;
   let inventory = 0;
+  let priceDifference = 0;
+  const byMaterial = new Map<string, number>();
   let prepaidDebit = 0;
   let prepaidCredit = 0;
   let unbilledDebit = 0;
@@ -139,21 +200,20 @@ function figuresFromBatches(batches: ReceiptBatch[]): BillFigures | null {
   let explicitSettlement = false;
   for (const batch of batches) {
     const line = parseReceiptLineMetadata(batch.meta);
-    const billed = line.billQuantity != null && line.displayUnitCost != null
-      ? line.billQuantity * line.displayUnitCost
-      : line.displayQuantity != null && line.displayUnitCost != null
-        ? line.displayQuantity * line.displayUnitCost
-        : decimalToNumberOrZero(batch.totalCost);
+    const billed = billedLineValue(batch);
     billSubtotal += billed;
     if (line.inventoryValue != null) {
       explicitSettlement = true;
-      inventory += line.inventoryValue + (line.revalue ?? 0);
+      inventory += line.inventoryValue;
+      priceDifference += line.revalue ?? 0;
+      byMaterial.set(batch.materialId, (byMaterial.get(batch.materialId) ?? 0) + line.inventoryValue);
       prepaidDebit += line.prepaidDebit ?? 0;
       prepaidCredit += line.prepaidCredit ?? 0;
       unbilledDebit += line.unbilledDebit ?? 0;
       unbilledCredit += line.unbilledCredit ?? 0;
     } else {
       inventory += billed;
+      byMaterial.set(batch.materialId, (byMaterial.get(batch.materialId) ?? 0) + billed);
     }
   }
   const includeTax = header.includeTax === true;
@@ -175,7 +235,8 @@ function figuresFromBatches(batches: ReceiptBatch[]): BillFigures | null {
   const unbilledCreditFils = explicitSettlement ? toFils(unbilledCredit) : 0;
   const storedSubtotalFils = explicitSettlement ? subtotalFils : legacyInventoryFils;
   const storedTaxFils = explicitSettlement ? (taxFils > 0 ? totalFils - storedSubtotalFils : 0) : (taxFils > 0 ? totalFils - legacyInventoryFils : 0);
-  const debitFils = inventoryFils + storedTaxFils + prepaidDebitFils + unbilledDebitFils;
+  const priceDifferenceFils = explicitSettlement ? toFils(priceDifference) : 0;
+  const debitFils = inventoryFils + priceDifferenceFils + storedTaxFils + prepaidDebitFils + unbilledDebitFils;
   const creditFils = prepaidCreditFils + unbilledCreditFils + totalFils;
   return {
     supplierId,
@@ -185,7 +246,11 @@ function figuresFromBatches(batches: ReceiptBatch[]): BillFigures | null {
     subtotalFils: storedSubtotalFils,
     taxFils: storedTaxFils,
     totalFils,
-    inventoryFils: inventoryFils + (creditFils - debitFils),
+    inventory: splitFils(
+      inventoryFils + (creditFils - debitFils),
+      [...byMaterial].map(([materialId, amount]) => ({ materialId, amount })),
+    ).map(({ materialId, fils }) => ({ materialId, fils })),
+    priceDifferenceFils,
     prepaidDebitFils,
     prepaidCreditFils,
     unbilledDebitFils,
@@ -197,6 +262,7 @@ async function loadReceiptBatches(tx: Tx, companyId: string, receiptNumber: stri
   return tx.stockBatch.findMany({
     where: { companyId, receiptNumber },
     select: {
+      materialId: true,
       supplierId: true,
       supplier: true,
       receivedDate: true,
@@ -230,8 +296,9 @@ export async function assertReceiptHasNoActivePayment(tx: Tx, companyId: string,
 }
 
 export function receiptBillJournalLines(input: {
-  inventoryAccountId: string | null;
-  inventoryFils: number;
+  inventory: Array<{ accountId: string; materialId: string; fils: number }>;
+  priceDifferenceAccountId?: string | null;
+  priceDifferenceFils?: number;
   vatAccountId: string | null;
   taxFils: number;
   billedNotReceivedAccountId: string | null;
@@ -246,7 +313,11 @@ export function receiptBillJournalLines(input: {
   partyName: string;
 }) {
   return [
-    ...(input.inventoryAccountId ? moneyLine(input.inventoryAccountId, input.inventoryFils, 0, input.memo, input.partyName) : []),
+    ...input.inventory.flatMap((row) => moneyLine(row.accountId, Math.max(0, row.fils), Math.max(0, -row.fils), input.memo, input.partyName)
+      .map((line) => ({ ...line, materialId: row.materialId }))),
+    ...(input.priceDifferenceAccountId
+      ? moneyLine(input.priceDifferenceAccountId, Math.max(0, input.priceDifferenceFils ?? 0), Math.max(0, -(input.priceDifferenceFils ?? 0)), input.memo, input.partyName)
+      : []),
     ...(input.vatAccountId ? moneyLine(input.vatAccountId, input.taxFils, 0, input.memo, input.partyName) : []),
     ...(input.billedNotReceivedAccountId ? moneyLine(input.billedNotReceivedAccountId, input.prepaidDebitFils, 0, input.memo, input.partyName) : []),
     ...(input.billedNotReceivedAccountId ? moneyLine(input.billedNotReceivedAccountId, 0, input.prepaidCreditFils, input.memo, input.partyName) : []),
@@ -300,7 +371,8 @@ async function postBillFromFigures(
 ): Promise<void> {
   const figures = input.figures;
   const hasMovement = figures.totalFils > 0
-    || figures.inventoryFils > 0
+    || figures.inventory.some((row) => row.fils !== 0)
+    || figures.priceDifferenceFils !== 0
     || figures.prepaidDebitFils > 0
     || figures.prepaidCreditFils > 0
     || figures.unbilledDebitFils > 0
@@ -311,8 +383,13 @@ async function postBillFromFigures(
   if (existing) throw new AccountingError('This receipt already has a vendor bill.');
 
   const ledger = await payableAccountForBill(tx, input.companyId, figures.supplierId);
-  const inventory = figures.inventoryFils > 0
-    ? await accountByKey(tx, input.companyId, 'inventory')
+  const stockAccounts = createStockAccounts(tx, input.companyId);
+  const inventory = [];
+  for (const row of figures.inventory) {
+    if (row.fils !== 0) inventory.push({ ...row, accountId: await stockAccounts.inventory(row.materialId) });
+  }
+  const priceDifference = figures.priceDifferenceFils !== 0
+    ? await accountByKey(tx, input.companyId, 'inventory_adjustment')
     : null;
   const taxAccount = figures.taxFils > 0
     ? await accountByKey(tx, input.companyId, 'vat')
@@ -326,8 +403,9 @@ async function postBillFromFigures(
   const memo = [input.receiptNumber, figures.invoiceNumber].filter(Boolean).join(' · ');
   const partyName = ledger.supplierName;
   const lines = receiptBillJournalLines({
-    inventoryAccountId: inventory?.id ?? null,
-    inventoryFils: figures.inventoryFils,
+    inventory,
+    priceDifferenceAccountId: priceDifference?.id ?? null,
+    priceDifferenceFils: figures.priceDifferenceFils,
     vatAccountId: taxAccount?.id ?? null,
     taxFils: figures.taxFils,
     billedNotReceivedAccountId: billedNotReceived?.id ?? null,
@@ -405,6 +483,12 @@ export async function voidReceiptVendorBill(
   input: { companyId: string; userId: string | null; receiptNumber: string },
 ): Promise<void> {
   await assertReceiptHasNoActivePayment(tx, input.companyId, input.receiptNumber);
+  await reverseStockEntry(tx, {
+    companyId: input.companyId,
+    userId: input.userId,
+    baseKey: supplierReturnKey(input.receiptNumber),
+    entryDate: dubaiToday(),
+  });
   const bill = await activeBill(tx, input.companyId, input.receiptNumber);
   if (bill) {
     const reversalId = await insertSavedReversalTx(tx, {
@@ -441,6 +525,112 @@ export async function voidReceiptVendorBill(
   }
 }
 
+function supplierReturnKey(receiptNumber: string): string {
+  return `supplier-return:${receiptNumber}`;
+}
+
+/** Goods already sent back cannot be re-priced: the correction would bill them again. */
+export async function assertReceiptNotReturned(tx: Tx, companyId: string, receiptNumber: string): Promise<void> {
+  if (await stockEntryStands(tx, companyId, supplierReturnKey(receiptNumber))) {
+    throw new AccountingError('Stock on this receipt was already adjusted and its bill reduced, so it cannot be corrected.', 409);
+  }
+}
+
+export type ReturnedReceiptLine = {
+  materialId: string;
+  /** Share of the received quantity that goes back, 0 to 1. */
+  share: number;
+  /** What that quantity is worth in stock. */
+  value: number;
+  meta: Prisma.JsonValue;
+};
+
+/** How a receipt adjustment splits: stock out, less owed to the supplier, and the balances an LPO left open. */
+export function supplierReturnFigures(
+  lines: ReturnedReceiptLine[],
+  bill: { subtotalFils: number; taxFils: number } | null,
+) {
+  let prepaid = 0;
+  let unbilled = 0;
+  let value = 0;
+  const byMaterial = new Map<string, number>();
+  for (const line of lines) {
+    const settled = parseReceiptLineMetadata(line.meta);
+    prepaid += (settled.prepaidCredit ?? 0) * line.share;
+    unbilled += (settled.unbilledCredit ?? 0) * line.share;
+    value += line.value;
+    byMaterial.set(line.materialId, (byMaterial.get(line.materialId) ?? 0) + line.value);
+  }
+  const valueFils = toFils(value);
+  const prepaidFils = Math.min(valueFils, toFils(prepaid));
+  const unbilledFils = Math.min(valueFils - prepaidFils, toFils(unbilled));
+  const billedFils = valueFils - prepaidFils - unbilledFils;
+  const subtotalFils = bill ? Math.min(billedFils, bill.subtotalFils) : 0;
+  const taxFils = bill && bill.subtotalFils > 0 ? Math.round((bill.taxFils * subtotalFils) / bill.subtotalFils) : 0;
+  return {
+    inventory: splitFils(valueFils, [...byMaterial].map(([materialId, amount]) => ({ materialId, amount })))
+      .map(({ materialId, fils }) => ({ materialId, fils })),
+    prepaidFils,
+    unbilledFils,
+    subtotalFils,
+    taxFils,
+    /** Stock value above what was billed, for example after rounding. */
+    leftoverFils: billedFils - subtotalFils,
+  };
+}
+
+/** Stock sent back on a receipt adjustment: takes it out of inventory and reduces the unpaid supplier bill. */
+export async function postReceiptReturn(
+  tx: Tx,
+  input: { companyId: string; userId: string | null; receiptNumber: string; lines: ReturnedReceiptLine[] },
+): Promise<void> {
+  const bill = await activeBill(tx, input.companyId, input.receiptNumber);
+  const settled = (await loadReceiptBatches(tx, input.companyId, input.receiptNumber))
+    .some((batch) => parseReceiptHeaderMetadata(batch.meta).settlementJournalEntryId);
+  if (!bill && !settled) return;
+  const billSubtotalFils = bill ? toFils(decimalToNumberOrZero(bill.subtotal)) : 0;
+  const billTaxFils = bill ? toFils(decimalToNumberOrZero(bill.taxAmount)) : 0;
+  const figures = supplierReturnFigures(input.lines, bill ? { subtotalFils: billSubtotalFils, taxFils: billTaxFils } : null);
+  const accounts = createStockAccounts(tx, input.companyId);
+  const supplier = bill
+    ? await tx.supplier.findFirst({ where: { id: bill.supplierId, companyId: input.companyId }, select: { name: true } })
+    : null;
+  const memo = `Receipt adjustment · ${input.receiptNumber}`;
+  const partyName = supplier?.name ?? '';
+  const lines = [
+    ...(bill ? moneyLine(bill.payableAccountId, figures.subtotalFils + figures.taxFils, 0, memo, partyName) : []),
+    ...(figures.prepaidFils > 0 ? moneyLine(await accounts.system('goods_billed_not_received'), figures.prepaidFils, 0, memo, partyName) : []),
+    ...(figures.unbilledFils > 0 ? moneyLine(await accounts.system('goods_received_not_billed'), figures.unbilledFils, 0, memo, partyName) : []),
+    ...(figures.leftoverFils > 0 ? moneyLine(await accounts.system('inventory_adjustment'), figures.leftoverFils, 0, memo, partyName) : []),
+    ...(figures.taxFils > 0 ? moneyLine(await accounts.system('vat'), 0, figures.taxFils, memo, partyName) : []),
+  ];
+  const stockLines = [];
+  for (const row of figures.inventory) {
+    for (const line of moneyLine(await accounts.inventory(row.materialId), Math.max(0, -row.fils), Math.max(0, row.fils), memo, partyName)) {
+      stockLines.push({ ...line, materialId: row.materialId });
+    }
+  }
+  if (stockLines.length === 0) return;
+  await insertSavedJournalTx(tx, {
+    companyId: input.companyId,
+    userId: input.userId,
+    entryDate: dubaiToday(),
+    idempotencyKey: await nextStockEntryKey(tx, input.companyId, supplierReturnKey(input.receiptNumber)),
+    lines: [...lines, ...stockLines],
+  });
+  if (!bill) return;
+  const subtotalFils = billSubtotalFils - figures.subtotalFils;
+  const taxFils = billTaxFils - figures.taxFils;
+  await tx.supplierBill.update({
+    where: { id: bill.id },
+    data: {
+      subtotal: filsToDecimalString(subtotalFils),
+      taxAmount: filsToDecimalString(taxFils),
+      total: filsToDecimalString(subtotalFils + taxFils),
+    },
+  });
+}
+
 export async function resyncUnpaidReceiptBill(
   tx: Tx,
   input: { companyId: string; userId: string | null; receiptNumber: string },
@@ -475,6 +665,8 @@ async function openFilsOf(tx: Tx, billId: string): Promise<{ totalFils: number; 
 }
 
 function cashFacts(account: {
+  name: string;
+  isPettyCash: boolean | null;
   isActive: boolean;
   systemKey: string | null;
   accountType: {
@@ -492,6 +684,7 @@ function cashFacts(account: {
     reportsOn: account.accountType.statementGroup.reportsOn,
     normalSide: account.accountType.statementGroup.normalSide,
     increaseSide: account.accountType.increaseSide,
+    pettyCash: isPettyCashAccount(account),
   };
 }
 
@@ -504,7 +697,7 @@ async function assertCashAccount(tx: Tx, companyId: string, accountId: string, p
     },
   });
   if (!account) throw new AccountingError('Choose the account the money leaves.');
-  const problem = cashAccountProblem(cashFacts(account), account.name);
+  const problem = cashAccountProblem(cashFacts(account), await loadAccountPathName(tx, companyId, account));
   if (problem) throw new AccountingError(problem);
   if (account.id === payableAccountId) throw new AccountingError('Choose a different account from the supplier ledger.');
   return account;
@@ -519,9 +712,14 @@ async function assertBankAccount(tx: Tx, companyId: string, accountId: string) {
     },
   });
   if (!account) throw new AccountingError('Choose a bank account.');
-  const problem = chequeBankProblem(cashFacts(account), account.name);
+  const problem = chequeBankProblem(cashFacts(account), await loadAccountPathName(tx, companyId, account));
   if (problem) throw new AccountingError(problem);
   return account;
+}
+
+async function isChequeBank(tx: Tx, companyId: string, accountId: string): Promise<boolean> {
+  const accounts = await listPaymentAccounts(tx, companyId);
+  return accounts.bankAccounts.some((account) => account.id === accountId);
 }
 
 export async function paySupplierBill(
@@ -530,7 +728,7 @@ export async function paySupplierBill(
     companyId: string;
     userId: string | null;
     receiptNumber: string;
-    method: 'CASH' | 'CHEQUE';
+    method: PaymentMethod;
     paymentDate: string;
     amount: string;
     cashAccountId?: string | null;
@@ -577,9 +775,13 @@ export async function paySupplierBill(
   let creditAccountId = '';
   if (input.method === 'CASH') {
     const cashId = input.cashAccountId?.trim() ?? '';
-    if (!cashId) throw new AccountingError('Choose the account the money leaves.');
+    if (!cashId) throw new AccountingError('Choose petty cash.');
     const cash = await assertCashAccount(tx, input.companyId, cashId, open.payableAccountId);
     creditAccountId = cash.id;
+  } else if (input.method === 'DEPOSIT') {
+    const bankId = input.bankAccountId?.trim() ?? '';
+    if (!bankId) throw new AccountingError('Choose a bank account.');
+    creditAccountId = (await assertBankAccount(tx, input.companyId, bankId)).id;
   } else {
     const bankId = input.bankAccountId?.trim() ?? '';
     const chequeNumber = input.chequeNumber?.trim() ?? '';
@@ -620,7 +822,7 @@ export async function paySupplierBill(
       paymentDate,
       amount: filsToDecimalString(amount.fils),
       method: input.method,
-      cashAccountId: input.method === 'CASH' ? creditAccountId : null,
+      cashAccountId: input.method === 'CHEQUE' ? null : creditAccountId,
     },
   });
   if (input.method === 'CHEQUE') {
@@ -642,7 +844,7 @@ export async function paySupplierBill(
     userId: input.userId,
     companyId: input.companyId,
     method: input.method,
-    accountId: input.method === 'CASH' ? creditAccountId : (input.bankAccountId?.trim() ?? ''),
+    accountId: input.method === 'CHEQUE' ? (input.bankAccountId?.trim() ?? '') : creditAccountId,
   });
   return { paymentId };
 }
@@ -669,7 +871,7 @@ export async function paySupplierBills(
     userId: string | null;
     receiptNumbers: string[];
     batchKey: string;
-    method: 'CASH' | 'CHEQUE';
+    method: PaymentMethod;
     paymentDate: string;
     cashAccountId?: string | null;
     bankAccountId?: string | null;
@@ -769,11 +971,15 @@ export async function paySupplierBills(
   let chequeDate: Date | null = null;
   if (input.method === 'CASH') {
     const cashId = input.cashAccountId?.trim() ?? '';
-    if (!cashId) throw new AccountingError('Choose the account the money leaves.');
+    if (!cashId) throw new AccountingError('Choose petty cash.');
     for (const row of opened) {
       const cash = await assertCashAccount(tx, input.companyId, cashId, row.payableAccountId);
       creditAccountId = cash.id;
     }
+  } else if (input.method === 'DEPOSIT') {
+    const bankId = input.bankAccountId?.trim() ?? '';
+    if (!bankId) throw new AccountingError('Choose a bank account.');
+    creditAccountId = (await assertBankAccount(tx, input.companyId, bankId)).id;
   } else {
     bankAccountId = input.bankAccountId?.trim() ?? '';
     chequeNumber = input.chequeNumber?.trim() ?? '';
@@ -818,7 +1024,7 @@ export async function paySupplierBills(
         paymentDate,
         amount: filsToDecimalString(row.openFils),
         method: input.method,
-        cashAccountId: input.method === 'CASH' ? creditAccountId : null,
+        cashAccountId: input.method === 'CHEQUE' ? null : creditAccountId,
         batchKey,
       },
     });
@@ -842,7 +1048,7 @@ export async function paySupplierBills(
     userId: input.userId,
     companyId: input.companyId,
     method: input.method,
-    accountId: input.method === 'CASH' ? creditAccountId : bankAccountId,
+    accountId: input.method === 'CHEQUE' ? bankAccountId : creditAccountId,
   });
 }
 
@@ -898,7 +1104,7 @@ export async function closeSupplierChequeBatch(
     chequeStatus: cheque.status,
     liveSliceCount: live.length,
   });
-  if (decision === 'refuse') throw new AccountingError('A cleared cheque cannot be voided here.');
+  if (decision === 'refuse') throw new AccountingError('This cheque is cleared. Undo the clear on the Cheques page first.');
   if (decision === 'single') return true;
   const billIds = [...new Set(slices.map((slice) => slice.billId))].sort();
   for (const billId of billIds) {
@@ -951,7 +1157,7 @@ export async function voidSupplierPayment(
   }
   if (payment.voidedAt) throw new AccountingError('This payment is already void.');
   if (payment.cheque?.status === 'CLEARED') {
-    throw new AccountingError('A cleared cheque cannot be voided here.');
+    throw new AccountingError('This cheque is cleared. Undo the clear on the Cheques page first.');
   }
   const reversalId = await insertSavedReversalTx(tx, {
     companyId: input.companyId,
@@ -972,13 +1178,17 @@ export async function voidSupplierPayment(
   }
 }
 
+/**
+ * The money leaves the bank the cheque was written on. Another bank is taken only when that account
+ * can no longer be posted to, for example after subaccounts were added under it.
+ */
 export async function clearSupplierCheque(
   tx: Tx,
-  input: { companyId: string; userId: string | null; chequeId: string; clearedOn: string },
+  input: { companyId: string; userId: string | null; chequeId: string; clearedOn: string; bankAccountId?: string | null },
 ): Promise<void> {
   const cheque = await tx.supplierCheque.findFirst({
     where: { id: input.chequeId, companyId: input.companyId },
-    include: { payment: { include: { bill: true } }, bankAccount: true },
+    include: { payment: { include: { bill: true } } },
   });
   if (!cheque) throw new AccountingError('Cheque not found.', 404);
   await tx.$queryRaw`SELECT id FROM "SupplierCheque" WHERE id = ${cheque.id} AND "companyId" = ${input.companyId} FOR UPDATE`;
@@ -988,7 +1198,10 @@ export async function clearSupplierCheque(
   });
   if (current?.status !== 'PENDING') throw new AccountingError('Only a pending cheque can be marked cleared.');
   const clearedOn = parseIsoDate(input.clearedOn);
-  if (clearedOn < cheque.chequeDate) throw new AccountingError('The statement date cannot be before the cheque date.');
+  assertSettlementDate('CLEAR', input.clearedOn, cheque.chequeDate, cheque.payment.paymentDate);
+  const issueBankUsable = await isChequeBank(tx, input.companyId, cheque.bankAccountId);
+  const bankAccountId = issueBankUsable ? cheque.bankAccountId : (input.bankAccountId?.trim() || cheque.bankAccountId);
+  await assertBankAccount(tx, input.companyId, bankAccountId);
   await ensureAccountingDefaults(tx, input.companyId);
   const clearing = await accountByKey(tx, input.companyId, 'cheques_payable');
   const documentNumber = await supplierChequeDocuments(tx, input.companyId, cheque.payment.batchKey, cheque.payment.bill.receiptNumber);
@@ -997,15 +1210,42 @@ export async function clearSupplierCheque(
     companyId: input.companyId,
     userId: input.userId,
     entryDate: clearedOn,
-    idempotencyKey: `supplier-cheque-clear:${cheque.id}`,
+    idempotencyKey: await nextChequeClearKey(tx, input.companyId, `supplier-cheque-clear:${cheque.id}`),
     lines: [
       { accountId: clearing.id, debit: filsToDecimalString(toFils(decimalToNumberOrZero(cheque.amount))), credit: '', memo },
-      { accountId: cheque.bankAccountId, debit: '', credit: filsToDecimalString(toFils(decimalToNumberOrZero(cheque.amount))), memo },
+      { accountId: bankAccountId, debit: '', credit: filsToDecimalString(toFils(decimalToNumberOrZero(cheque.amount))), memo },
     ],
   });
   await tx.supplierCheque.update({
     where: { id: cheque.id },
-    data: { status: 'CLEARED', clearedOn, clearJournalEntryId: journalId },
+    data: { status: 'CLEARED', clearedOn, clearJournalEntryId: journalId, bankAccountId },
+  });
+}
+
+/** Puts a cheque cleared by mistake back to pending. It keeps the bank it was written on. */
+export async function undoSupplierChequeClear(
+  tx: Tx,
+  input: { companyId: string; userId: string | null; chequeId: string },
+): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM "SupplierCheque" WHERE id = ${input.chequeId} AND "companyId" = ${input.companyId} FOR UPDATE`;
+  const cheque = await tx.supplierCheque.findFirst({
+    where: { id: input.chequeId, companyId: input.companyId },
+    select: { id: true, status: true, clearedOn: true, clearJournalEntryId: true },
+  });
+  if (!cheque) throw new AccountingError('Cheque not found.', 404);
+  if (cheque.status !== 'CLEARED' || !cheque.clearedOn || !cheque.clearJournalEntryId) {
+    throw new AccountingError('Only a cleared cheque can be put back to pending.');
+  }
+  await reverseChequeClear(tx, {
+    companyId: input.companyId,
+    userId: input.userId,
+    clearJournalEntryId: cheque.clearJournalEntryId,
+    clearedOn: cheque.clearedOn,
+    keyPrefix: 'supplier-cheque-clear-undo',
+  });
+  await tx.supplierCheque.update({
+    where: { id: cheque.id },
+    data: { status: 'PENDING', clearedOn: null, clearJournalEntryId: null },
   });
 }
 
@@ -1035,7 +1275,7 @@ export async function bounceSupplierCheque(
   if (current?.status !== 'PENDING') throw new AccountingError('Only a pending cheque can be marked bounced.');
   if (cheque.payment.batchKey) {
     const bouncedOn = parseIsoDate(input.bouncedOn);
-    if (bouncedOn < cheque.chequeDate) throw new AccountingError('The date cannot be before the cheque date.');
+    assertSettlementDate('BOUNCE', input.bouncedOn, cheque.chequeDate, cheque.payment.paymentDate);
     await closeSupplierChequeBatch(tx, {
       companyId: input.companyId,
       userId: input.userId,
@@ -1047,7 +1287,7 @@ export async function bounceSupplierCheque(
   }
   if (cheque.payment.voidedAt) throw new AccountingError('This payment is already void.');
   const bouncedOn = parseIsoDate(input.bouncedOn);
-  if (bouncedOn < cheque.chequeDate) throw new AccountingError('The date cannot be before the cheque date.');
+  assertSettlementDate('BOUNCE', input.bouncedOn, cheque.chequeDate, cheque.payment.paymentDate);
   const reversalId = await insertSavedReversalTx(tx, {
     companyId: input.companyId,
     userId: input.userId,
@@ -1082,7 +1322,7 @@ export type PayBillPreview = {
     id: string;
     date: string;
     amountFils: number;
-    method: 'CASH' | 'CHEQUE';
+    method: PaymentMethod;
     voided: boolean;
     cheque: { id: string; number: string; status: string; bankName: string } | null;
     batchCheque: boolean;
@@ -1096,7 +1336,7 @@ async function paymentViews(
     id: string;
     paymentDate: Date;
     amount: Prisma.Decimal;
-    method: 'CASH' | 'CHEQUE';
+    method: PaymentMethod;
     voidedAt: Date | null;
     batchKey: string | null;
     cheque: { id: string; chequeNumber: string; status: string; bankAccount: { name: string } } | null;
@@ -1212,6 +1452,7 @@ export async function listUnpaidReceipts(db: Reader, companyId: string, query: s
   const batches = await db.stockBatch.findMany({
     where: { companyId, receiptNumber: { not: null } },
     select: {
+      materialId: true,
       receiptNumber: true,
       supplierId: true,
       supplier: true,
@@ -1307,24 +1548,32 @@ export async function listUnpaidReceipts(db: Reader, companyId: string, query: s
   return rows;
 }
 
+/** Petty cash for the Cash method, and the bank accounts for Deposit and Cheque. */
 export async function listPaymentAccounts(db: Reader, companyId: string) {
   const accounts = await db.ledgerAccount.findMany({
-    where: { companyId, isActive: true },
+    where: { companyId },
     include: {
       accountType: { include: { statementGroup: true } },
       _count: { select: { children: true } },
     },
     orderBy: { name: 'asc' },
   });
-  const leaves = accounts.filter((account) => account._count.children === 0);
+  const leaves = accounts.filter((account) => account.isActive && account._count.children === 0);
   return {
     cashAccounts: leaves
       .filter((account) => cashAccountProblem(cashFacts(account), account.name) == null)
-      .map((account) => ({ id: account.id, label: account.name, searchText: account.name })),
+      .map((account) => paymentAccountOption(account, accounts))
+      .sort(byLabel),
     bankAccounts: leaves
       .filter((account) => chequeBankProblem(cashFacts(account), account.name) == null)
-      .map((account) => ({ id: account.id, label: account.name, searchText: account.name })),
+      .map((account) => paymentAccountOption(account, accounts))
+      .sort(byLabel),
   };
+}
+
+/** The supplier's invoice number, or our receipt number when the bill has none. */
+function billInvoiceNumber(bill: { receiptNumber: string; supplierInvoiceNumber: string | null }): string {
+  return bill.supplierInvoiceNumber?.trim() || bill.receiptNumber;
 }
 
 export async function listCheques(db: Reader, companyId: string) {
@@ -1336,18 +1585,19 @@ export async function listCheques(db: Reader, companyId: string) {
     },
     orderBy: [{ chequeDate: 'desc' }, { createdAt: 'desc' }],
   });
+  const paths = await loadAccountPathNames(db, companyId);
   const keys = [...new Set(rows.flatMap((row) => (row.payment.batchKey ? [row.payment.batchKey] : [])))];
   const labels = new Map<string, string>();
   if (keys.length > 0) {
     const slices = await db.supplierPayment.findMany({
       where: { companyId, batchKey: { in: keys } },
-      select: { batchKey: true, bill: { select: { receiptNumber: true } } },
+      select: { batchKey: true, bill: { select: { receiptNumber: true, supplierInvoiceNumber: true } } },
     });
     const grouped = new Map<string, string[]>();
     for (const slice of slices) {
       if (!slice.batchKey) continue;
       const list = grouped.get(slice.batchKey) ?? [];
-      list.push(slice.bill.receiptNumber);
+      list.push(billInvoiceNumber(slice.bill));
       grouped.set(slice.batchKey, list);
     }
     for (const [key, numbers] of grouped) labels.set(key, chequeDocumentLabel(numbers));
@@ -1360,11 +1610,9 @@ export async function listCheques(db: Reader, companyId: string) {
     issuedAt: row.payment.createdAt.toISOString(),
     chequeNumber: row.chequeNumber,
     supplierName: row.payment.bill.supplier.name,
-    receiptNumber: row.payment.batchKey
-      ? (labels.get(row.payment.batchKey) ?? row.payment.bill.receiptNumber)
-      : row.payment.bill.receiptNumber,
+    invoiceNumber: (row.payment.batchKey && labels.get(row.payment.batchKey)) || billInvoiceNumber(row.payment.bill),
     bankAccountId: row.bankAccountId,
-    bankName: row.bankAccount.name,
+    bankName: paths.get(row.bankAccountId) ?? row.bankAccount.name,
     amountFils: toFils(decimalToNumberOrZero(row.amount)),
     status: row.status,
     clearedOn: row.clearedOn ? dateKey(row.clearedOn) : null,

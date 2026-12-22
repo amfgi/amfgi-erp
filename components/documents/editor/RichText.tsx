@@ -154,6 +154,45 @@ export function RichText({
     onChange?.(html);
   }
 
+  /**
+   * Tab and Shift+Tab work as in Word: in a table they move to the next or previous cell; in a list or at the
+   * start of a line they indent or outdent the paragraph; inside a line Tab puts in a tab's worth of space.
+   */
+  function indentWithTab(back: boolean) {
+    const field = ref.current;
+    if (!field || !selectionInside(field)) return false;
+    const selection = window.getSelection();
+    const anchor = selection?.anchorNode ?? null;
+    const element = anchor instanceof Element ? anchor : anchor?.parentElement ?? null;
+    if (!selection || !element) return false;
+    const cell = element.closest('td, th');
+    if (cell instanceof HTMLElement && field.contains(cell)) {
+      const cells = [...(cell.closest('table')?.querySelectorAll<HTMLElement>('td, th') ?? [])];
+      const target = cells[cells.indexOf(cell) + (back ? -1 : 1)];
+      if (target) {
+        const range = window.document.createRange();
+        range.selectNodeContents(target);
+        range.collapse(true);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      return true;
+    }
+    const block = element.closest('li, p, h1, h2, h3, blockquote, div');
+    const line = block instanceof HTMLElement && field.contains(block) ? block : field;
+    const before = window.document.createRange();
+    before.selectNodeContents(line);
+    if (selection.rangeCount) before.setEnd(selection.getRangeAt(0).startContainer, selection.getRangeAt(0).startOffset);
+    const atLineStart = selection.isCollapsed && before.toString() === '';
+    const inList = Boolean(element.closest('li')) && field.contains(element.closest('li'));
+    window.document.execCommand('styleWithCSS', false, 'true');
+    if (back) window.document.execCommand('outdent');
+    else if (inList || atLineStart || !selection.isCollapsed) window.document.execCommand('indent');
+    else window.document.execCommand('insertText', false, '\u00a0\u00a0\u00a0\u00a0');
+    commitField();
+    return true;
+  }
+
   function insertPastedHtml(html: string) {
     const field = ref.current;
     if (!field) return;
@@ -230,6 +269,10 @@ export function RichText({
         if (readOnly || event.altKey || event.nativeEvent.isComposing) return;
         if ((event.ctrlKey || event.metaKey) && (event.key === 'z' || event.key === 'Z' || event.key === 'y' || event.key === 'Y')) {
           event.preventDefault();
+        }
+        if (event.key === 'Tab' && !event.ctrlKey && !event.metaKey) {
+          if (indentWithTab(event.shiftKey)) event.preventDefault();
+          return;
         }
         if (event.key !== 'Backspace' && event.key !== 'Delete') return;
         const node = ref.current;

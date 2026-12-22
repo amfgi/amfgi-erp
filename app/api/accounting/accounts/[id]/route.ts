@@ -21,6 +21,7 @@ export async function PATCH(req: Request, context: RouteContext) {
       description: body.description ? String(body.description) : null,
       note: body.note ? String(body.note) : null,
       isActive: typeof body.isActive === 'boolean' ? body.isActive : undefined,
+      isPettyCash: typeof body.isPettyCash === 'boolean' ? body.isPettyCash : undefined,
       applyToChildren: body.applyToChildren === true,
     });
     return successResponse(updated);

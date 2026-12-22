@@ -61,6 +61,7 @@ export async function POST(req: Request) {
   try {
     const result = await runMaterialBulkImport(prisma, {
       companyId,
+      userId: session.user.id ?? null,
       newRows,
       updateRows,
     });

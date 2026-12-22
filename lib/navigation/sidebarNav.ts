@@ -335,6 +335,8 @@ export const SIDEBAR_NAV_ENTRIES: SidebarNavEntry[] = [
 			{ href: '/accounting/trial-balance', label: 'Trial balance', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
 			{ href: '/accounting/pay-bill', label: 'Pay bill', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
 			{ href: '/accounting/cheques', label: 'Cheques', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
+			{ href: '/accounting/deposit', label: 'Deposit', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
+			{ href: '/accounting/inventory', label: 'Inventory check', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
 			{ href: '/accounting/reports', label: 'Reports', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
 			{ href: '/accounting/vat', label: 'VAT', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
 		],

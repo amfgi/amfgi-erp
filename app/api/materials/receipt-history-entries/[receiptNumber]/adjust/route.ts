@@ -1,5 +1,5 @@
 import { auth } from '@/auth';
-import { assertReceiptHasNoActivePayment } from '@/lib/accounting/supplierPayables';
+import { assertReceiptHasNoActivePayment, postReceiptReturn, type ReturnedReceiptLine } from '@/lib/accounting/supplierPayables';
 import { prisma } from '@/lib/db/prisma';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
@@ -97,6 +97,7 @@ export async function POST(
         throw new Error('No remaining stock is available to adjust on this receipt');
       }
 
+      const returned: ReturnedReceiptLine[] = [];
       for (const batch of batches) {
         const reversalQuantity = decimalToNumberOrZero(batch.quantityAvailable);
         await tx.stockBatch.update({
@@ -141,6 +142,13 @@ export async function POST(
         });
 
         const unitCost = decimalToNumberOrZero(batch.unitCost);
+        const received = decimalToNumberOrZero(batch.quantityReceived);
+        returned.push({
+          materialId: batch.materialId,
+          share: received > 0 ? Math.min(1, reversalQuantity / received) : 0,
+          value: unitCost * reversalQuantity,
+          meta: batch.meta,
+        });
         const reversal = await tx.transaction.create({
           data: {
             companyId,
@@ -166,6 +174,13 @@ export async function POST(
           },
         ]);
       }
+
+      await postReceiptReturn(tx, {
+        companyId,
+        userId: session.user.id ?? null,
+        receiptNumber,
+        lines: returned,
+      });
 
       await upsertStockExceptionApproval(tx, {
         companyId,

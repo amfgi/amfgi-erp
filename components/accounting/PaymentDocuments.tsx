@@ -28,9 +28,12 @@ type Props = {
   canManage: boolean;
   onDialogChange?: (open: boolean) => void;
   className?: string;
+  /** Heading and line under it. Defaults to Documents. */
+  title?: string;
+  description?: string;
 };
 
-export default function PaymentDocuments({ kind, targetKey, canManage, onDialogChange, className }: Props) {
+export default function PaymentDocuments({ kind, targetKey, canManage, onDialogChange, className, title = 'Documents', description = 'Files saved for this record. Open it again later to view or download them.' }: Props) {
   const [files, setFiles] = useState<DocumentRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -127,8 +130,8 @@ export default function PaymentDocuments({ kind, targetKey, canManage, onDialogC
     <section className={cn('flex flex-col gap-2 border-t border-border pt-3', className)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="text-sm font-medium text-foreground">Documents</h3>
-          <p className="text-xs text-muted-foreground">Files saved for this record. Open it again later to view or download them.</p>
+          <h3 className="text-sm font-medium text-foreground">{title}</h3>
+          <p className="text-xs text-muted-foreground">{description}</p>
         </div>
         {canManage ? (
           <Button type="button" variant="outline" onClick={() => setUploadOpen(true)}>Upload files</Button>

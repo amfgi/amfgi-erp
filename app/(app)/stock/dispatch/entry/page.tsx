@@ -465,6 +465,24 @@ export default function DispatchMaterialsPage() {
     [budgetWarning, budgetWarningScopeKey, budgetWarningValidatedForKey]
   );
 
+  /** What invoices already took out of stock for this job. The same item dispatched again would leave stock twice. */
+  const [invoiceTaken, setInvoiceTaken] = useState<Array<{ materialId: string; materialName: string; unit: string; quantity: number; invoiceNumber: string }>>([]);
+  useEffect(() => {
+    setInvoiceTaken([]);
+    if (!selectedJob) return;
+    let cancelled = false;
+    fetch(`/api/jobs/${encodeURIComponent(selectedJob)}/invoice-stock`)
+      .then((response) => response.json())
+      .then((body) => {
+        if (!cancelled && body?.success && Array.isArray(body.data)) setInvoiceTaken(body.data);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedJob]);
+  const invoiceTakenLines = invoiceTaken.filter((row) => lines.some((line) => line.materialId === row.materialId));
+
   const overrideSignals = useMemo(() => {
     let negativeStockLineCount = 0;
     for (const line of lines) {
@@ -869,6 +887,18 @@ export default function DispatchMaterialsPage() {
           <p className="text-sm text-foreground">
             ⚠️ <strong>Entry found</strong> for this job on {date}. Data has been loaded for editing. Saving will update the existing entry.
           </p>
+        </div>
+      )}
+
+      {invoiceTakenLines.length > 0 && (
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4">
+          <p className="text-sm font-medium text-foreground">Already taken out of stock by an invoice for this job</p>
+          <ul className="mt-1 text-sm text-foreground">
+            {invoiceTakenLines.map((row, index) => (
+              <li key={`${row.materialId}-${index}`}>{row.materialName}: {row.quantity} {row.unit}, invoice {row.invoiceNumber}</li>
+            ))}
+          </ul>
+          <p className="mt-1 text-xs text-muted-foreground">Dispatch it here only if more is going out.</p>
         </div>
       )}
 

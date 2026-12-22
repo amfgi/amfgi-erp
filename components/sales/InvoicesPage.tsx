@@ -30,7 +30,7 @@ const COPY = {
   },
   invoice: {
     title: 'Invoices',
-    description: 'Drafts can be changed. Posting an invoice records it in the accounts and locks it.',
+    description: 'Drafts can be changed. Posting an invoice records it in the accounts. After that it can be corrected until it has a payment.',
     button: 'New invoice',
     loading: 'Loading invoices…',
     column: 'Invoice',

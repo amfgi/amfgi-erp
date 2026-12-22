@@ -17,6 +17,34 @@ export function isSystemJournal(entry: Pick<JournalEditabilityEntry, 'idempotenc
   return Boolean(entry.idempotencyKey && entry.idempotencyKey.includes(':'));
 }
 
+/** The part of the key before the colon, and the document it stands for. The first matching prefix wins. */
+const SYSTEM_SOURCES: Array<[prefix: string, label: string]> = [
+  ['sales-invoice-receipt', 'customer payment'],
+  ['sales-invoice', 'sales invoice'],
+  ['supplier-payment', 'supplier payment'],
+  ['supplier-cheque', 'supplier cheque'],
+  ['supplier-receipt', 'goods receipt'],
+  ['supplier-bill', 'supplier bill'],
+  ['customer-cheque', 'customer cheque'],
+  ['petty-cash-deposit', 'petty cash deposit'],
+  ['dispatch-cogs', 'dispatch'],
+  ['opening-stock', 'opening stock'],
+  ['material-opening', 'material opening stock'],
+  ['material-import-opening', 'material opening stock'],
+  ['material-removed', 'deleted material'],
+  ['material-inventory-move', 'inventory account change'],
+  ['stock-adjustment', 'stock adjustment'],
+  ['production-stock', 'production'],
+  ['supplier-return', 'receipt adjustment'],
+];
+
+/** What posted a system entry, such as "supplier bill". Null for a manual journal. */
+export function systemJournalSource(entry: Pick<JournalEditabilityEntry, 'idempotencyKey'>): string | null {
+  if (!isSystemJournal(entry)) return null;
+  const key = entry.idempotencyKey ?? '';
+  return SYSTEM_SOURCES.find(([prefix]) => key.startsWith(prefix))?.[1] ?? 'another document';
+}
+
 /** Null when the entry can be edited, otherwise the reason it cannot. */
 export function journalEditBlockReason(entry: JournalEditabilityEntry): string | null {
   if (entry.status === 'DRAFT') return null;

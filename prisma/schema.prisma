@@ -151,8 +151,11 @@ model Company {
   customerCheques           CustomerCheque[]
   salesInvoices             SalesInvoice[]
   salesInvoiceReceipts      SalesInvoiceReceipt[]
+  pettyCashDeposits         PettyCashDeposit[]
   salesInvoiceLines         SalesInvoiceLine[]
   salesInvoiceDeductions    SalesInvoiceDeduction[]
+  salesInvoiceJobs          SalesInvoiceJob[]
+  salesSectionData          SalesSectionData[]
   salesInvoiceCounter       SalesInvoiceCounter?
 }
 
@@ -573,11 +576,14 @@ model Material {
   isActive                 Boolean                  @default(true)
   incomeAccountId          String?
   cogsAccountId            String?
+  /// The asset account this material's stock sits in. Empty means Inventory.
+  inventoryAccountId       String?
   createdAt                DateTime                 @default(now())
   updatedAt                DateTime                 @updatedAt
   company                  Company                  @relation(fields: [companyId], references: [id], onDelete: Cascade)
   incomeAccount            LedgerAccount?           @relation("MaterialIncomeAccount", fields: [incomeAccountId], references: [id], onDelete: SetNull)
   cogsAccount              LedgerAccount?           @relation("MaterialCogsAccount", fields: [cogsAccountId], references: [id], onDelete: SetNull)
+  inventoryAccount         LedgerAccount?           @relation("MaterialInventoryAccount", fields: [inventoryAccountId], references: [id], onDelete: SetNull)
   categoryRef              Category?                @relation(fields: [companyId, categoryId], references: [companyId, id], onDelete: Restrict)
   stockBatches             StockBatch[]
   transactions             Transaction[]
@@ -591,6 +597,8 @@ model Material {
   factoryProductionLines   FactoryProductionLine[]
   deliveryNoteMaterialLines  DeliveryNoteMaterialLine[]
   localPurchaseOrderLines    LocalPurchaseOrderLine[]
+  journalLines               JournalLine[]
+  salesInvoiceLines          SalesInvoiceLine[]
 
   @@unique([companyId, id])
   @@unique([companyId, name])
@@ -599,6 +607,7 @@ model Material {
   @@index([companyId, warehouseId])
   @@index([incomeAccountId])
   @@index([cogsAccountId])
+  @@index([inventoryAccountId])
 }
 
 model MaterialAssemblyComponent {
@@ -917,6 +926,7 @@ model Job {
   referenceDeliveryNotes   DeliveryNote[] @relation("DeliveryNoteReferenceJob")
   salesQueries             SalesQuery[]
   salesInvoices            SalesInvoice[]
+  salesInvoiceJobs         SalesInvoiceJob[]
 
   @@unique([companyId, id])
   @@unique([companyId, jobNumber])
@@ -1145,6 +1155,7 @@ model Customer {
   jobs                  Job[]
   salesQueries          SalesQuery[]
   salesInvoices         SalesInvoice[]
+  salesSectionData      SalesSectionData[]
   receivableLedgers     LedgerAccount[]
   receivableAccount     LedgerAccount?    @relation("CustomerReceivableAccount", fields: [receivableAccountId], references: [id], onDelete: Restrict)
 
@@ -1288,7 +1299,7 @@ model SalesInvoice {
   invoiceDate           DateTime           @db.Date
   includeVat            Boolean?
   notes                 String?            @db.Text
-  /// Optional job and LPO shown on the proforma sheet.
+  /// Optional job and LPO shown on the proforma sheet. With several jobs this is the first; all are in SalesInvoiceJob.
   jobId                 String?
   lpoNumber             String?            @db.VarChar(100)
   /// A4 sheet layout from the proforma editor (same idea as SalesQuery.quotationDocument).
@@ -1320,6 +1331,8 @@ model SalesInvoice {
   proformaInvoices  SalesInvoice[]    @relation("ProformaInvoices")
   lines             SalesInvoiceLine[]
   deductions        SalesInvoiceDeduction[]
+  jobs              SalesInvoiceJob[]
+  sectionData       SalesSectionData[]
   customerCheques   CustomerCheque[]
   receipts          SalesInvoiceReceipt[]
   receivableAccount LedgerAccount?    @relation("InvoiceReceivable", fields: [receivableAccountId], references: [id], onDelete: Restrict)
@@ -1357,11 +1370,65 @@ model SalesInvoiceLine {
   percent        Decimal  @default(100) @db.Decimal(7, 3)
   lineTotal      Decimal  @db.Decimal(18, 2)
   sortOrder      Int      @default(0)
+  /// The material picked for this line. Empty for a typed line, which never touches stock.
+  materialId     String?
+  /// Posting the invoice takes this line out of stock.
+  takeStock      Boolean  @default(false)
+
+  company  Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invoice  SalesInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  material Material?    @relation(fields: [materialId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, invoiceId, sortOrder])
+  @@index([materialId])
+}
+
+/// The jobs (W.O) on a proforma or invoice, in the order they were added. The first is also SalesInvoice.jobId.
+model SalesInvoiceJob {
+  companyId String
+  invoiceId String
+  jobId     String
+  sortOrder Int    @default(0)
 
   company Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
   invoice SalesInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  job     Job          @relation(fields: [companyId, jobId], references: [companyId, id], onDelete: Restrict)
 
-  @@index([companyId, invoiceId, sortOrder])
+  @@id([invoiceId, jobId])
+  @@index([companyId, jobId])
+}
+
+/// What a custom section said on a proforma or invoice, kept when its saved section has "Store data" on,
+/// so it can be searched later per customer and job (for example a building's name or number).
+/// Rebuilt from the sheet each time the document is saved; deleting the document deletes its rows.
+model SalesSectionData {
+  id          String       @id @default(cuid())
+  companyId   String
+  invoiceId   String
+  customerId  String
+  /// The saved section it came from. Not a foreign key: the data stays when the saved section is deleted.
+  savedId     String
+  /// The saved section's name when the document was saved.
+  sectionName String       @db.VarChar(80)
+  /// 'info' (info table) or 'bottom' (below the totals).
+  place       String       @db.VarChar(10)
+  title       String       @db.Text
+  /// The section's text without formatting, one line per line.
+  text        String       @db.Text
+  /// Label and value pairs read from the text: [{ label, value }] in order.
+  fields      Json
+  /// The same pairs keyed by the lowercased label, for queries such as values->>'building'.
+  values      Json
+  createdAt   DateTime     @default(now())
+
+  company  Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invoice  SalesInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  customer Customer     @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict)
+
+  @@index([companyId, customerId])
+  @@index([companyId, savedId])
+  @@index([invoiceId])
+  @@index([values(ops: JsonbPathOps)], type: Gin)
 }
 
 /// "Payment received" rows under a proforma or invoice total. Typed by the user or filled from receipts.
@@ -3119,6 +3186,8 @@ model LedgerAccount {
   description   String?
   note          String?  @db.Text
   isActive      Boolean  @default(true)
+  /// Marks a bank-type account as petty cash. Null means it was never marked, so its name decides.
+  isPettyCash   Boolean?
   systemKey     String?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
@@ -3139,8 +3208,11 @@ model LedgerAccount {
   invoiceReceiptCash SalesInvoiceReceipt[] @relation("InvoiceReceiptCash")
   chequeBanks          SupplierCheque[]  @relation("SupplierChequeBank")
   customerChequeBanks  CustomerCheque[]  @relation("CustomerChequeBank")
+  pettyCashDepositsOut PettyCashDeposit[] @relation("PettyCashDepositFrom")
+  pettyCashDepositsIn  PettyCashDeposit[] @relation("PettyCashDepositTo")
   incomeMaterials Material[] @relation("MaterialIncomeAccount")
   cogsMaterials   Material[] @relation("MaterialCogsAccount")
+  inventoryMaterials Material[] @relation("MaterialInventoryAccount")
 
   @@unique([companyId, supplierId])
   @@unique([companyId, customerId])
@@ -3188,6 +3260,8 @@ model JournalEntry {
   customerChequeBounces CustomerCheque[]  @relation("CustomerChequeBounceJournal")
   salesInvoiceReceipts SalesInvoiceReceipt[] @relation("SalesInvoiceReceiptJournal")
   salesInvoiceReceiptVoids SalesInvoiceReceipt[] @relation("SalesInvoiceReceiptVoid")
+  pettyCashDeposit         PettyCashDeposit?     @relation("PettyCashDepositJournal")
+  pettyCashDepositCancels  PettyCashDeposit[]    @relation("PettyCashDepositCancelJournal")
 
   @@unique([companyId, entryNumber])
   @@unique([companyId, idempotencyKey])
@@ -3208,13 +3282,17 @@ model JournalLine {
   vatItem        String?
   billable       Boolean @default(false)
   jobLabel       String?
+  /// Set only on a stock line, so a reversal goes to the account the material uses now.
+  materialId     String?
 
   company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
   journalEntry JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
   account      LedgerAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  material     Material?    @relation(fields: [materialId], references: [id], onDelete: SetNull)
 
   @@index([companyId, accountId])
   @@index([journalEntryId, sortOrder])
+  @@index([materialId])
 }
 
 model JournalTemplate {
@@ -3245,6 +3323,7 @@ model JournalAttachment {
 enum SupplierPaymentMethod {
   CASH
   CHEQUE
+  DEPOSIT
 }
 
 enum SupplierChequeStatus {
@@ -3264,6 +3343,7 @@ enum CustomerChequeStatus {
 enum SalesInvoiceReceiptMethod {
   CASH
   CHEQUE
+  DEPOSIT
 }
 
 model SupplierBill {
@@ -3351,7 +3431,8 @@ model CustomerCheque {
   invoiceId            String
   receiptId            String?               @unique
   chequeNumber         String
-  bankAccountId        String
+  /// Bank the cheque was deposited to. Set when it is cleared; null while pending.
+  bankAccountId        String?
   chequeDate           DateTime              @db.Date
   amount               Decimal               @db.Decimal(18, 2)
   status               CustomerChequeStatus  @default(PENDING)
@@ -3364,7 +3445,7 @@ model CustomerCheque {
   company       Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
   invoice       SalesInvoice  @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
   receipt       SalesInvoiceReceipt? @relation(fields: [receiptId], references: [id], onDelete: Restrict)
-  bankAccount   LedgerAccount @relation("CustomerChequeBank", fields: [bankAccountId], references: [id], onDelete: Restrict)
+  bankAccount   LedgerAccount? @relation("CustomerChequeBank", fields: [bankAccountId], references: [id], onDelete: Restrict)
   clearJournal  JournalEntry? @relation("CustomerChequeClearJournal", fields: [clearJournalEntryId], references: [id], onDelete: Restrict)
   bounceJournal JournalEntry? @relation("CustomerChequeBounceJournal", fields: [bounceJournalEntryId], references: [id], onDelete: Restrict)
 
@@ -3395,8 +3476,36 @@ model SalesInvoiceReceipt {
   journalEntry JournalEntry   @relation("SalesInvoiceReceiptJournal", fields: [journalEntryId], references: [id], onDelete: Restrict)
   voidJournal  JournalEntry?  @relation("SalesInvoiceReceiptVoid", fields: [voidJournalEntryId], references: [id], onDelete: Restrict)
   cheque       CustomerCheque?
+  deposits     PettyCashDeposit[]
 
   @@index([companyId, invoiceId])
   @@index([companyId, batchKey])
   @@index([voidJournalEntryId])
+}
+
+/// Petty cash from one invoice receipt taken to a bank. A partial unique index in the migration
+/// allows one deposit per receipt that is not cancelled.
+model PettyCashDeposit {
+  id                   String    @id @default(cuid())
+  companyId            String
+  receiptId            String
+  cashAccountId        String
+  bankAccountId        String
+  journalEntryId       String    @unique
+  depositDate          DateTime  @db.Date
+  amount               Decimal   @db.Decimal(18, 2)
+  cancelledAt          DateTime?
+  cancelJournalEntryId String?
+  createdAt            DateTime  @default(now())
+
+  company       Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  receipt       SalesInvoiceReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+  cashAccount   LedgerAccount       @relation("PettyCashDepositFrom", fields: [cashAccountId], references: [id], onDelete: Restrict)
+  bankAccount   LedgerAccount       @relation("PettyCashDepositTo", fields: [bankAccountId], references: [id], onDelete: Restrict)
+  journalEntry  JournalEntry        @relation("PettyCashDepositJournal", fields: [journalEntryId], references: [id], onDelete: Restrict)
+  cancelJournal JournalEntry?       @relation("PettyCashDepositCancelJournal", fields: [cancelJournalEntryId], references: [id], onDelete: Restrict)
+
+  @@index([companyId, createdAt])
+  @@index([receiptId])
+  @@index([cancelJournalEntryId])
 }

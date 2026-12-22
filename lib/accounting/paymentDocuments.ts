@@ -41,15 +41,18 @@ export async function assertPaymentDocumentTarget(
   companyId: string,
   kind: PaymentDocumentKind,
   targetKey: string,
-): Promise<{ folderName: string }> {
+): Promise<{ folderName: string; uploadProblem?: string }> {
   const key = targetKey.trim();
   if (!key) throw new AccountingError('Choose a document.', 400);
   if (kind === 'INVOICE') {
     const invoice = await db.salesInvoice.findFirst({
       where: { id: key, companyId },
-      select: { invoiceNumber: true },
+      select: { invoiceNumber: true, kind: true, status: true },
     });
     if (!invoice) throw new SalesError('Invoice not found.', 404);
+    // A proforma takes files once saved. An invoice draft has no number yet, so it takes files once posted.
+    if (invoice.kind === 'PROFORMA') return { folderName: `Proforma ${invoice.invoiceNumber}` };
+    if (invoice.status === 'DRAFT') return { folderName: 'Invoice draft', uploadProblem: 'Post the invoice first, then add files to it.' };
     return { folderName: `Invoice ${invoice.invoiceNumber}` };
   }
   const batch = await db.stockBatch.findFirst({
@@ -61,6 +64,13 @@ export async function assertPaymentDocumentTarget(
 }
 
 export function paymentDocumentFolderPath(kind: PaymentDocumentKind, targetKey: string, folderName: string) {
+  // Proforma and invoice files (signed copies, acknowledgments) go under Sales documents, one folder per document.
+  if (kind === 'INVOICE') {
+    return [
+      { key: 'drive-folder:sales-documents', name: 'Sales documents' },
+      { key: `drive-folder:sales-doc:${targetKey}`, name: folderName },
+    ];
+  }
   return [
     { key: 'drive-folder:payment-documents', name: 'Payment documents' },
     { key: `drive-folder:payment-doc:${kind}:${targetKey}`, name: folderName },
@@ -101,6 +111,7 @@ export async function uploadPaymentDocuments(input: {
 }) {
   const targetKey = input.targetKey.trim();
   const target = await assertPaymentDocumentTarget(prisma, input.companyId, input.kind, targetKey);
+  if (target.uploadProblem) throw new SalesError(target.uploadProblem);
   if (input.files.length === 0) throw new AccountingError('Choose at least one file', 400);
   if (input.files.length > EXTRA_FILE_MAX_COUNT) {
     throw new AccountingError(`Upload at most ${EXTRA_FILE_MAX_COUNT} files at once`, 400);

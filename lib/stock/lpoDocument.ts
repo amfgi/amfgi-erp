@@ -154,8 +154,20 @@ export type LpoSupplierInfo = {
   trnNumber?: string | null;
 };
 
+/** Al Muraqib's own delivery address, from the reference LPO. */
+export const LPO_SHIP_TO: RichText = [
+  '<b>Al Muraqib Fiber Glass Industry LLC</b>',
+  'Plot#812 Al Bataeh, P.O.Box:2719, Sharjah',
+  'Contact: Mr. Syeed (050-5009524)',
+].join('<br>');
+
+/**
+ * Where goods are delivered on a new LPO. Al Muraqib always gets its fixed address;
+ * another company gets the address on its profile. Either can be changed on the sheet.
+ */
 export function companyShipTo(company: LpoCompanyInfo | null | undefined): RichText {
   if (!company?.name) return '';
+  if (/al\s*muraqib/i.test(company.name)) return LPO_SHIP_TO;
   const lines = [`<b>${escapeHtml(company.name)}</b>`];
   if (company.address?.trim()) lines.push(htmlLines(company.address.trim()));
   if (company.phone?.trim()) lines.push(`Tel: ${escapeHtml(company.phone.trim())}`);

@@ -3,7 +3,8 @@
  * Money on the sheet is worked out in fils with the same helpers the server posts with, so the sheet and
  * the saved totals agree. The server rebuilds SalesInvoiceLine and SalesInvoiceDeduction rows from it.
  */
-import { DEFAULT_TRN, looseHtml, moneyWordsUnderThousand, plainText, sanitizeRichText, type RichText } from '@/lib/sales/quotationDocument';
+import { DEFAULT_TRN, looseHtml, moneyWordsUnderThousand, plainText, sameRichText, sanitizeRichText, type RichText } from '@/lib/sales/quotationDocument';
+import { stillNamesMaterial, type StockChoice } from '@/lib/sales/invoiceStockRules';
 import { amountDueFils, lineTotalFils, proformaVatFils } from '@/lib/sales/invoicePosting';
 
 export type ProformaColumnKind = 'sl' | 'description' | 'unit' | 'quantity' | 'unitPrice' | 'percent' | 'total' | 'custom';
@@ -20,6 +21,11 @@ export type ProformaRow = {
   extras: Record<string, RichText>;
   /** Row background, such as #dbeafe. Empty for none. */
   shade?: string;
+  /** The material picked for this row, and its name then. The link holds while the row still starts with that name. */
+  materialId?: string;
+  materialName?: string;
+  /** Set when the user ticked or unticked the row's stock on an invoice. Missing goes by the usual rule. */
+  stock?: StockChoice;
 };
 
 export type ProformaInfoRow = { id: string; label: RichText; value: RichText };
@@ -40,7 +46,104 @@ export type ProformaCustomer = {
   phone: RichText;
 };
 
-export type ProformaSection = { id: string; type: 'blank'; name: RichText; body: RichText; gapMm?: number };
+/** Where a custom section below the info table sits: after the info table, the items, the totals, or (missing) at the end. */
+export type SectionAnchor = 'header' | 'items' | 'totals' | 'end';
+
+/**
+ * A custom section in the sheet's flow (bank details, terms, anything). It moves between the sheet's parts like a
+ * paragraph in Word and can be sized and framed like the info table's sections.
+ * savedId: the saved section it was added from.
+ */
+export type ProformaSection = {
+  id: string;
+  type: 'blank';
+  name: RichText;
+  body: RichText;
+  gapMm?: number;
+  savedId?: string;
+  /** The part it follows. Missing means the end, after the totals and notes. */
+  after?: Exclude<SectionAnchor, 'end'>;
+  bordered?: boolean;
+  /** Width as a share of the page, 20 to 100. Missing means the full width. */
+  widthPct?: number;
+  /** Least height in mm. It still grows with its text. */
+  heightMm?: number;
+  /** Blank space above it in mm, when dropped lower than the last part of the sheet. */
+  spaceMm?: number;
+};
+
+export function sectionAnchor(section: { after?: string }): SectionAnchor {
+  return section.after === 'header' || section.after === 'items' || section.after === 'totals' ? section.after : 'end';
+}
+
+/** Moves a custom section to after a part of the sheet (first among the sections there), or right after another section. */
+export function moveSheetSection(sections: ProformaSection[], id: string, place: { anchor: SectionAnchor; afterSection?: string }): ProformaSection[] {
+  const section = sections.find((entry) => entry.id === id);
+  if (!section) return sections;
+  const rest = sections.filter((entry) => entry.id !== id);
+  const moved: ProformaSection = { ...section };
+  if (place.anchor === 'end') delete moved.after;
+  else moved.after = place.anchor;
+  const anchor = place.afterSection ? rest.findIndex((entry) => entry.id === place.afterSection) : -1;
+  const first = rest.findIndex((entry) => sectionAnchor(entry) === place.anchor);
+  const index = anchor >= 0 ? anchor + 1 : first >= 0 ? first : rest.length;
+  rest.splice(index, 0, moved);
+  return rest;
+}
+
+/** Sets the blank space above a custom section of the sheet; under 1mm means none. */
+export function spaceSheetSection(section: ProformaSection, spaceMm: number): ProformaSection {
+  const next: ProformaSection = { ...section };
+  const space = Math.round(Math.min(INFO_MAX_HEIGHT_MM, Number(spaceMm) || 0) * 2) / 2;
+  if (space >= 1) next.spaceMm = space;
+  else delete next.spaceMm;
+  return next;
+}
+
+/**
+ * A custom section in the info table. It sits in the flow of a column, under that column's lines, like a
+ * paragraph in a Word document: dragging it to another spot moves the other sections aside.
+ */
+export type ProformaInfoBox = {
+  id: string;
+  title: RichText;
+  body: RichText;
+  bordered?: boolean;
+  /** The customer side of the table. Missing means the left side, with Date, LPO and the info rows. */
+  column?: 'right';
+  /**
+   * The line of its column it sits under ('top' for above the first line), so it can go between the lines
+   * like a paragraph. Missing means after the column's last line.
+   */
+  after?: string;
+  /** Width as a share of its column, 20 to 100. Missing means the full column. */
+  widthPct?: number;
+  /** Least height in mm, set by dragging its bottom edge. It still grows with its text. */
+  heightMm?: number;
+  /** Blank space above it in mm, when dropped lower than its column's last line, like empty lines in Word. */
+  gapMm?: number;
+  /** The saved section it was added from, so its text can be kept as data when that one has Store data on. */
+  savedId?: string;
+};
+
+export type InfoColumn = 'left' | 'right';
+
+/** Header lines the user can take off the sheet from the Info panel. */
+export const HEADER_FIELDS = [
+  { key: 'trn', label: 'TRN line' },
+  { key: 'lpo', label: 'LPO No' },
+  { key: 'proforma', label: 'Pro. Inv No' },
+  { key: 'wo', label: 'W.O No' },
+  { key: 'address', label: 'P.O Box' },
+  { key: 'customerTrn', label: 'Customer TRN' },
+  { key: 'contact', label: 'Contact person' },
+  { key: 'phone', label: 'Tel' },
+  { key: 'project', label: 'Project' },
+] as const;
+
+export type ProformaHeaderField = (typeof HEADER_FIELDS)[number]['key'];
+
+const INFO_MAX_HEIGHT_MM = 160;
 
 export type ProformaDocument = {
   kind: 'proforma';
@@ -74,19 +177,49 @@ export type ProformaDocument = {
   rowHeights?: Record<string, number>;
   /** Custom sections (bank details, terms, anything) printed after the totals. */
   sections: ProformaSection[];
+  /** Free text boxes in the Info area, above the item table. */
+  infoBoxes?: ProformaInfoBox[];
+  /** Width of the info table's left column, in percent. Missing means the standard 42. */
+  infoSplitPct?: number;
+  /** Height the user gave the info rows by dragging the line under them, in mm. Never less than their text. */
+  infoRowsMm?: number;
+  /** Header lines taken off the sheet. */
+  hiddenFields?: ProformaHeaderField[];
   fileName?: string;
 };
 
 export const PROFORMA_TITLE = 'PROFORMA INVOICE';
-export const INVOICE_TITLE = 'INVOICE';
+export const INVOICE_TITLE = 'TAX INVOICE';
+/** The invoice title before it became TAX INVOICE. Sheets saved with it show the new title. */
+const OLD_INVOICE_TITLE = 'INVOICE';
+
+/** The invoice title, unless the user wrote their own. The proforma title and the older INVOICE title become TAX INVOICE. */
+export function withInvoiceTitle(document: ProformaDocument): ProformaDocument {
+  const typed = plainText(document.title).trim().toUpperCase();
+  if (typed && typed !== PROFORMA_TITLE && typed !== OLD_INVOICE_TITLE) return document;
+  return document.title === INVOICE_TITLE ? document : { ...document, title: INVOICE_TITLE };
+}
+
+/** The proforma title on an invoice sheet shown as its proforma (an older proforma that was converted in place). */
+export function withProformaTitle(document: ProformaDocument): ProformaDocument {
+  const typed = plainText(document.title).trim().toUpperCase();
+  if (typed && typed !== INVOICE_TITLE && typed !== OLD_INVOICE_TITLE) return document;
+  return { ...document, title: PROFORMA_TITLE };
+}
 
 /**
  * The sheet a proforma becomes when it turns into an invoice: same layout and rows,
  * the invoice title (unless the user wrote their own) and the invoice date.
  */
 export function invoiceSheetFrom(document: ProformaDocument, invoiceDate: string): ProformaDocument {
-  const title = plainText(document.title).trim().toUpperCase() === PROFORMA_TITLE || !plainText(document.title).trim() ? INVOICE_TITLE : document.title;
-  return { ...document, title, date: invoiceDate };
+  return { ...withInvoiceTitle(document), date: invoiceDate };
+}
+
+/** The unit as the system writes it ("sqm" gives "SQM"). Null when the system has no such unit. */
+export function matchUnit(typed: string, units: string[]): string | null {
+  const needle = typed.trim().toLowerCase();
+  if (!needle) return '';
+  return units.find((unit) => unit.trim().toLowerCase() === needle) ?? null;
 }
 export const UNIT_SUGGESTIONS = ['NOS', 'SQM', 'LM', 'LS', 'SET', 'KG', 'M3', 'PCS'];
 export const ROW_SHADES = ['#dbeafe', '#dcfce7', '#fef9c3', '#fde2e2', '#ede9fe', '#e5e7eb'];
@@ -145,6 +278,91 @@ export function emptyInfoRow(): ProformaInfoRow {
 
 export function emptySection(): ProformaSection {
   return { id: newId(), type: 'blank', name: 'Section title', body: '' };
+}
+
+/** A new custom section for the info table. It goes at the end of the left column. */
+export function emptyInfoBox(content?: { title: RichText; body: RichText }): ProformaInfoBox {
+  return { id: newId(), title: content?.title ?? 'Title', body: content?.body ?? '' };
+}
+
+/** Sizes a custom section the way a Word text box is sized, within sensible limits. */
+export function sizeInfoBox<T extends { widthPct?: number; heightMm?: number }>(box: T, size: { widthPct?: number; heightMm?: number }): T {
+  const next: T = { ...box };
+  const widthPct = Math.round(Math.min(100, Math.max(20, Number(size.widthPct ?? box.widthPct ?? 100))));
+  if (widthPct < 100) next.widthPct = widthPct;
+  else delete next.widthPct;
+  const height = Number(size.heightMm ?? box.heightMm);
+  if (Number.isFinite(height) && height >= 4) next.heightMm = Math.round(Math.min(INFO_MAX_HEIGHT_MM, height) * 2) / 2;
+  else delete next.heightMm;
+  return next;
+}
+
+function cleanSavedId(value: unknown) {
+  return typeof value === 'string' && /^[\w-]{1,64}$/.test(value) ? value : undefined;
+}
+
+/** Sets the blank space above a custom section; under 1mm means none. */
+export function spaceInfoBox(box: ProformaInfoBox, gapMm: number): ProformaInfoBox {
+  const next: ProformaInfoBox = { ...box };
+  const gap = Math.round(Math.min(INFO_MAX_HEIGHT_MM, Number(gapMm) || 0) * 2) / 2;
+  if (gap >= 1) next.gapMm = gap;
+  else delete next.gapMm;
+  return next;
+}
+
+export function infoColumnOf(box: ProformaInfoBox): InfoColumn {
+  return box.column === 'right' ? 'right' : 'left';
+}
+
+export type InfoBoxPlace = { column: InfoColumn; after?: string; afterBox?: string };
+
+/**
+ * Moves a custom section to a spot in the info table: under a line of a column (first among the sections
+ * there), or right after another section.
+ */
+export function moveInfoBox(boxes: ProformaInfoBox[], id: string, place: InfoBoxPlace): ProformaInfoBox[] {
+  const box = boxes.find((entry) => entry.id === id);
+  if (!box) return boxes;
+  const rest = boxes.filter((entry) => entry.id !== id);
+  const moved: ProformaInfoBox = { ...box };
+  if (place.column === 'right') moved.column = 'right';
+  else delete moved.column;
+  if (place.after) moved.after = place.after;
+  else delete moved.after;
+  const anchor = place.afterBox ? rest.findIndex((entry) => entry.id === place.afterBox) : -1;
+  const first = rest.findIndex((entry) => infoColumnOf(entry) === place.column && entry.after === moved.after);
+  const index = anchor >= 0 ? anchor + 1 : first >= 0 ? first : rest.length;
+  rest.splice(index, 0, moved);
+  return rest;
+}
+
+const INFO_SPLIT_DEFAULT = 42;
+
+/** The info table's left column width in percent, kept between 20 and 80. */
+export function infoSplitPct(document: Pick<ProformaDocument, 'infoSplitPct'>, value = document.infoSplitPct) {
+  const pct = Number(value);
+  if (!Number.isFinite(pct)) return INFO_SPLIT_DEFAULT;
+  return Math.round(Math.min(80, Math.max(20, pct)) * 2) / 2;
+}
+
+/** A dragged info table height in mm, rounded to 0.5; undefined when it is nothing. */
+export function infoHeightMm(value: unknown) {
+  const mm = Number(value);
+  if (!Number.isFinite(mm) || mm <= 0) return undefined;
+  return Math.round(Math.min(INFO_MAX_HEIGHT_MM, mm) * 2) / 2;
+}
+
+export function isHidden(document: Pick<ProformaDocument, 'hiddenFields'>, key: ProformaHeaderField) {
+  return Boolean(document.hiddenFields?.includes(key));
+}
+
+export function setFieldShown(document: ProformaDocument, key: ProformaHeaderField, shown: boolean): ProformaDocument {
+  const hidden = new Set(document.hiddenFields ?? []);
+  if (shown) hidden.delete(key);
+  else hidden.add(key);
+  const next: ProformaDocument = { ...document, hiddenFields: [...hidden] };
+  if (!next.hiddenFields?.length) delete next.hiddenFields;
+  return next;
 }
 
 export function emptyProformaDocument(input?: {
@@ -312,7 +530,17 @@ export type ProformaLineFromSheet = {
   unitPrice: number;
   unit: string | null;
   percent: number;
+  /** The linked material. Null for free text. */
+  materialId: string | null;
+  /** The user's tick for taking it out of stock. Null goes by the usual rule. */
+  takeStock: boolean | null;
 };
+
+/** The material a row stands for, while the row still names it. */
+export function rowMaterialId(row: Pick<ProformaRow, 'description' | 'materialId' | 'materialName'>): string | null {
+  if (!row.materialId || !row.materialName) return null;
+  return stillNamesMaterial(richLines(row.description)[0] ?? '', row.materialName) ? row.materialId : null;
+}
 
 /** Priced rows become invoice lines. The first line of the description is the item, the rest its description. */
 export function linesFromDocument(document: ProformaDocument): ProformaLineFromSheet[] {
@@ -332,6 +560,8 @@ export function linesFromDocument(document: ProformaDocument): ProformaLineFromS
       unitPrice: money.unitPriceFils / 100,
       unit: useUnit ? row.unit.trim().slice(0, 20) || null : null,
       percent: money.percent,
+      materialId: rowMaterialId(row),
+      takeStock: row.stock ? row.stock === 'take' : null,
     });
   });
   return lines;
@@ -433,6 +663,9 @@ function cleanRows(value: unknown, columns: ProformaColumn[]): ProformaRow[] {
     const record = entry as Record<string, unknown>;
     const extrasIn = record.extras && typeof record.extras === 'object' ? record.extras as Record<string, unknown> : {};
     const shade = cleanShade(record.shade);
+    const materialId = shortText(record.materialId, 80).trim();
+    const materialName = shortText(record.materialName, 500).trim();
+    const stock = record.stock === 'take' || record.stock === 'keep' ? record.stock : undefined;
     return [{
       id: cleanId(record.id),
       description: text(record.description),
@@ -442,6 +675,7 @@ function cleanRows(value: unknown, columns: ProformaColumn[]): ProformaRow[] {
       percent: shortText(record.percent, LIMITS.number) || '100',
       extras: Object.fromEntries(customIds.map((id) => [id, text(extrasIn[id], 20_000)])),
       ...(shade ? { shade } : {}),
+      ...(materialId && materialName ? { materialId, materialName, ...(stock ? { stock } : {}) } : {}),
     }];
   });
 }
@@ -502,15 +736,49 @@ export function readProformaDocument(value: unknown): ProformaDocument | null {
     showStamp: record.showStamp !== false,
     sections: cleanPairs(record.sections, LIMITS.sections, (row) => {
       const gapMm = cleanGap(row.gapMm);
-      return { id: cleanId(row.id), type: 'blank' as const, name: text(row.name, 5000), body: text(row.body), ...(gapMm != null ? { gapMm } : {}) };
+      const savedId = cleanSavedId(row.savedId);
+      const anchor = sectionAnchor({ after: typeof row.after === 'string' ? row.after : undefined });
+      const section: ProformaSection = {
+        id: cleanId(row.id),
+        type: 'blank' as const,
+        name: text(row.name, 5000),
+        body: text(row.body),
+        ...(gapMm != null ? { gapMm } : {}),
+        ...(savedId ? { savedId } : {}),
+        ...(anchor !== 'end' ? { after: anchor } : {}),
+        ...(row.bordered === true ? { bordered: true } : {}),
+      };
+      return spaceSheetSection(sizeInfoBox(section, { widthPct: row.widthPct as number | undefined, heightMm: row.heightMm as number | undefined }), Number(row.spaceMm) || 0);
     }),
   };
   const widths = cleanWidths(record.widths, columns);
   const rowHeights = cleanRowHeights(record.rowHeights, ['header', ...document.rows.map((row) => row.id)]);
   if (rowHeights) document.rowHeights = rowHeights;
+  const infoBoxes = cleanPairs(record.infoBoxes, LIMITS.sections, (row): ProformaInfoBox => spaceInfoBox(sizeInfoBox<ProformaInfoBox>({
+    id: cleanId(row.id),
+    title: text(row.title, 5000),
+    body: text(row.body),
+    ...(row.bordered === true ? { bordered: true } : {}),
+    ...(row.column === 'right' ? { column: 'right' as const } : {}),
+    ...(typeof row.after === 'string' && row.after.trim() ? { after: row.after.trim().slice(0, 80) } : {}),
+    ...(cleanSavedId(row.savedId) ? { savedId: cleanSavedId(row.savedId) } : {}),
+  }, { widthPct: row.widthPct as number | undefined, heightMm: row.heightMm as number | undefined }), Number(row.gapMm) || 0));
+  // Left column first, then right, each in its own order.
+  if (infoBoxes.length) document.infoBoxes = [...infoBoxes.filter((box) => !box.column), ...infoBoxes.filter((box) => box.column)];
+  const fieldKeys = new Set<string>(HEADER_FIELDS.map((field) => field.key));
+  const hiddenFields = Array.isArray(record.hiddenFields)
+    ? [...new Set(record.hiddenFields.filter((key): key is ProformaHeaderField => typeof key === 'string' && fieldKeys.has(key)))]
+    : [];
+  if (hiddenFields.length) document.hiddenFields = hiddenFields;
   if (record.showNote === false) document.showNote = false;
   if (widths) document.widths = widths;
   if (record.amountWordsCustomized === true) document.amountWordsCustomized = true;
+  const rowsMm = infoHeightMm(record.infoRowsMm);
+  if (rowsMm) document.infoRowsMm = rowsMm;
+  if (record.infoSplitPct !== undefined) {
+    const split = infoSplitPct({}, record.infoSplitPct as number);
+    if (split !== INFO_SPLIT_DEFAULT) document.infoSplitPct = split;
+  }
   if (record.noteCustomized === true) document.noteCustomized = true;
   const skipped = Array.isArray(record.skippedPayments)
     ? [...new Set(record.skippedPayments.flatMap((key) => (typeof key === 'string' && key.trim() ? [key.trim().slice(0, 120)] : [])))].slice(0, 200)
@@ -663,6 +931,39 @@ export function prefillFromJob(document: ProformaDocument, job: ProformaJobPrefi
   return withItems ? withJobItems(next, job.items) : next;
 }
 
+/** The W.O and LPO lines for a list of jobs: "J-101, J-102". */
+export function jobReferences(jobs: Array<Pick<ProformaJobPrefill, 'jobNumber' | 'lpoNumber'>>) {
+  const unique = (values: string[]) => [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+  return {
+    woNumber: escapeHtml(unique(jobs.map((job) => job.jobNumber)).join(', ')),
+    lpoNumber: escapeHtml(unique(jobs.map((job) => job.lpoNumber)).join(', ')),
+  };
+}
+
+/**
+ * Keeps W.O and LPO in step when a job is added or taken off. A line the user changed by hand stays as written.
+ */
+export function syncJobReferences(
+  document: ProformaDocument,
+  before: Array<Pick<ProformaJobPrefill, 'jobNumber' | 'lpoNumber'>>,
+  after: Array<Pick<ProformaJobPrefill, 'jobNumber' | 'lpoNumber'>>,
+): ProformaDocument {
+  const was = jobReferences(before);
+  const now = jobReferences(after);
+  const same = (value: string, auto: string) => sameRichText(value, auto) || !plainText(value).trim();
+  const woNumber = same(document.woNumber, was.woNumber) ? now.woNumber : document.woNumber;
+  const lpoNumber = same(document.lpoNumber, was.lpoNumber) && (now.lpoNumber || was.lpoNumber) ? now.lpoNumber : document.lpoNumber;
+  if (woNumber === document.woNumber && lpoNumber === document.lpoNumber) return document;
+  return { ...document, woNumber, lpoNumber };
+}
+
+/** Adds a further job's quoted items under the rows already there. Empty rows give way. */
+export function appendJobItems(document: ProformaDocument, items: ProformaJobPrefill['items']): ProformaDocument {
+  if (!items.length) return document;
+  const kept = document.rows.filter((row) => plainText(row.description) || row.quantity.trim() || row.unitPrice.trim() || Object.values(row.extras).some((value) => plainText(value)));
+  return { ...document, rows: [...kept, ...jobItemRows(items)].slice(0, LIMITS.rows) };
+}
+
 // ---------------------------------------------------------------- older proformas
 
 export type ProformaRecordSource = {
@@ -717,10 +1018,8 @@ export function documentFromProforma(source: ProformaRecordSource): ProformaDocu
 /** The sheet saved on a proforma, or one built from its lines when it was made in the older form. */
 /** The saved sheet, or one built from the saved rows. An invoice made without a sheet gets the invoice title. */
 export function proformaSheetOf(source: ProformaRecordSource & { document?: unknown; kind?: string }): ProformaDocument {
-  const saved = readProformaDocument(source.document);
-  if (saved) return saved;
-  const built = documentFromProforma(source);
-  return source.kind === 'INVOICE' ? { ...built, title: INVOICE_TITLE } : built;
+  const sheet = readProformaDocument(source.document) ?? documentFromProforma(source);
+  return source.kind === 'INVOICE' ? withInvoiceTitle(sheet) : sheet;
 }
 
 export function proformaFileName(document: Pick<ProformaDocument, 'fileName' | 'customer' | 'project'>, number: string) {

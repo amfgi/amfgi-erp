@@ -23,6 +23,7 @@ export async function POST(req: Request) {
       description: body.description ? String(body.description) : null,
       note: body.note ? String(body.note) : null,
       isActive: body.isActive !== false,
+      isPettyCash: typeof body.isPettyCash === 'boolean' ? body.isPettyCash : undefined,
     });
     return successResponse(created, 201);
   } catch (error) {

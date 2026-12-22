@@ -1,8 +1,11 @@
 import { randomUUID } from 'crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 
+import { loadAccountPathName, loadAccountPathNames } from '@/lib/accounting/accountPath';
 import { chequeDocumentLabel, voidBatchDecision } from '@/lib/accounting/batchPayment';
+import { chequeSettlementDateProblem } from '@/lib/accounting/chequeSettlement';
 import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
+import { isPettyCashAccount } from '@/lib/accounting/paymentMethod';
 import {
   chequeBankProblem,
   filsToDecimalString,
@@ -20,7 +23,6 @@ const ACTIVE = ['PENDING', 'CLEARED'] as const;
 export type PreparedCustomerCheque = {
   id: string;
   clearingAccountId: string;
-  bankAccountId: string;
   chequeNumber: string;
   chequeDate: Date;
 };
@@ -45,6 +47,8 @@ function toFils(value: number): number {
 }
 
 function cashFacts(account: {
+  name: string;
+  isPettyCash: boolean | null;
   isActive: boolean;
   systemKey: string | null;
   accountType: {
@@ -62,7 +66,19 @@ function cashFacts(account: {
     reportsOn: account.accountType.statementGroup.reportsOn,
     normalSide: account.accountType.statementGroup.normalSide,
     increaseSide: account.accountType.increaseSide,
+    pettyCash: isPettyCashAccount(account),
   };
+}
+
+export function assertSettlementDate(outcome: 'CLEAR' | 'BOUNCE', date: string, chequeDate: Date, recordedDate: Date | null | undefined) {
+  const problem = chequeSettlementDateProblem({
+    outcome,
+    date,
+    chequeDate: dateKey(chequeDate),
+    recordedDate: recordedDate ? dateKey(recordedDate) : null,
+    today: dubaiTodayYmd(),
+  });
+  if (problem) throw new AccountingError(problem);
 }
 
 export function customerChequeConflictMessage(error: unknown): string | null {
@@ -83,7 +99,7 @@ async function assertChequeBank(tx: Tx, companyId: string, bankAccountId: string
     },
   });
   if (!account) throw new AccountingError('Choose a bank account.');
-  const problem = chequeBankProblem(cashFacts(account), account.name);
+  const problem = chequeBankProblem(cashFacts(account), await loadAccountPathName(tx, companyId, account));
   if (problem) throw new AccountingError(problem);
   return account;
 }
@@ -103,18 +119,14 @@ export async function prepareCustomerCheque(
   input: {
     companyId: string;
     invoiceId?: string | null;
-    bankAccountId?: string | null;
     chequeNumber?: string | null;
     chequeDate?: string | null;
   },
 ): Promise<PreparedCustomerCheque> {
-  const bankAccountId = input.bankAccountId?.trim() ?? '';
   const chequeNumber = input.chequeNumber?.trim() ?? '';
   const chequeDate = input.chequeDate?.trim() ?? '';
-  if (!bankAccountId) throw new AccountingError('Choose a bank account.');
   if (!chequeNumber) throw new AccountingError('Enter the cheque number.');
   if (!chequeDate) throw new AccountingError('Enter the cheque date.');
-  await assertChequeBank(tx, input.companyId, bankAccountId);
   const parsedDate = parseIsoDate(chequeDate);
   const duplicate = await tx.customerCheque.findFirst({
     where: {
@@ -129,7 +141,6 @@ export async function prepareCustomerCheque(
   return {
     id: randomUUID(),
     clearingAccountId: clearing.id,
-    bankAccountId,
     chequeNumber,
     chequeDate: parsedDate,
   };
@@ -147,7 +158,6 @@ export async function insertCustomerCheque(
         invoiceId: input.invoiceId,
         receiptId: input.receiptId,
         chequeNumber: input.chequeNumber,
-        bankAccountId: input.bankAccountId,
         chequeDate: input.chequeDate,
         amount: filsToDecimalString(input.amountFils),
         status: 'PENDING',
@@ -160,13 +170,14 @@ export async function insertCustomerCheque(
   }
 }
 
+/** The bank is chosen here: it is the company account the cheque was deposited to. */
 export async function clearCustomerCheque(
   tx: Tx,
-  input: { companyId: string; userId: string | null; chequeId: string; clearedOn: string },
+  input: { companyId: string; userId: string | null; chequeId: string; clearedOn: string; bankAccountId?: string | null },
 ): Promise<void> {
   const cheque = await tx.customerCheque.findFirst({
     where: { id: input.chequeId, companyId: input.companyId },
-    include: { invoice: true },
+    include: { invoice: { include: { paymentJournal: { select: { entryDate: true } } } }, receipt: { select: { receiptDate: true } } },
   });
   if (!cheque) throw new AccountingError('Cheque not found.', 404);
   await tx.$queryRaw`SELECT id FROM "CustomerCheque" WHERE id = ${cheque.id} AND "companyId" = ${input.companyId} FOR UPDATE`;
@@ -176,7 +187,10 @@ export async function clearCustomerCheque(
   });
   if (current?.status !== 'PENDING') throw new AccountingError('Only a pending cheque can be marked cleared.');
   const clearedOn = parseIsoDate(input.clearedOn);
-  if (clearedOn < cheque.chequeDate) throw new AccountingError('The statement date cannot be before the cheque date.');
+  assertSettlementDate('CLEAR', input.clearedOn, cheque.chequeDate, cheque.receipt?.receiptDate ?? cheque.invoice.paymentJournal?.entryDate);
+  const bankAccountId = input.bankAccountId?.trim() ?? '';
+  if (!bankAccountId) throw new AccountingError('Choose the bank this cheque was deposited to.');
+  await assertChequeBank(tx, input.companyId, bankAccountId);
   await ensureAccountingDefaults(tx, input.companyId);
   const clearing = await clearingAccount(tx, input.companyId);
   const documentNumber = await customerChequeDocuments(tx, input.companyId, cheque.receiptId, cheque.invoice.invoiceNumber);
@@ -186,15 +200,64 @@ export async function clearCustomerCheque(
     companyId: input.companyId,
     userId: input.userId,
     entryDate: clearedOn,
-    idempotencyKey: `customer-cheque-clear:${cheque.id}`,
+    idempotencyKey: await nextChequeClearKey(tx, input.companyId, `customer-cheque-clear:${cheque.id}`),
     lines: [
-      { accountId: cheque.bankAccountId, debit: amount, credit: '', memo },
+      { accountId: bankAccountId, debit: amount, credit: '', memo },
       { accountId: clearing.id, debit: '', credit: amount, memo },
     ],
   });
   await tx.customerCheque.update({
     where: { id: cheque.id },
-    data: { status: 'CLEARED', clearedOn, clearJournalEntryId: journalId },
+    data: { status: 'CLEARED', clearedOn, clearJournalEntryId: journalId, bankAccountId },
+  });
+}
+
+/** Clearing again after an undo needs its own key: the first one still belongs to the reversed entry. */
+export async function nextChequeClearKey(tx: Tx, companyId: string, baseKey: string): Promise<string> {
+  const used = await tx.journalEntry.count({
+    where: { companyId, OR: [{ idempotencyKey: baseKey }, { idempotencyKey: { startsWith: `${baseKey}:r` } }] },
+  });
+  return used === 0 ? baseKey : `${baseKey}:r${used}`;
+}
+
+/** Reverses the entry that cleared a cheque, on the day it was cleared, so the bank is as if it never cleared. */
+export async function reverseChequeClear(
+  tx: Tx,
+  input: { companyId: string; userId: string | null; clearJournalEntryId: string; clearedOn: Date; keyPrefix: string },
+): Promise<void> {
+  await reverseJournalOnce(tx, {
+    companyId: input.companyId,
+    userId: input.userId,
+    sourceId: input.clearJournalEntryId,
+    idempotencyKey: `${input.keyPrefix}:${input.clearJournalEntryId}`,
+    entryDate: input.clearedOn,
+  });
+}
+
+/** Puts a cheque cleared by mistake back to pending. The bank is chosen again when it is cleared. */
+export async function undoCustomerChequeClear(
+  tx: Tx,
+  input: { companyId: string; userId: string | null; chequeId: string },
+): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM "CustomerCheque" WHERE id = ${input.chequeId} AND "companyId" = ${input.companyId} FOR UPDATE`;
+  const cheque = await tx.customerCheque.findFirst({
+    where: { id: input.chequeId, companyId: input.companyId },
+    select: { id: true, status: true, clearedOn: true, clearJournalEntryId: true },
+  });
+  if (!cheque) throw new AccountingError('Cheque not found.', 404);
+  if (cheque.status !== 'CLEARED' || !cheque.clearedOn || !cheque.clearJournalEntryId) {
+    throw new AccountingError('Only a cleared cheque can be put back to pending.');
+  }
+  await reverseChequeClear(tx, {
+    companyId: input.companyId,
+    userId: input.userId,
+    clearJournalEntryId: cheque.clearJournalEntryId,
+    clearedOn: cheque.clearedOn,
+    keyPrefix: 'customer-cheque-clear-undo',
+  });
+  await tx.customerCheque.update({
+    where: { id: cheque.id },
+    data: { status: 'PENDING', clearedOn: null, clearJournalEntryId: null, bankAccountId: null },
   });
 }
 
@@ -265,7 +328,7 @@ export async function closeCustomerChequeBatch(
     chequeStatus: cheque.status,
     liveSliceCount: live.length,
   });
-  if (decision === 'refuse') throw new AccountingError('A cleared cheque cannot be voided here.');
+  if (decision === 'refuse') throw new AccountingError('This cheque is cleared. Undo the clear on the Cheques page first.');
   if (decision === 'single') return true;
   const invoiceIds = [...new Set(slices.map((slice) => slice.invoiceId))].sort();
   for (const invoiceId of invoiceIds) {
@@ -322,11 +385,11 @@ export async function bounceCustomerCheque(
   await tx.$queryRaw`SELECT id FROM "CustomerCheque" WHERE id = ${cheque.id} AND "companyId" = ${input.companyId} FOR UPDATE`;
   const current = await tx.customerCheque.findFirst({
     where: { id: cheque.id, companyId: input.companyId },
-    include: { invoice: true, receipt: true },
+    include: { invoice: { include: { paymentJournal: { select: { entryDate: true } } } }, receipt: true },
   });
   if (!current || current.status !== 'PENDING') throw new AccountingError('Only a pending cheque can be marked bounced.');
   const bouncedOn = parseIsoDate(input.bouncedOn);
-  if (bouncedOn < current.chequeDate) throw new AccountingError('The date cannot be before the cheque date.');
+  assertSettlementDate('BOUNCE', input.bouncedOn, current.chequeDate, current.receipt?.receiptDate ?? current.invoice.paymentJournal?.entryDate);
   if (current.receipt?.batchKey && current.receipt.method === 'CHEQUE') {
     await closeCustomerChequeBatch(tx, {
       companyId: input.companyId,
@@ -384,8 +447,8 @@ export type ChequeRegisterRow = {
   chequeNumber: string;
   partyName: string;
   documentNumber: string;
-  bankAccountId: string;
-  bankName: string;
+  bankAccountId: string | null;
+  bankName: string | null;
   amountFils: number;
   status: 'PENDING' | 'CLEARED' | 'VOID' | 'BOUNCED';
   clearedOn: string | null;
@@ -407,6 +470,7 @@ export async function listCustomerCheques(db: Reader, companyId: string): Promis
     },
     orderBy: [{ chequeDate: 'desc' }, { createdAt: 'desc' }],
   });
+  const paths = await loadAccountPathNames(db, companyId);
   const keys = [...new Set(rows.flatMap((row) => (row.receipt?.batchKey ? [row.receipt.batchKey] : [])))];
   const labels = new Map<string, string>();
   if (keys.length > 0) {
@@ -439,7 +503,7 @@ export async function listCustomerCheques(db: Reader, companyId: string): Promis
       ? (labels.get(row.receipt.batchKey) ?? row.invoice.invoiceNumber)
       : row.invoice.invoiceNumber,
     bankAccountId: row.bankAccountId,
-    bankName: row.bankAccount.name,
+    bankName: row.bankAccountId ? paths.get(row.bankAccountId) ?? row.bankAccount?.name ?? null : null,
     amountFils: toFils(decimalToNumberOrZero(row.amount)),
     status: row.status,
     clearedOn: row.clearedOn ? dateKey(row.clearedOn) : null,

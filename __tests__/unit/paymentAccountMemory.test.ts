@@ -26,10 +26,26 @@ describe('payment account memory', () => {
       cashAccountId: 'gone',
       bankAccountId: 'gone-bank',
     });
-    expect(selectionFromPaymentAccountMemory(memory, ['petty'], ['bank-a'])).toEqual({
+    expect(selectionFromPaymentAccountMemory(memory, ['petty', 'site-petty'], ['bank-a'])).toEqual({
       method: 'CASH',
       cashAccountId: '',
       bankAccountId: '',
+    });
+  });
+
+  it('fills in the only petty cash account, but never the only bank', () => {
+    expect(selectionFromPaymentAccountMemory(null, ['petty'], ['bank-a'])).toEqual({
+      method: 'CASH',
+      cashAccountId: 'petty',
+      bankAccountId: '',
+    });
+  });
+
+  it('remembers the bank of a deposit and keeps petty cash', () => {
+    expect(nextPaymentAccountMemory({ method: 'CASH', cashAccountId: 'petty', bankAccountId: null }, 'DEPOSIT', 'rak')).toEqual({
+      method: 'DEPOSIT',
+      cashAccountId: 'petty',
+      bankAccountId: 'rak',
     });
   });
 

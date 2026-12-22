@@ -13,6 +13,7 @@ import {
   matchesDispatchHistoryNoteType,
   stockOutCountsAsDispatch,
 } from '@/lib/utils/companyOperationalSettings';
+import { notInvoiceStock } from '@/lib/sales/invoiceStock';
 import { resolveEntryCreatedBy } from '@/lib/deliveryNote/resolveCreatedBy';
 
 function mapCustomItemsFromJson(json: unknown): Array<{ name: string; description: string; unit: string; qty: string }> {
@@ -71,6 +72,7 @@ export async function GET(req: Request) {
     where: {
       companyId,
       type: 'STOCK_OUT',
+      ...notInvoiceStock,
       date: { gte: startDate, lte: endDate },
     },
     select: {

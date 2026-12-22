@@ -1,4 +1,6 @@
+import { randomUUID } from 'crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
+import { postMaterialOpeningStock } from '@/lib/accounting/inventoryLedger';
 import { decimalToNumber, decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { applyMaterialWarehouseDelta } from '@/lib/warehouses/stockWarehouses';
 import type { BulkImportResult } from '@/lib/import-export/types';
@@ -133,7 +135,7 @@ async function createMaterialRow(
   ctx: ImportContext,
   companyId: string,
   row: MaterialImportRow
-) {
+): Promise<{ materialId: string; name: string; value: number }> {
   const categoryRef = await resolveCategoryRef(tx, ctx, companyId, {
     id: row.categoryId,
     name: row.category,
@@ -202,6 +204,12 @@ async function createMaterialRow(
       },
     });
   }
+
+  return {
+    materialId: material.id,
+    name: material.name,
+    value: openingStock * decimalToNumberOrZero(row.unitCost),
+  };
 }
 
 async function updateMaterialRow(
@@ -281,11 +289,12 @@ export async function runMaterialBulkImport(
   prisma: PrismaClient,
   opts: {
     companyId: string;
+    userId?: string | null;
     newRows: MaterialImportRow[];
     updateRows: MaterialImportRow[];
   }
 ): Promise<BulkImportResult> {
-  const { companyId, newRows, updateRows } = opts;
+  const { companyId, userId = null, newRows, updateRows } = opts;
   const totalRows = newRows.length + updateRows.length;
   if (totalRows > MATERIAL_BULK_IMPORT_MAX_ROWS) {
     throw new Error(
@@ -329,9 +338,16 @@ export async function runMaterialBulkImport(
 
     const ctx = await buildImportContext(prisma, companyId);
     await prisma.$transaction(async (tx) => {
+      const opening = [];
       for (const row of newRows) {
-        await createMaterialRow(tx, ctx, companyId, row);
+        opening.push(await createMaterialRow(tx, ctx, companyId, row));
       }
+      await postMaterialOpeningStock(tx, {
+        companyId,
+        userId,
+        key: `material-import-opening:${randomUUID()}`,
+        materials: opening,
+      });
     });
     created = newRows.length;
   }

@@ -1,5 +1,6 @@
 import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
+import { assertNotInvoiceStock, INVOICE_STOCK_LOCKED } from '@/lib/sales/invoiceStock';
 import { serializeJobWithContacts } from '@/lib/jobs/jobContacts';
 import { jobForPrintSelect } from '@/lib/jobs/jobPrintSelect';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
@@ -128,6 +129,8 @@ export async function DELETE(_: Request, { params }: { params: Promise<{ id: str
         }
       }
 
+      await assertNotInvoiceStock(tx, companyId, [txn.id]);
+
       // Reverses stock and deletes linked RETURN children before the parent STOCK_OUT
       // (Transaction.parent is onDelete: Restrict, so children must go first).
       await reverseAndDeleteStockTransaction(tx, {
@@ -149,7 +152,7 @@ export async function DELETE(_: Request, { params }: { params: Promise<{ id: str
     return successResponse(result);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Failed to delete transaction';
-    const status = message === 'Unauthorized' ? 403 : message === 'Transaction not found' ? 404 : 500;
+    const status = message === 'Unauthorized' ? 403 : message === 'Transaction not found' ? 404 : message === INVOICE_STOCK_LOCKED ? 409 : 500;
     return errorResponse(message, status);
   }
 }

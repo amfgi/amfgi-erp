@@ -43,7 +43,10 @@ export type FormatMarks = {
   bold: boolean;
   italic: boolean;
   underline: boolean;
-  align: 'left' | 'center' | 'right';
+  strike: boolean;
+  superscript: boolean;
+  subscript: boolean;
+  align: 'left' | 'center' | 'right' | 'justify';
   fontFamily: string;
   fontSize: string;
   heading: HeadingLevel;
@@ -54,6 +57,9 @@ export const DEFAULT_MARKS: FormatMarks = {
   bold: false,
   italic: false,
   underline: false,
+  strike: false,
+  superscript: false,
+  subscript: false,
   align: 'left',
   fontFamily: 'Calibri',
   fontSize: '11',
@@ -88,6 +94,9 @@ export function sameMarks(left: FormatMarks, right: FormatMarks) {
   return left.bold === right.bold
     && left.italic === right.italic
     && left.underline === right.underline
+    && left.strike === right.strike
+    && left.superscript === right.superscript
+    && left.subscript === right.subscript
     && left.align === right.align
     && left.fontFamily === right.fontFamily
     && left.fontSize === right.fontSize
@@ -144,11 +153,20 @@ export function readMarks(element: Element | null): FormatMarks {
   if (!element) return DEFAULT_MARKS;
   const style = window.getComputedStyle(element);
   const weight = style.fontWeight;
-  const align = style.textAlign === 'center' ? 'center' : style.textAlign === 'right' || style.textAlign === 'end' ? 'right' : 'left';
+  const align = style.textAlign === 'center' ? 'center' : style.textAlign === 'right' || style.textAlign === 'end' ? 'right' : style.textAlign === 'justify' ? 'justify' : 'left';
+  const decorated = (line: string) => {
+    for (let node: Element | null = element; node && !node.matches('[contenteditable="true"]'); node = node.parentElement) {
+      if (window.getComputedStyle(node).textDecorationLine.includes(line)) return true;
+    }
+    return window.getComputedStyle(element).textDecorationLine.includes(line);
+  };
   return {
     bold: weight === 'bold' || Number(weight) >= 600,
     italic: style.fontStyle === 'italic',
     underline: style.textDecorationLine.includes('underline'),
+    strike: decorated('line-through'),
+    superscript: Boolean(element.closest('sup')),
+    subscript: Boolean(element.closest('sub')),
     align,
     fontFamily: matchFont(style.fontFamily),
     fontSize: matchSize(parseFloat(style.fontSize) || 14.67),
@@ -295,13 +313,53 @@ export function runFormatCommand(field: HTMLElement | null, command: string, val
   } else if (command === 'lineHeight') {
     const spacing = normalizeLineHeight(value);
     if (field && spacing) applyLineHeight(field, spacing);
-  } else if (command === 'fontSize') {
-    const pt = SIZES.includes(value as (typeof SIZES)[number]) ? value! : '11';
+  } else if (command === 'fontSize' || command === 'fontStep') {
+    let pt = SIZES.includes(value as (typeof SIZES)[number]) ? value! : '11';
+    if (command === 'fontStep') {
+      // Word's grow and shrink font shortcuts: one step up or down the size list from the size at the caret.
+      const anchor = window.getSelection()?.anchorNode ?? fallbackRange?.startContainer ?? null;
+      const element = anchor instanceof Element ? anchor : anchor?.parentElement ?? null;
+      const current = matchSize(parseFloat(element ? window.getComputedStyle(element).fontSize : '') || 14.67);
+      const index = SIZES.indexOf(current) + (value === 'down' ? -1 : 1);
+      pt = SIZES[Math.max(0, Math.min(SIZES.length - 1, index))];
+    }
     window.document.execCommand('fontSize', false, '7');
     const range = window.getSelection()?.rangeCount ? window.getSelection()!.getRangeAt(0) : fallbackRange;
     if (field) paintFontSize(field, range, pt);
+  } else if (command === 'removeFormat') {
+    applied = window.document.execCommand('removeFormat');
+    const range = window.getSelection()?.rangeCount ? window.getSelection()!.getRangeAt(0) : fallbackRange;
+    if (field && range) clearInlineFormatting(field, range);
   } else {
     applied = window.document.execCommand(command, false, value);
   }
   return applied;
+}
+
+const INLINE_FORMAT_TAGS = 'span, font, b, strong, i, em, u, s, strike, sub, sup';
+
+/**
+ * Word's Clear formatting (Ctrl+Space) takes off every character style in the selection. The browser's own
+ * command leaves some behind (superscript, a size or colour on a span), so the wrappers left are unwrapped too.
+ * Paragraph settings such as alignment stay, as in Word.
+ */
+function clearInlineFormatting(field: HTMLElement, range: Range) {
+  // A wrapper counts when all of its text lies in the selection.
+  const inside = (node: Node) => {
+    const walker = window.document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    const texts: Text[] = [];
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) texts.push(text as Text);
+    if (!texts.length) return range.intersectsNode(node);
+    const first = texts[0];
+    const last = texts[texts.length - 1];
+    return range.comparePoint(first, 0) === 0 && range.comparePoint(last, last.length) === 0;
+  };
+  const wrappers = [...field.querySelectorAll<HTMLElement>(INLINE_FORMAT_TAGS)].filter((node) => !node.querySelector('img, table') && inside(node));
+  for (const node of wrappers.reverse()) {
+    const parent = node.parentNode;
+    if (!parent) continue;
+    while (node.firstChild) parent.insertBefore(node.firstChild, node);
+    parent.removeChild(node);
+  }
+  field.normalize();
 }

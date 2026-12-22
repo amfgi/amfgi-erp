@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { createDispatchExpensePoster } from '@/lib/accounting/dispatchExpense';
 import { prisma } from '@/lib/db/prisma';
 import { parseListLimit, parseListOffset } from '@/lib/pagination/serverList';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
@@ -310,6 +311,11 @@ export async function POST(req: Request) {
       }
 
       const createdIds: string[] = [];
+      const expense = createDispatchExpensePoster(tx, {
+        companyId,
+        userId: session.user.id ?? null,
+        entryDate: txDate,
+      });
 
       for (const line of selectedLines) {
         const material = await tx.material.findUnique({
@@ -497,6 +503,7 @@ export async function POST(req: Request) {
           });
 
           createdIds.push(transaction.id);
+          await expense.postStockOut(transaction.id, line.materialId, totalCost, 'Non-stock reconcile');
 
           for (const allocation of allocations) {
             await tx.transactionBatch.create({

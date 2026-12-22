@@ -3,16 +3,23 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   AlignCenter,
+  AlignJustify,
   AlignLeft,
   AlignRight,
   Bold,
   ChevronDown,
   Highlighter,
   ImagePlus,
+  IndentDecrease,
+  IndentIncrease,
   Italic,
   List,
   ListOrdered,
   Redo2,
+  RemoveFormatting,
+  Strikethrough,
+  Subscript,
+  Superscript,
   Table2,
   Underline,
   Undo2,
@@ -374,9 +381,9 @@ export function FormatControls({
       </select>
       <LineSpacingMenu value={marks.lineHeight} onPrepare={onPrepare} onApply={(spacing) => onFormat('lineHeight', spacing)} />
       <span className="mx-0.5 h-4 w-px bg-[#d4d4d4]" />
-      <ToolButton label="Bold" pressed={marks.bold} onClick={() => onFormat('bold')}><Bold className="size-3.5" /></ToolButton>
-      <ToolButton label="Italic" pressed={marks.italic} onClick={() => onFormat('italic')}><Italic className="size-3.5" /></ToolButton>
-      <ToolButton label="Underline" pressed={marks.underline} onClick={() => onFormat('underline')}><Underline className="size-3.5" /></ToolButton>
+      <ToolButton label="Bold (Ctrl+B)" pressed={marks.bold} onClick={() => onFormat('bold')}><Bold className="size-3.5" /></ToolButton>
+      <ToolButton label="Italic (Ctrl+I)" pressed={marks.italic} onClick={() => onFormat('italic')}><Italic className="size-3.5" /></ToolButton>
+      <ToolButton label="Underline (Ctrl+U)" pressed={marks.underline} onClick={() => onFormat('underline')}><Underline className="size-3.5" /></ToolButton>
       <SwatchMenu
         label="Font color"
         open={open === 'color'}
@@ -401,12 +408,19 @@ export function FormatControls({
       />
       {variant === 'full' ? (
         <>
+          <ToolButton label="Strikethrough (Ctrl+Shift+X)" pressed={marks.strike} onClick={() => onFormat('strikeThrough')}><Strikethrough className="size-3.5" /></ToolButton>
+          <ToolButton label="Superscript (Ctrl+Shift+=)" pressed={marks.superscript} onClick={() => onFormat('superscript')}><Superscript className="size-3.5" /></ToolButton>
+          <ToolButton label="Subscript (Ctrl+=)" pressed={marks.subscript} onClick={() => onFormat('subscript')}><Subscript className="size-3.5" /></ToolButton>
+          <ToolButton label="Clear formatting (Ctrl+Space)" onClick={() => onFormat('removeFormat')}><RemoveFormatting className="size-3.5" /></ToolButton>
           <span className="mx-0.5 h-4 w-px bg-[#d4d4d4]" />
-          <ToolButton label="Align left" pressed={marks.align === 'left'} onClick={() => onFormat('justifyLeft')}><AlignLeft className="size-3.5" /></ToolButton>
-          <ToolButton label="Align center" pressed={marks.align === 'center'} onClick={() => onFormat('justifyCenter')}><AlignCenter className="size-3.5" /></ToolButton>
-          <ToolButton label="Align right" pressed={marks.align === 'right'} onClick={() => onFormat('justifyRight')}><AlignRight className="size-3.5" /></ToolButton>
-          <ToolButton label="Bullets" onClick={() => onFormat('insertUnorderedList')}><List className="size-3.5" /></ToolButton>
+          <ToolButton label="Align left (Ctrl+L)" pressed={marks.align === 'left'} onClick={() => onFormat('justifyLeft')}><AlignLeft className="size-3.5" /></ToolButton>
+          <ToolButton label="Align center (Ctrl+E)" pressed={marks.align === 'center'} onClick={() => onFormat('justifyCenter')}><AlignCenter className="size-3.5" /></ToolButton>
+          <ToolButton label="Align right (Ctrl+R)" pressed={marks.align === 'right'} onClick={() => onFormat('justifyRight')}><AlignRight className="size-3.5" /></ToolButton>
+          <ToolButton label="Justify (Ctrl+J)" pressed={marks.align === 'justify'} onClick={() => onFormat('justifyFull')}><AlignJustify className="size-3.5" /></ToolButton>
+          <ToolButton label="Bullets (Ctrl+Shift+L)" onClick={() => onFormat('insertUnorderedList')}><List className="size-3.5" /></ToolButton>
           <ToolButton label="Numbering" onClick={() => onFormat('insertOrderedList')}><ListOrdered className="size-3.5" /></ToolButton>
+          <ToolButton label="Decrease indent (Shift+Tab)" onClick={() => onFormat('outdent')}><IndentDecrease className="size-3.5" /></ToolButton>
+          <ToolButton label="Increase indent (Tab)" onClick={() => onFormat('indent')}><IndentIncrease className="size-3.5" /></ToolButton>
           {onInsertTable ? <TableMenu disabled={!tableReady} onInsert={onInsertTable} /> : null}
           {onInsertPicture ? (
             <>

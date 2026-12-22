@@ -331,7 +331,7 @@ export async function loadSupplierHistory(
         NULL::numeric AS paid,
         NULL::numeric AS cost_total,
         p.amount AS amount,
-        ch.status::text AS cheque_status,
+        COALESCE(ch.status::text, CASE WHEN p.method::text = 'DEPOSIT' THEN 'DEPOSIT' END) AS cheque_status,
         p."voidedAt" IS NOT NULL AS payment_void,
         NULL::text AS transit_status
       FROM "SupplierPayment" p

@@ -1,8 +1,10 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 
+import { readPaymentMethod, type PaymentMethod } from '@/lib/accounting/paymentMethod';
+
 export const PAYMENT_ACCOUNT_MEMORY_KEY = 'payment-account-memory';
 
-export type PaymentAccountMethod = 'CASH' | 'CHEQUE';
+export type PaymentAccountMethod = PaymentMethod;
 
 export type PaymentAccountMemory = {
   method: PaymentAccountMethod;
@@ -21,13 +23,13 @@ function textOrNull(value: unknown): string | null {
 export function normalizePaymentAccountMemory(value: unknown): PaymentAccountMemory {
   const record = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
   return {
-    method: record.method === 'CHEQUE' ? 'CHEQUE' : 'CASH',
+    method: readPaymentMethod(record.method),
     cashAccountId: textOrNull(record.cashAccountId),
     bankAccountId: textOrNull(record.bankAccountId),
   };
 }
 
-/** Cash updates only the cash account. Cheque updates only the bank. The other account stays. */
+/** Cash updates only the cash account. Deposit and cheque update only the bank. A received cheque has no bank yet, so it updates only the method. */
 export function nextPaymentAccountMemory(
   current: PaymentAccountMemory | null | undefined,
   method: PaymentAccountMethod,
@@ -35,12 +37,15 @@ export function nextPaymentAccountMemory(
 ): PaymentAccountMemory {
   const base = normalizePaymentAccountMemory(current);
   const id = accountId.trim();
-  if (!id) return base;
-  if (method === 'CHEQUE') return { ...base, method: 'CHEQUE', bankAccountId: id };
-  return { ...base, method: 'CASH', cashAccountId: id };
+  if (!id) return method === 'CHEQUE' ? { ...base, method: 'CHEQUE' } : base;
+  if (method === 'CASH') return { ...base, method, cashAccountId: id };
+  return { ...base, method, bankAccountId: id };
 }
 
-/** Drop a remembered id that is no longer in the account list. An empty string leaves that picker blank. */
+/**
+ * Drop a remembered id that is no longer in the account list. An empty string leaves that picker blank.
+ * A company with one petty cash account has nothing to choose, so that one is filled in.
+ */
 export function selectionFromPaymentAccountMemory(
   memory: PaymentAccountMemory | null | undefined,
   cashAccountIds: readonly string[],
@@ -49,9 +54,10 @@ export function selectionFromPaymentAccountMemory(
   const normalized = normalizePaymentAccountMemory(memory);
   const cash = new Set(cashAccountIds);
   const banks = new Set(bankAccountIds);
+  const onlyCash = cashAccountIds.length === 1 ? cashAccountIds[0] : '';
   return {
     method: normalized.method,
-    cashAccountId: normalized.cashAccountId && cash.has(normalized.cashAccountId) ? normalized.cashAccountId : '',
+    cashAccountId: normalized.cashAccountId && cash.has(normalized.cashAccountId) ? normalized.cashAccountId : onlyCash,
     bankAccountId: normalized.bankAccountId && banks.has(normalized.bankAccountId) ? normalized.bankAccountId : '',
   };
 }
@@ -87,7 +93,7 @@ export async function rememberPaymentAccount(
 ): Promise<void> {
   const userId = input.userId?.trim() ?? '';
   const accountId = input.accountId.trim();
-  if (!userId || !accountId) return;
+  if (!userId || (!accountId && input.method !== 'CHEQUE')) return;
   const state = nextPaymentAccountMemory(
     await readPaymentAccountMemory(db, userId, input.companyId),
     input.method,

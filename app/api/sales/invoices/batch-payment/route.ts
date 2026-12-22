@@ -1,3 +1,4 @@
+import { readPaymentMethod } from '@/lib/accounting/paymentMethod';
 import { successResponse } from '@/lib/utils/apiResponse';
 import { requireSalesSession, salesErrorResponse } from '@/lib/sales/http';
 import { receiveInvoiceBatch } from '@/lib/sales/invoiceService';
@@ -16,7 +17,7 @@ export async function POST(req: Request) {
     const invoiceIds = Array.isArray(record.invoiceIds)
       ? record.invoiceIds.filter((id): id is string => typeof id === 'string')
       : [];
-    const method = record.method === 'CHEQUE' ? 'CHEQUE' : 'CASH';
+    const method = readPaymentMethod(record.method);
     await receiveInvoiceBatch({
       companyId: session.companyId,
       userId: session.userId,
@@ -25,7 +26,6 @@ export async function POST(req: Request) {
       date: text(record.date),
       paymentAccountId: text(record.paymentAccountId),
       method,
-      bankAccountId: method === 'CHEQUE' ? text(record.bankAccountId) : null,
       chequeNumber: method === 'CHEQUE' ? text(record.chequeNumber) : null,
       chequeDate: method === 'CHEQUE' ? text(record.chequeDate) : null,
     });

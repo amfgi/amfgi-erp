@@ -1,5 +1,6 @@
 import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
+import { notInvoiceStock } from '@/lib/sales/invoiceStock';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 
 export async function GET(req: Request) {
@@ -33,6 +34,7 @@ export async function GET(req: Request) {
       where: {
         companyId,
         type: 'STOCK_OUT',
+        ...notInvoiceStock,
         jobId,
         isDeliveryNote: false,
         deliveryNoteId: null,

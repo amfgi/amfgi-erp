@@ -101,7 +101,7 @@ export function quotationIncludesLine(projectDescription: string | null | undefi
   return `THIS QUOTATION INCLUDES ${description}.`.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-const RICH_TEXT_TAGS = 'b|strong|i|em|u|span|font|br|p|div|h1|h2|h3|ul|ol|li|table|thead|tbody|tfoot|tr|th|td|colgroup|col|img';
+const RICH_TEXT_TAGS = 'b|strong|i|em|u|s|strike|sub|sup|blockquote|span|font|br|p|div|h1|h2|h3|ul|ol|li|table|thead|tbody|tfoot|tr|th|td|colgroup|col|img';
 const PICTURE_LAYOUTS = new Set(['inline', 'square', 'tight', 'through', 'top-bottom', 'behind', 'front']);
 
 function pictureNumber(tag: string, name: string, fallback: number, min: number, max: number) {

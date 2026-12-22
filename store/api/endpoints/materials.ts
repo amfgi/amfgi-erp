@@ -68,10 +68,15 @@ export interface Material {
   isActive: boolean;
   incomeAccountId?: string | null;
   cogsAccountId?: string | null;
+  inventoryAccountId?: string | null;
   incomeAccountName?: string | null;
   cogsAccountName?: string | null;
+  inventoryAccountName?: string | null;
   incomeAccountProblem?: string | null;
   cogsAccountProblem?: string | null;
+  inventoryAccountProblem?: string | null;
+  /** What the stock on hand is worth. Only on a single material. */
+  stockValue?: number;
   createdAt?: string | Date;
   updatedAt?: string | Date;
   materialUoms?: MaterialUomDto[];
@@ -203,9 +208,9 @@ export const materialsApi = appApi.injectEndpoints({
       providesTags: (result, error, id) => [{ type: 'Material', id }],
     }),
 
-    getMaterialLedgerChoices: builder.query<{ income: MaterialLedgerChoice[]; cost: MaterialLedgerChoice[] }, void>({
+    getMaterialLedgerChoices: builder.query<{ income: MaterialLedgerChoice[]; cost: MaterialLedgerChoice[]; inventory: MaterialLedgerChoice[] }, void>({
       query: () => '/materials/ledger-accounts',
-      transformResponse: (r: { data: { income: MaterialLedgerChoice[]; cost: MaterialLedgerChoice[] } }) => r.data,
+      transformResponse: (r: { data: { income: MaterialLedgerChoice[]; cost: MaterialLedgerChoice[]; inventory: MaterialLedgerChoice[] } }) => r.data,
     }),
 
     createMaterial: builder.mutation<Material, Partial<Material>>({

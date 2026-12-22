@@ -678,7 +678,7 @@ export default function CustomersPage() {
       : `Create a new ledger named ${typedName || 'this customer'}`;
   const ownPreviewName = dedicated
     ? `${dedicated.inactive ? `${dedicated.accountName} (Inactive)` : dedicated.accountName}`
-    : `Accounts Receivable / ${typedName || 'Customer name'}`;
+    : `Accounts Receivable:${typedName || 'Customer name'}`;
   const ownShared = dedicated ? sharedNames(dedicated.sharedWith) : '';
 
   return (

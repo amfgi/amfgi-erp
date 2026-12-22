@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { postStockAdjustmentEntry } from '@/lib/accounting/inventoryLedger';
 import { calculateFIFOConsumption } from '@/lib/utils/fifoConsumption';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import {
@@ -94,7 +95,7 @@ export async function applyManualStockAdjustmentApproval(args: {
       quantityDelta
     );
 
-    return tx.transaction.create({
+    const adjustmentTxn = await tx.transaction.create({
       data: {
         companyId,
         type: 'ADJUSTMENT',
@@ -116,6 +117,14 @@ export async function applyManualStockAdjustmentApproval(args: {
         },
       },
     });
+    await postStockAdjustmentEntry(tx, {
+      companyId,
+      userId: actor.performedByUserId ?? null,
+      transactionId: adjustmentTxn.id,
+      materialId: payload.materialId,
+      value: quantityDelta * unitCost,
+    });
+    return adjustmentTxn;
   }
 
   const adjustmentQty = Math.abs(quantityDelta);
@@ -242,6 +251,13 @@ export async function applyManualStockAdjustmentApproval(args: {
   });
 
   await createTransactionBatchRecords(tx, adjustmentTxn.id, batchLinkData);
+  await postStockAdjustmentEntry(tx, {
+    companyId,
+    userId: actor.performedByUserId ?? null,
+    transactionId: adjustmentTxn.id,
+    materialId: payload.materialId,
+    value: -fifoResult.totalCost,
+  });
 
   return adjustmentTxn;
 }

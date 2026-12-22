@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Prisma, type AccountNormalSide, type FinancialStatementSection } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
+import { loadAccountPathName, loadAccountPathNames } from '@/lib/accounting/accountPath';
 import { filsToDecimalString, isContraType, isCostOfGoodsStructureKey, isPostingTypeKey, isProtectedAccountKey, parseMoney, sharedPostingParentProblem } from '@/lib/accounting/rules';
 import { prepareJournalLines, type JournalLineInput } from '@/lib/accounting/posting';
 import { journalEditBlockReason } from '@/lib/accounting/journalEditability';
@@ -351,6 +352,7 @@ export async function accountQuickReport(companyId: string, accountId: string, f
   const start = parseEntryDate(from);
   const end = parseEntryDate(to);
   if (end < start) throw new AccountingError('The end date is before the start date.');
+  const paths = await loadAccountPathNames(prisma, companyId);
   const lines = await prisma.journalLine.findMany({
     where: {
       companyId,
@@ -373,7 +375,7 @@ export async function accountQuickReport(companyId: string, accountId: string, f
     const others = [...new Set(
       line.journalEntry.lines
         .filter((other) => other.accountId !== accountId)
-        .map((other) => other.account.name)
+        .map((other) => paths.get(other.accountId) ?? other.account.name)
         .filter(Boolean),
     )];
     return {
@@ -388,7 +390,7 @@ export async function accountQuickReport(companyId: string, accountId: string, f
     };
   });
   return {
-    accountName: account.name,
+    accountName: paths.get(account.id) ?? account.name,
     typeName: account.accountType.name,
     from,
     to,
@@ -406,6 +408,7 @@ export async function createAccount(input: {
   description?: string | null;
   note?: string | null;
   isActive?: boolean;
+  isPettyCash?: boolean;
 }) {
   const name = input.name.trim();
   if (!name) throw new AccountingError('Enter an account name.');
@@ -439,6 +442,7 @@ export async function createAccount(input: {
       description: input.description?.trim() || null,
       note: input.note?.trim() || null,
       isActive: input.isActive !== false,
+      isPettyCash: input.isPettyCash ?? null,
     },
   });
 }
@@ -453,6 +457,7 @@ export async function updateAccount(input: {
   description?: string | null;
   note?: string | null;
   isActive?: boolean;
+  isPettyCash?: boolean;
   applyToChildren?: boolean;
 }) {
   const current = await prisma.ledgerAccount.findFirst({
@@ -506,6 +511,7 @@ export async function updateAccount(input: {
         description: input.description?.trim() || null,
         note: input.note?.trim() || null,
         ...(typeof input.isActive === 'boolean' ? { isActive: input.isActive } : {}),
+        ...(typeof input.isPettyCash === 'boolean' ? { isPettyCash: input.isPettyCash } : {}),
       },
     });
     if (typeChanged && input.applyToChildren) {
@@ -553,7 +559,7 @@ export async function deleteAccount(companyId: string, id: string) {
   const usedByMaterial = await prisma.material.count({
     where: {
       companyId,
-      OR: [{ incomeAccountId: current.id }, { cogsAccountId: current.id }],
+      OR: [{ incomeAccountId: current.id }, { cogsAccountId: current.id }, { inventoryAccountId: current.id }],
     },
   });
   if (usedByMaterial > 0) {
@@ -626,9 +632,9 @@ async function assertPostableAccounts(tx: Tx, companyId: string, accountIds: str
   });
   if (accounts.length !== unique.length) throw new AccountingError('One of the accounts was not found.');
   for (const account of accounts) {
-    if (!account.isActive) throw new AccountingError(`${account.name} is inactive. Choose another account.`);
+    if (!account.isActive) throw new AccountingError(`${await loadAccountPathName(tx, companyId, account)} is inactive. Choose another account.`);
     if (account._count.children > 0) {
-      throw new AccountingError(`${account.name} has subaccounts. Post to a subaccount.`);
+      throw new AccountingError(`${await loadAccountPathName(tx, companyId, account)} has subaccounts. Post to a subaccount.`);
     }
   }
 }
@@ -647,6 +653,7 @@ function lineCreateData(companyId: string, journalEntryId: string, lines: Return
     vatItem: line.vatItem,
     billable: line.billable,
     jobLabel: line.jobLabel,
+    materialId: line.materialId,
   }));
 }
 
@@ -654,6 +661,20 @@ const entryInclude = {
   lines: { orderBy: { sortOrder: 'asc' as const }, include: { account: { select: { id: true, name: true } } } },
   attachments: { orderBy: { createdAt: 'asc' as const } },
 };
+
+/** Puts the parent accounts in front of each line's account name, such as "Accounts Receivable:Asif Ali". */
+function withAccountPaths<T extends { lines: Array<{ accountId: string; account: { name: string } }> }>(
+  entries: T[],
+  paths: ReadonlyMap<string, string>,
+): T[] {
+  return entries.map((entry) => ({
+    ...entry,
+    lines: entry.lines.map((line) => ({
+      ...line,
+      account: { ...line.account, name: paths.get(line.accountId) ?? line.account.name },
+    })),
+  }));
+}
 
 function searchDate(value: string): Date | null {
   const iso = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -675,11 +696,14 @@ function searchDate(value: string): Date | null {
 export async function listJournals(companyId: string, query: string) {
   const q = query.trim();
   if (!q) return [];
+  const paths = await loadAccountPathNames(prisma, companyId);
+  const needle = q.toLowerCase().replace(/\s*:\s*/g, ':');
+  const accountIds = [...paths].filter(([, name]) => name.toLowerCase().includes(needle)).map(([id]) => id);
   const or: Prisma.JournalEntryWhereInput[] = [
     { lines: { some: { memo: { contains: q, mode: 'insensitive' } } } },
     { lines: { some: { partyName: { contains: q, mode: 'insensitive' } } } },
     { lines: { some: { jobLabel: { contains: q, mode: 'insensitive' } } } },
-    { lines: { some: { account: { name: { contains: q, mode: 'insensitive' } } } } },
+    { lines: { some: { accountId: { in: accountIds } } } },
   ];
   if (/^\d+$/.test(q)) or.push({ entryNumber: Number(q) });
   const date = searchDate(q);
@@ -689,20 +713,25 @@ export async function listJournals(companyId: string, query: string) {
     const decimal = filsToDecimalString(money.fils);
     or.push({ lines: { some: { OR: [{ debit: decimal }, { credit: decimal }] } } });
   }
-  return prisma.journalEntry.findMany({
+  const entries = await prisma.journalEntry.findMany({
     where: { companyId, OR: or },
     include: entryInclude,
     orderBy: [{ entryNumber: 'desc' }],
     take: 20,
   });
+  return withAccountPaths(entries, paths);
 }
 
 export async function listAllJournals(companyId: string) {
-  return prisma.journalEntry.findMany({
-    where: { companyId },
-    include: entryInclude,
-    orderBy: [{ entryNumber: 'desc' }],
-  });
+  const [entries, paths] = await Promise.all([
+    prisma.journalEntry.findMany({
+      where: { companyId },
+      include: entryInclude,
+      orderBy: [{ entryNumber: 'desc' }],
+    }),
+    loadAccountPathNames(prisma, companyId),
+  ]);
+  return withAccountPaths(entries, paths);
 }
 
 export async function getJournal(companyId: string, id: string) {
@@ -765,6 +794,32 @@ export async function insertSavedJournalTx(
   return id;
 }
 
+/**
+ * The inventory account each material on these lines uses now. When a material moves to another account its stock
+ * value moves too, so undoing an older stock entry has to undo it there.
+ */
+async function stockAccountsNow(
+  tx: Tx,
+  companyId: string,
+  lines: Array<{ materialId: string | null }>,
+): Promise<Map<string, string>> {
+  const materialIds = [...new Set(lines.map((line) => line.materialId).filter((id): id is string => Boolean(id)))];
+  const accounts = new Map<string, string>();
+  if (materialIds.length === 0) return accounts;
+  const [materials, inventory] = await Promise.all([
+    tx.material.findMany({
+      where: { companyId, id: { in: materialIds } },
+      select: { id: true, inventoryAccountId: true },
+    }),
+    tx.ledgerAccount.findFirst({ where: { companyId, systemKey: 'inventory' }, select: { id: true } }),
+  ]);
+  for (const material of materials) {
+    const accountId = material.inventoryAccountId ?? inventory?.id;
+    if (accountId) accounts.set(material.id, accountId);
+  }
+  return accounts;
+}
+
 /** Saved reversal inside the caller's transaction. A draft reversal does not change the trial balance. */
 export async function insertSavedReversalTx(
   tx: Tx,
@@ -806,12 +861,13 @@ export async function insertSavedReversalTx(
     },
   });
   if (source.lines.length > 0) {
+    const stockAccounts = await stockAccountsNow(tx, input.companyId, source.lines);
     await tx.journalLine.createMany({
       data: source.lines.map((line) => ({
         id: randomUUID(),
         companyId: input.companyId,
         journalEntryId: id,
-        accountId: line.accountId,
+        accountId: (line.materialId && stockAccounts.get(line.materialId)) || line.accountId,
         sortOrder: line.sortOrder,
         debit: line.credit,
         credit: line.debit,
@@ -820,6 +876,7 @@ export async function insertSavedReversalTx(
         vatItem: line.vatItem,
         billable: line.billable,
         jobLabel: line.jobLabel,
+        materialId: line.materialId,
       })),
     });
   }
@@ -1132,6 +1189,7 @@ export async function trialBalance(companyId: string) {
     where: { companyId, id: { in: grouped.map((row) => row.accountId) } },
     include: { accountType: { include: { statementGroup: true } } },
   });
+  const paths = await loadAccountPathNames(prisma, companyId);
   const byId = new Map(accounts.map((account) => [account.id, account]));
   const rows = grouped.flatMap((row) => {
     const account = byId.get(row.accountId);
@@ -1144,7 +1202,7 @@ export async function trialBalance(companyId: string) {
     if (net === 0) return [];
     return [{
       accountId: account.id,
-      name: account.name,
+      name: paths.get(account.id) ?? account.name,
       statementGroupName: account.accountType.statementGroup.name,
       typeName: account.accountType.name,
       debitFils: net > 0 ? net : 0,

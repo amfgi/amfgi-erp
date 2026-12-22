@@ -1,13 +1,14 @@
 import { prisma } from '@/lib/db/prisma';
 import { accountingErrorResponse, requireAccountingCompany } from '@/lib/accounting/http';
 import { paySupplierBills } from '@/lib/accounting/supplierPayables';
+import { PAYMENT_METHODS } from '@/lib/accounting/paymentMethod';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
 import { z } from 'zod';
 
 const BatchSchema = z.object({
   receiptNumbers: z.array(z.string().min(1)).min(2),
   batchKey: z.string().min(1),
-  method: z.enum(['CASH', 'CHEQUE']),
+  method: z.enum(PAYMENT_METHODS),
   date: z.string().min(1),
   cashAccountId: z.string().optional(),
   bankAccountId: z.string().optional(),

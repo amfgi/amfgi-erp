@@ -4,8 +4,9 @@ import { receiptBillJournalLines } from '@/lib/accounting/supplierPayables';
 describe('receipt bill posting', () => {
   it('debits Inventory and VAT and credits the supplier', () => {
     const lines = receiptBillJournalLines({
-      inventoryAccountId: 'inventory',
-      inventoryFils: 10000,
+      inventory: [
+        { accountId: 'inventory', materialId: 'resin', fils: 10000 },
+      ],
       vatAccountId: 'vat',
       taxFils: 500,
       billedNotReceivedAccountId: null,

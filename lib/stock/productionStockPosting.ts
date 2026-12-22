@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import { postProductionStockEntry, reverseProductionStockEntry } from '@/lib/accounting/inventoryLedger';
 import { buildTransactionActorFields, type AuditActorUser } from '@/lib/utils/auditActor';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { createTransactionBatchRecords } from '@/lib/utils/transactionBatchLinks';
@@ -200,6 +201,15 @@ export async function postProductionStockForProgressEntry(tx: Tx, params: Postin
     },
   });
 
+  await postProductionStockEntry(tx, {
+    companyId: params.companyId,
+    userId: params.user.id ?? null,
+    transactionId: transaction.id,
+    materialId: link.materialId,
+    value: totalCost,
+    entryDate: params.entryDate,
+  });
+
   return tx.productionStockPosting.create({
     data: {
       id: randomUUID(),
@@ -251,6 +261,23 @@ export async function syncProductionStockPostingForProgressEntry(tx: Tx, params:
   const unitCost = decimalToNumberOrZero(posting.material.unitCost);
   const nextTotalCost = unitCost * nextQuantity;
 
+  const syncEntry = async () => {
+    const batch = await tx.stockBatch.findUnique({
+      where: { id: posting.stockBatchId },
+      select: { quantityReceived: true, unitCost: true },
+    });
+    if (!batch) return;
+    await postProductionStockEntry(tx, {
+      companyId: params.companyId,
+      userId: params.user.id ?? null,
+      transactionId: posting.transactionId,
+      materialId: posting.materialId,
+      value: decimalToNumberOrZero(batch.quantityReceived) * decimalToNumberOrZero(batch.unitCost),
+      entryDate: params.entryDate,
+      onlyIfPosted: true,
+    });
+  };
+
   if (Math.abs(delta) < 0.0005) {
     await tx.transaction.update({
       where: { id: posting.transactionId },
@@ -260,6 +287,7 @@ export async function syncProductionStockPostingForProgressEntry(tx: Tx, params:
         averageCost: unitCost,
       },
     });
+    await syncEntry();
     return posting;
   }
 
@@ -325,6 +353,8 @@ export async function syncProductionStockPostingForProgressEntry(tx: Tx, params:
     },
   });
 
+  await syncEntry();
+
   return tx.productionStockPosting.update({
     where: { id: posting.id },
     data: {
@@ -389,6 +419,8 @@ export async function reverseProductionStockPostingForProgressEntry(
       },
     },
   });
+
+  await reverseProductionStockEntry(tx, { companyId, userId: user.id ?? null, transactionId: posting.transactionId });
 
   const actorFields = buildTransactionActorFields(user);
   const unitCost = decimalToNumberOrZero(posting.material.unitCost);

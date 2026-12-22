@@ -459,7 +459,7 @@ export default function SupplierEditor({
                   <span className="mt-2 block rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-700 dark:border-slate-800 dark:text-slate-200">
                     {supplier?.payableLedger?.dedicated
                       ? supplier.payableLedger.dedicated.accountName
-                      : `Accounts Payable / ${form.name.trim() || 'Supplier name'}`}
+                      : `Accounts Payable (A/P):${form.name.trim() || 'Supplier name'}`}
                   </span>
                 ) : null}
               </span>

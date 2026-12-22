@@ -85,6 +85,8 @@ const ROUTES: RouteDef[] = [
   { pattern: '/accounting/trial-balance', label: 'Trial balance', parent: '/accounting' },
   { pattern: '/accounting/pay-bill', label: 'Pay bill', parent: '/accounting' },
   { pattern: '/accounting/cheques', label: 'Cheques', parent: '/accounting' },
+  { pattern: '/accounting/deposit', label: 'Deposit', parent: '/accounting' },
+  { pattern: '/accounting/inventory', label: 'Inventory check', parent: '/accounting' },
   { pattern: '/accounting/reports', label: 'Reports', parent: '/accounting' },
   { pattern: '/accounting/vat', label: 'VAT', parent: '/accounting' },
 

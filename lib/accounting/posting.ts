@@ -9,6 +9,8 @@ export type JournalLineInput = {
   vatItem?: string | null;
   billable?: boolean;
   jobLabel?: string | null;
+  /** Set on a stock line only: the material whose stock moved. */
+  materialId?: string | null;
 };
 
 export type PreparedJournalLine = {
@@ -20,6 +22,7 @@ export type PreparedJournalLine = {
   vatItem: string | null;
   billable: boolean;
   jobLabel: string | null;
+  materialId: string | null;
 };
 
 function cleanText(value: string | null | undefined, max: number): string | null {
@@ -52,6 +55,7 @@ export function prepareJournalLines(
       vatItem: cleanText(line.vatItem, 40),
       billable: Boolean(line.billable),
       jobLabel: cleanText(line.jobLabel, 200),
+      materialId: line.materialId?.trim() || null,
     });
   }
 

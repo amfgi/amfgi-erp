@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 
+import { childAccountName } from '@/lib/accounting/accountPath';
 import { payableControlProblem, type PostingSideFacts } from '@/lib/accounting/rules';
 
 type Db = Prisma.TransactionClient | PrismaClient;
@@ -41,6 +42,7 @@ export type PayableLedgerChoice = {
 
 type ControlFacts = PostingSideFacts & {
   id: string;
+  name: string;
   accountTypeId: string;
 };
 
@@ -129,6 +131,7 @@ function nameClashMessage(name: string): string {
 
 const controlSelect = {
   id: true,
+  name: true,
   isActive: true,
   parentId: true,
   accountTypeId: true,
@@ -153,6 +156,7 @@ const leafSelect = {
 
 function controlFrom(row: {
   id: string;
+  name: string;
   isActive: boolean;
   parentId: string | null;
   accountTypeId: string;
@@ -164,6 +168,7 @@ function controlFrom(row: {
   if (!row) return null;
   return {
     id: row.id,
+    name: row.name,
     accountTypeId: row.accountTypeId,
     isActive: row.isActive,
     isRoot: row.parentId == null,
@@ -218,6 +223,10 @@ function requireControl(control: ControlFacts | null): ControlFacts {
   return control;
 }
 
+function ledgerName(leaf: LeafFacts, control: ControlFacts): string {
+  return leaf.parentId === control.id ? childAccountName(control.name, leaf.name) : leaf.name;
+}
+
 function usable(leaf: LeafFacts | null, control: ControlFacts): boolean {
   return leafFactsProblem(leaf, control.id, control.accountTypeId) === null;
 }
@@ -254,7 +263,7 @@ function sharedWith(account: LeafFacts, people: Array<{ id: string; name: string
 function dedicatedView(account: LeafFacts, control: ControlFacts, people: Array<{ id: string; name: string; payableAccountId: string | null }>, supplierId: string) {
   return {
     accountId: account.id,
-    accountName: account.name,
+    accountName: ledgerName(account, control),
     inactive: !usable(account, control),
     sharedWith: sharedWith(account, people, supplierId),
   };
@@ -320,7 +329,7 @@ export async function payableLinksForSuppliers(
     result.set(supplier.id, {
       mode,
       accountId: current.id,
-      accountName: current.name,
+      accountName: ledgerName(current, control),
       inactive: !usable(current, control),
       sharedWith: sharedWith(current, people, supplier.id),
       dedicated,
@@ -345,7 +354,7 @@ export async function listPayableLedgerChoices(
   const people = await peopleForAccounts(db, companyId, leaves);
   return leaves.map((leaf) => ({
     id: leaf.id,
-    name: leaf.name,
+    name: ledgerName(leaf, control),
     code: leaf.code,
     sharedWith: sharedWith(leaf, people, exceptSupplierId ?? null),
   }));

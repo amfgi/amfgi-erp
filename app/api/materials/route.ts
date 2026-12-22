@@ -12,6 +12,7 @@ import {
 import { applyMaterialWarehouseDelta } from '@/lib/warehouses/stockWarehouses';
 import { canViewFormulaMaterialsApi } from '@/lib/permissions/stockModuleAccess';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
+import { postMaterialOpeningStock } from '@/lib/accounting/inventoryLedger';
 import { resolveMaterialPostingAccounts } from '@/lib/accounting/materialLedgers';
 import { AccountingError } from '@/lib/accounting/service';
 import { isDynamicStockAssembly } from '@/lib/utils/materialAssembly';
@@ -117,6 +118,7 @@ const MaterialSchema = z.object({
     .optional(),
   incomeAccountId: optionalAccountId(),
   cogsAccountId: optionalAccountId(),
+  inventoryAccountId: optionalAccountId(),
 });
 
 function optionalAccountId() {
@@ -254,7 +256,7 @@ export async function POST(req: Request) {
   try {
     material = await prisma.$transaction(async (tx) => {
     if (existing && !existing.isActive) {
-      await permanentlyDeleteMaterial(tx, { companyId, materialId: existing.id });
+      await permanentlyDeleteMaterial(tx, { companyId, materialId: existing.id, userId: session.user.id ?? null });
     }
     const categoryRef = await resolveCategoryRef(tx, companyId, {
       id: parsed.data.categoryId,
@@ -269,14 +271,21 @@ export async function POST(req: Request) {
       companyId,
       incomeAccountId: parsed.data.incomeAccountId,
       cogsAccountId: parsed.data.cogsAccountId,
+      inventoryAccountId: parsed.data.inventoryAccountId,
     });
-    const { incomeAccountId: _incomeAccountId, cogsAccountId: _cogsAccountId, ...materialInput } = parsed.data;
+    const {
+      incomeAccountId: _incomeAccountId,
+      cogsAccountId: _cogsAccountId,
+      inventoryAccountId: _inventoryAccountId,
+      ...materialInput
+    } = parsed.data;
 
     const mat = await tx.material.create({
       data: {
         ...materialInput,
         incomeAccountId: accounts.incomeAccountId,
         cogsAccountId: accounts.cogsAccountId,
+        inventoryAccountId: accounts.inventoryAccountId,
         allowNegativeConsumption: parsed.data.allowNegativeConsumption ?? false,
         externalItemName: parsed.data.externalItemName ?? null,
         ids: parsed.data.ids?.trim() || null,
@@ -364,6 +373,15 @@ export async function POST(req: Request) {
           expiryDate: null,
           notes: 'Created on material setup',
         },
+      });
+    }
+
+    if (openingStock > 0) {
+      await postMaterialOpeningStock(tx, {
+        companyId,
+        userId: session.user.id ?? null,
+        key: `material-opening:${mat.id}`,
+        materials: [{ materialId: mat.id, name: mat.name, value: openingStock * decimalToNumberOrZero(parsed.data.unitCost) }],
       });
     }
 

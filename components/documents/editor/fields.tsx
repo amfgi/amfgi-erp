@@ -20,7 +20,7 @@ export function DocumentDateField({ value, onChange }: { value: string; onChange
       onChange={(event) => {
         if (event.target.value) onChange(event.target.value);
       }}
-      className="h-auto w-[28mm] border-0 bg-transparent px-0 py-0 shadow-none"
+      className="h-auto w-[28mm] rounded-none border-0 bg-transparent px-0 py-0 shadow-none"
     />
   );
 }

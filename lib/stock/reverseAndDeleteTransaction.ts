@@ -24,9 +24,11 @@ export async function reverseAndDeleteStockTransaction(
     transactionId: string;
     sessionUser: AuditActorUser;
     deleteLinkedReturns?: boolean;
+    /** Date of the expense reversal. Left out, it takes the date of the entry it undoes. */
+    journalDate?: Date;
   }
 ) {
-  const { companyId, transactionId, sessionUser, deleteLinkedReturns = true } = params;
+  const { companyId, transactionId, sessionUser, deleteLinkedReturns = true, journalDate } = params;
   const actorFields = buildTransactionActorFields(sessionUser);
 
   const txn = await tx.transaction.findFirst({
@@ -128,6 +130,7 @@ export async function reverseAndDeleteStockTransaction(
         transactionId: returnTxn.id,
         sessionUser,
         deleteLinkedReturns: false,
+        journalDate,
       });
     }
   }
@@ -137,12 +140,14 @@ export async function reverseAndDeleteStockTransaction(
       companyId,
       userId: sessionUser.id ?? null,
       returnId: txn.id,
+      entryDate: journalDate,
     });
   } else if (txn.type === 'STOCK_OUT') {
     await reverseDispatchExpenseJournal(tx, {
       companyId,
       userId: sessionUser.id ?? null,
       stockOutId: txn.id,
+      entryDate: journalDate,
     });
   }
 

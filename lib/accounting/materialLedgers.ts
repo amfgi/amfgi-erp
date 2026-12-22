@@ -1,9 +1,11 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
+import { accountPathNames } from '@/lib/accounting/accountPath';
 import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
 import {
   materialAccountProblem,
   materialChoiceConflict,
+  materialInventoryAccountProblem,
   materialParentProblem,
   planMaterialLeaves,
   type MaterialLedgerAccountSnapshot,
@@ -11,6 +13,9 @@ import {
   type MaterialLinkSnapshot,
   type MaterialParentSnapshot,
 } from '@/lib/accounting/rules';
+import { isPettyCashAccount } from '@/lib/accounting/paymentMethod';
+import { moveMaterialStockAccount } from '@/lib/accounting/inventoryLedger';
+import { loadMaterialStockValue } from '@/lib/accounting/stockLedger';
 import { AccountingError } from '@/lib/accounting/service';
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -39,9 +44,11 @@ const accountSelect = {
   systemKey: true,
   customerId: true,
   supplierId: true,
+  isPettyCash: true,
   accountTypeId: true,
   accountType: {
     select: {
+      systemKey: true,
       increaseSide: true,
       statementGroup: { select: { reportsOn: true, normalSide: true } },
     },
@@ -70,6 +77,8 @@ function toSnapshot(row: AccountRow): MaterialLedgerAccountSnapshot {
     increaseSide: row.accountType.increaseSide,
     reportsOn: row.accountType.statementGroup.reportsOn,
     normalSide: row.accountType.statementGroup.normalSide,
+    typeKey: row.accountType.systemKey,
+    pettyCash: isPettyCashAccount(row),
   };
 }
 
@@ -105,6 +114,7 @@ async function loadRows(db: Db, companyId: string) {
   const ownedAccountIds = owners.flatMap((row) => [row.incomeAccountId, row.cogsAccountId].filter((id): id is string => Boolean(id)));
   const sales = accounts.find((row) => row.systemKey === 'sales');
   const cogs = accounts.find((row) => row.systemKey === 'cost_of_goods_sold');
+  const inventory = accounts.find((row) => row.systemKey === 'inventory');
   return {
     accounts: accounts.map(toSnapshot),
     chain: accounts.map((row) => ({ id: row.id, parentId: row.parentId })),
@@ -112,6 +122,7 @@ async function loadRows(db: Db, companyId: string) {
     ownedAccountIds,
     incomeParent: toParent(sales),
     costParent: toParent(cogs),
+    inventoryDefault: toParent(inventory),
   };
 }
 
@@ -149,39 +160,48 @@ function assertChoice(
   if (problem) throw new AccountingError(problem, 422);
 }
 
-/** Fills a missing choice with Sales of Product Income or Cost of sales, then rejects a bad id. */
+function assertInventoryChoice(accountId: string | null, loaded: Awaited<ReturnType<typeof loadRows>>) {
+  if (!accountId) return;
+  const problem = materialInventoryAccountProblem(accountById(loaded.accounts, accountId), loaded.inventoryDefault);
+  if (problem) throw new AccountingError(problem, 422);
+}
+
+/** Fills a missing choice with Sales of Product Income, Cost of sales or Inventory, then rejects a bad id. */
 export async function resolveMaterialPostingAccounts(
   db: Db,
-  input: { companyId: string; incomeAccountId?: string | null; cogsAccountId?: string | null },
-): Promise<{ incomeAccountId: string; cogsAccountId: string }> {
+  input: { companyId: string; incomeAccountId?: string | null; cogsAccountId?: string | null; inventoryAccountId?: string | null },
+): Promise<{ incomeAccountId: string; cogsAccountId: string; inventoryAccountId: string }> {
   await ensureAccountingDefaults(db, input.companyId);
   const defaults = await db.ledgerAccount.findMany({
-    where: { companyId: input.companyId, systemKey: { in: ['sales', 'cost_of_goods_sold'] } },
+    where: { companyId: input.companyId, systemKey: { in: ['sales', 'cost_of_goods_sold', 'inventory'] } },
     select: { id: true, systemKey: true },
   });
   const salesId = defaults.find((row) => row.systemKey === 'sales')?.id;
   const cogsId = defaults.find((row) => row.systemKey === 'cost_of_goods_sold')?.id;
-  if (!salesId || !cogsId) {
-    throw new AccountingError('Sales of Product Income or Cost of sales is missing on the chart.');
+  const inventoryId = defaults.find((row) => row.systemKey === 'inventory')?.id;
+  if (!salesId || !cogsId || !inventoryId) {
+    throw new AccountingError('Sales of Product Income, Cost of sales or Inventory is missing on the chart.');
   }
   const incomeAccountId = input.incomeAccountId?.trim() || salesId;
   const cogsAccountId = input.cogsAccountId?.trim() || cogsId;
-  await assertMaterialLedgerChoices(db, { companyId: input.companyId, incomeAccountId, cogsAccountId });
-  return { incomeAccountId, cogsAccountId };
+  const inventoryAccountId = input.inventoryAccountId?.trim() || inventoryId;
+  await assertMaterialLedgerChoices(db, { companyId: input.companyId, incomeAccountId, cogsAccountId, inventoryAccountId });
+  return { incomeAccountId, cogsAccountId, inventoryAccountId };
 }
 
 /** Rejects a chosen account before a material row is inserted. Blank choices are left for later. */
 export async function assertMaterialLedgerChoices(
   db: Db,
-  input: { companyId: string; incomeAccountId: string | null; cogsAccountId: string | null },
+  input: { companyId: string; incomeAccountId: string | null; cogsAccountId: string | null; inventoryAccountId?: string | null },
 ) {
-  if (!input.incomeAccountId && !input.cogsAccountId) return;
+  if (!input.incomeAccountId && !input.cogsAccountId && !input.inventoryAccountId) return;
   await ensureAccountingDefaults(db, input.companyId);
   const loaded = await loadRows(db, input.companyId);
   const conflict = materialChoiceConflict(input.incomeAccountId, input.cogsAccountId);
   if (conflict) throw new AccountingError(conflict, 422);
   assertChoice('income', input.incomeAccountId, loaded);
   assertChoice('cost', input.cogsAccountId, loaded);
+  assertInventoryChoice(input.inventoryAccountId ?? null, loaded);
 }
 export async function attachMaterialLedgerChoices(
   db: Db,
@@ -223,21 +243,26 @@ export async function attachMaterialLedgerChoices(
   };
 }
 
-/** Stores a different account id. Does not create a leaf and does not clear a link. */
+/**
+ * Stores a different account id. Does not create a leaf and does not clear a link. A different inventory account
+ * also moves what the material's stock is worth now to the new account.
+ */
 export async function saveChangedMaterialLedgerChoices(
-  db: Db,
+  db: Prisma.TransactionClient,
   input: {
     companyId: string;
     materialId: string;
+    userId?: string | null;
     incomeAccountId?: string;
     cogsAccountId?: string;
+    inventoryAccountId?: string;
   },
 ) {
-  if (!input.incomeAccountId && !input.cogsAccountId) return;
+  if (!input.incomeAccountId && !input.cogsAccountId && !input.inventoryAccountId) return;
   const loaded = await loadRows(db, input.companyId);
   const current = await db.material.findFirst({
     where: { id: input.materialId, companyId: input.companyId },
-    select: { incomeAccountId: true, cogsAccountId: true },
+    select: { incomeAccountId: true, cogsAccountId: true, inventoryAccountId: true },
   });
   const nextIncome = input.incomeAccountId ?? current?.incomeAccountId ?? null;
   const nextCogs = input.cogsAccountId ?? current?.cogsAccountId ?? null;
@@ -245,13 +270,26 @@ export async function saveChangedMaterialLedgerChoices(
   if (conflict) throw new AccountingError(conflict, 422);
   if (input.incomeAccountId) assertChoice('income', input.incomeAccountId, loaded);
   if (input.cogsAccountId) assertChoice('cost', input.cogsAccountId, loaded);
+  const currentInventory = current?.inventoryAccountId ?? loaded.inventoryDefault?.id ?? null;
+  const movesStock = Boolean(input.inventoryAccountId) && input.inventoryAccountId !== currentInventory;
+  if (movesStock) assertInventoryChoice(input.inventoryAccountId ?? null, loaded);
   await db.material.update({
     where: { id: input.materialId },
     data: {
       ...(input.incomeAccountId ? { incomeAccountId: input.incomeAccountId } : {}),
       ...(input.cogsAccountId ? { cogsAccountId: input.cogsAccountId } : {}),
+      ...(input.inventoryAccountId ? { inventoryAccountId: input.inventoryAccountId } : {}),
     },
   });
+  if (movesStock && currentInventory && input.inventoryAccountId) {
+    await moveMaterialStockAccount(db, {
+      companyId: input.companyId,
+      userId: input.userId ?? null,
+      materialId: input.materialId,
+      fromAccountId: currentInventory,
+      toAccountId: input.inventoryAccountId,
+    });
+  }
 }
 
 export async function listMaterialLedgerChoices(companyId: string) {
@@ -259,38 +297,39 @@ export async function listMaterialLedgerChoices(companyId: string) {
   const loaded = await loadRows(prisma, companyId);
   const income = choiceLabels(loaded, 'income');
   const cost = choiceLabels(loaded, 'cost');
-  return { income, cost };
+  const inventory = choiceLabels(loaded, 'inventory');
+  return { income, cost, inventory };
 }
 
-function choiceLabels(loaded: Awaited<ReturnType<typeof loadRows>>, side: MaterialLedgerSide) {
-  const parent = side === 'income' ? loaded.incomeParent : loaded.costParent;
-  const choices = loaded.accounts.filter((row) => materialAccountProblem(side, row, parent, loaded.chain) === null);
-  const counts = new Map<string, number>();
-  for (const row of choices) {
-    const key = row.name.toLowerCase();
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  const byId = new Map(loaded.accounts.map((row) => [row.id, row]));
+function choiceLabels(loaded: Awaited<ReturnType<typeof loadRows>>, side: MaterialLedgerSide | 'inventory') {
+  const choices = loaded.accounts.filter((row) => {
+    if (side === 'inventory') return materialInventoryAccountProblem(row, loaded.inventoryDefault) === null;
+    const parent = side === 'income' ? loaded.incomeParent : loaded.costParent;
+    return materialAccountProblem(side, row, parent, loaded.chain) === null;
+  });
+  const paths = accountPathNames(loaded.accounts);
   return choices
-    .map((row) => {
-      const shared = (counts.get(row.name.toLowerCase()) ?? 0) > 1;
-      const parentName = row.parentId ? byId.get(row.parentId)?.name : '';
-      return {
-        id: row.id,
-        label: shared && parentName ? `${row.name} (${parentName})` : row.name,
-        systemKey: row.systemKey,
-      };
-    })
+    .map((row) => ({ id: row.id, label: paths.get(row.id) ?? row.name, systemKey: row.systemKey }))
     .sort((left, right) => left.label.localeCompare(right.label));
 }
 
 export async function materialLedgerStatus(
   db: Db,
   companyId: string,
-  material: MaterialLinkSnapshot,
+  material: MaterialLinkSnapshot & { inventoryAccountId?: string | null },
 ) {
-  const loaded = await loadRows(db, companyId);
+  const [loaded, stockValue] = await Promise.all([
+    loadRows(db, companyId),
+    loadMaterialStockValue(db, companyId, material.id),
+  ]);
+  const inventoryAccountId = material.inventoryAccountId ?? loaded.inventoryDefault?.id ?? null;
+  const inventoryAccount = accountById(loaded.accounts, inventoryAccountId);
   return {
+    inventoryAccountId,
+    inventoryAccountName: inventoryAccount ? accountPathNames(loaded.accounts).get(inventoryAccount.id) ?? null : null,
+    inventoryAccountProblem: materialInventoryAccountProblem(inventoryAccount, loaded.inventoryDefault),
+    /** What the stock on hand is worth. It moves along when the inventory account changes. */
+    stockValue: Math.round(stockValue * 100) / 100,
     incomeAccountName: accountById(loaded.accounts, material.incomeAccountId)?.name ?? null,
     cogsAccountName: accountById(loaded.accounts, material.cogsAccountId)?.name ?? null,
     incomeAccountProblem: openLinkProblem('income', material, loaded),
@@ -346,7 +385,7 @@ export async function renameMaterialLedgerLeaves(
       where: {
         companyId: input.companyId,
         id: { not: input.materialId },
-        OR: [{ incomeAccountId: account.id }, { cogsAccountId: account.id }],
+        OR: [{ incomeAccountId: account.id }, { cogsAccountId: account.id }, { inventoryAccountId: account.id }],
       },
     });
     if (others > 0) continue;
@@ -385,7 +424,7 @@ export async function removePrivateMaterialLeaf(
   const stillUsed = await db.material.count({
     where: {
       companyId,
-      OR: [{ incomeAccountId: account.id }, { cogsAccountId: account.id }],
+      OR: [{ incomeAccountId: account.id }, { cogsAccountId: account.id }, { inventoryAccountId: account.id }],
     },
   });
   if (stillUsed > 0) return;

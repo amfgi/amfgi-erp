@@ -28,6 +28,33 @@ import { fallbackPages, packPages, pagesMatchBlocks, samePagePlan, type PageSlic
 
 const HISTORY_LIMIT = 80;
 
+/** The Word keyboard shortcut a key press stands for, as an editor command and its value. */
+function wordShortcut(event: KeyboardEvent): [string, string?] | null {
+  const code = event.code;
+  const key = event.key.toLowerCase();
+  const is = (letter: string) => code === `Key${letter.toUpperCase()}` || key === letter;
+  if (event.shiftKey) {
+    if (code === 'Period' || key === '>') return ['fontStep', 'up'];
+    if (code === 'Comma' || key === '<') return ['fontStep', 'down'];
+    if (is('x')) return ['strikeThrough'];
+    if (is('l')) return ['insertUnorderedList'];
+    if (code === 'Equal' || key === '+') return ['superscript'];
+    return null;
+  }
+  if (is('b')) return ['bold'];
+  if (is('i')) return ['italic'];
+  if (is('u')) return ['underline'];
+  if (is('l')) return ['justifyLeft'];
+  if (is('e')) return ['justifyCenter'];
+  if (is('r')) return ['justifyRight'];
+  if (is('j')) return ['justifyFull'];
+  if (code === 'BracketRight' || key === ']') return ['fontStep', 'up'];
+  if (code === 'BracketLeft' || key === '[') return ['fontStep', 'down'];
+  if (code === 'Equal' || key === '=') return ['subscript'];
+  if (code === 'Space' || key === ' ') return ['removeFormat'];
+  return null;
+}
+
 export function useSheetEditor<D>({
   document,
   onChange,
@@ -70,6 +97,7 @@ export function useSheetEditor<D>({
   const documentRef = useRef(document);
   const undoEditRef = useRef<() => void>(() => {});
   const redoEditRef = useRef<() => void>(() => {});
+  const formatKeyRef = useRef<(command: string, value?: string) => void>(() => {});
   documentRef.current = document;
   const caretHold = useRef<{ blockId: string; fieldIndex: number; offset: number } | null>(null);
   const [pagesOfIds, setPagesOfIds] = useState<PageSlice[][] | null>(null);
@@ -142,6 +170,10 @@ export function useSheetEditor<D>({
   }
 
   undoEditRef.current = undoEdit;
+  formatKeyRef.current = (command, value) => {
+    prepareFormat();
+    applyCommand(command, value);
+  };
   redoEditRef.current = redoEdit;
 
   const pages = pagesMatchBlocks(pagesOfIds, blockIds) && pagesOfIds ? pagesOfIds : fallbackPages(blockIds);
@@ -218,6 +250,17 @@ export function useSheetEditor<D>({
       if (event.altKey || event.isComposing || !(event.ctrlKey || event.metaKey)) return;
       const code = event.code;
       const key = event.key.toLowerCase();
+      // Word's shortcuts while typing in the sheet. Taken here so the browser's and the page's own
+      // (Ctrl+B opens or closes the sidebar, Ctrl+R reloads) do not fire while the user is writing.
+      const shortcut = wordShortcut(event);
+      if (shortcut) {
+        const host = shortcutHost(event);
+        if (!host?.closest('[contenteditable="true"]')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        formatKeyRef.current(shortcut[0], shortcut[1]);
+        return;
+      }
       const redo = code === 'KeyY' || key === 'y' || ((code === 'KeyZ' || key === 'z') && event.shiftKey);
       const undo = (code === 'KeyZ' || key === 'z') && !event.shiftKey;
       if (!undo && !redo) return;

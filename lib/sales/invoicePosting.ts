@@ -157,6 +157,8 @@ export function invoiceJournalLines(input: {
   vatFils: number;
   receivableAccountId: string;
   salesAccountId: string;
+  /** Sales split over the materials' income accounts. Left out, all of it goes to salesAccountId. */
+  sales?: Array<{ accountId: string; fils: number }>;
   vatAccountId: string | null;
   memo: string;
   partyName: string | null;
@@ -170,6 +172,10 @@ export function invoiceJournalLines(input: {
   if (input.vatFils > 0 && !input.vatAccountId) {
     throw new Error('The VAT account is missing on the chart. Add it before converting this invoice.');
   }
+  const sales = input.sales ?? [{ accountId: input.salesAccountId, fils: input.subtotalFils }];
+  if (sales.reduce((sum, row) => sum + row.fils, 0) !== input.subtotalFils) {
+    throw new Error('The invoice lines do not add up to its total.');
+  }
   const totalFils = input.subtotalFils + input.vatFils;
   const lines: JournalLineInput[] = [
     {
@@ -179,13 +185,13 @@ export function invoiceJournalLines(input: {
       memo: input.memo,
       partyName: input.partyName,
     },
-    {
-      accountId: input.salesAccountId,
+    ...sales.map((row) => ({
+      accountId: row.accountId,
       debit: '',
-      credit: filsToDecimalString(input.subtotalFils),
+      credit: filsToDecimalString(row.fils),
       memo: input.memo,
       partyName: input.partyName,
-    },
+    })),
   ];
   if (input.vatFils > 0 && input.vatAccountId) {
     lines.push({

@@ -62,6 +62,7 @@ type ReportTransaction = {
   deliveryNoteId: string | null;
   parentTransactionId: string | null;
   referenceType: string | null;
+  referenceId?: string | null;
   sourceModule: string;
   counterpartCompany: string | null;
   jobId: string | null;
@@ -135,6 +136,9 @@ function stockOutKind(txn: ReportTransaction): {
   if (txn.isDeliveryNote || txn.deliveryNoteId) {
     return { kind: 'dispatch_note', kindLabel: 'Dispatch note' };
   }
+  if (txn.referenceType === 'sales_invoice') {
+    return { kind: 'dispatch', kindLabel: 'Invoice' };
+  }
   return { kind: 'dispatch', kindLabel: 'Dispatch' };
 }
 
@@ -197,6 +201,9 @@ export function materialTransactionHref(
   }
 
   if (txn.type === 'STOCK_OUT') {
+    if (txn.referenceType === 'sales_invoice' && txn.referenceId) {
+      return `/sales/invoices/form?id=${encodeURIComponent(txn.referenceId)}`;
+    }
     if (txn.deliveryNoteId) {
       return `/stock/dispatch/delivery-note?deliveryNoteId=${encodeURIComponent(txn.deliveryNoteId)}`;
     }
@@ -245,6 +252,7 @@ function otherEntryKind(txn: ReportTransaction): {
 }
 
 function stockOutGroupKey(txn: ReportTransaction) {
+  if (txn.referenceType === 'sales_invoice' && txn.referenceId) return `invoice:${txn.referenceId}`;
   if (txn.deliveryNoteId) return `dn:${txn.deliveryNoteId}`;
   if (txn.isDeliveryNote) return `dn-txn:${txn.id}`;
   if (txn.jobId) return `dispatch:${txn.jobId}:${toDateOnly(txn.date)}`;
@@ -626,6 +634,7 @@ export const materialTransactionReportSelect = {
   deliveryNoteId: true,
   parentTransactionId: true,
   referenceType: true,
+  referenceId: true,
   sourceModule: true,
   counterpartCompany: true,
   jobId: true,

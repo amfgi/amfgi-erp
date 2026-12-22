@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import { postProductionStockEntry } from '@/lib/accounting/inventoryLedger';
 import { buildTransactionActorFields, type AuditActorUser } from '@/lib/utils/auditActor';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { applyMaterialWarehouseDelta } from '@/lib/warehouses/stockWarehouses';
@@ -121,6 +122,15 @@ export async function postFactoryProduction(tx: Tx, params: PostFactoryProductio
         updatedAt: new Date(),
         ...actorFields,
       },
+    });
+
+    await postProductionStockEntry(tx, {
+      companyId: params.companyId,
+      userId: params.user.id,
+      transactionId,
+      materialId: material.id,
+      value: totalCost,
+      entryDate: params.productionDate,
     });
 
     const createdLine = await tx.factoryProductionLine.create({

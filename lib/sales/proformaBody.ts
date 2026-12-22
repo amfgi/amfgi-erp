@@ -24,11 +24,15 @@ export function readProformaLine(line: unknown): ProformaLineInput {
 export function readProformaExtras(record: Record<string, unknown>) {
   const extras: {
     jobId?: string | null;
+    jobIds?: string[];
     lpoNumber?: string | null;
     deductions?: ProformaDeductionInput[];
     document?: unknown;
   } = {};
   if (has(record, 'jobId')) extras.jobId = typeof record.jobId === 'string' ? record.jobId : null;
+  if (has(record, 'jobIds')) {
+    extras.jobIds = Array.isArray(record.jobIds) ? record.jobIds.filter((id): id is string => typeof id === 'string') : [];
+  }
   if (has(record, 'lpoNumber')) extras.lpoNumber = typeof record.lpoNumber === 'string' ? record.lpoNumber : null;
   if (has(record, 'deductions')) {
     const rows = Array.isArray(record.deductions) ? record.deductions : [];
