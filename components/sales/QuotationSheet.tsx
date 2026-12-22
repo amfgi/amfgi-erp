@@ -92,6 +92,7 @@ import {
   type QuotationBlock,
   type QuotationDocument,
 } from '@/lib/sales/quotationDocument';
+import { LETTERHEAD_CLEAR_MM, LETTERHEAD_FOOTER_MM } from '@/lib/utils/companyLetterhead';
 
 const PAGE_INNER_MM = 229;
 
@@ -2980,7 +2981,7 @@ export function QuotationSheet({
           {pages.map((page, pageIndex) => (
             <article key={pageIndex} className="quotation-page quotation-pad relative mx-auto shrink-0 overflow-hidden shadow" style={{ width: '210mm', height: '297mm', maxHeight: '297mm', overflow: 'hidden', fontFamily: 'Calibri, Candara, Arial, sans-serif' }}>
               <img src={pad} alt="" className="pointer-events-none absolute inset-0 h-full w-full object-fill" />
-              <div className="relative z-[1] h-full px-[14mm] pb-[26mm] pt-[40mm]">
+              <div className="relative z-[1] h-full" style={{ padding: `${LETTERHEAD_CLEAR_MM.top}mm ${LETTERHEAD_CLEAR_MM.side}mm ${LETTERHEAD_CLEAR_MM.bottom}mm` }}>
                 <div data-quotation-frame className="overflow-hidden" style={{ height: `${PAGE_INNER_MM}mm` }}>
                 {page.some((slice) => slice.id === 'header') ? (
                   <div data-break="header">
@@ -3135,7 +3136,7 @@ export function QuotationSheet({
                 })}
                 </div>
               </div>
-              <p className="absolute bottom-[18mm] left-0 right-0 z-[1] text-center text-[10pt]">Page {pageIndex + 1} of {pages.length}</p>
+              <p className="absolute left-0 right-0 z-[1] text-center text-[10pt]" style={{ bottom: `${LETTERHEAD_FOOTER_MM}mm` }}>Page {pageIndex + 1} of {pages.length}</p>
             </article>
           ))}
         </div>

@@ -11,6 +11,13 @@ import { normalizeStockControlSettings, mergeStockControlSettingsIntoCompanySett
 import { Prisma }          from '@prisma/client';
 import { z }               from 'zod';
 
+const SignerSchema = z.object({
+  name: z.string().trim().max(120),
+  phone: z.string().trim().max(50),
+  title: z.string().trim().max(120),
+  email: z.string().trim().max(160),
+});
+
 const UpdateSchema = z.object({
   name:           z.string().min(1).max(100).optional(),
   description:    z.string().max(300).optional(),
@@ -28,6 +35,14 @@ const UpdateSchema = z.object({
     .object({
       currencyCode: z.string().trim().min(3).max(3).optional(),
       deliveryNoteCreatesDispatch: z.boolean().optional(),
+      quotationInfo: z
+        .object({
+          trn: z.string().trim().max(40),
+          companyName: z.string().trim().max(200),
+          left: SignerSchema,
+          right: SignerSchema,
+        })
+        .optional(),
     })
     .optional(),
 });
@@ -152,6 +167,9 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
           ? {
               deliveryNoteCreatesDispatch: parsed.data.operationalSettings.deliveryNoteCreatesDispatch,
             }
+          : {}),
+        ...(parsed.data.operationalSettings.quotationInfo
+          ? { quotationInfo: parsed.data.operationalSettings.quotationInfo }
           : {}),
       };
       update.operationalSettings = nextOperationalSettings as Prisma.InputJsonValue;

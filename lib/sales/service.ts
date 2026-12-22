@@ -2,6 +2,8 @@ import { Prisma, type SalesAttachmentKind, type SalesClosure, type SalesQuotatio
 
 import { prisma } from '@/lib/db/prisma';
 import { notifyQueryCreated, notifyQuotationAssigned } from '@/lib/mail/notifySales';
+import { readQuotationCompanyInfo } from '@/lib/sales/quotationCompanyInfo';
+import { companyLetterheadSrc } from '@/lib/utils/companyLetterhead';
 import { readCompanyOperationalSettings } from '@/lib/utils/companyOperationalSettings';
 import { deleteFromDrive } from '@/lib/utils/googleDrive';
 import { parsePartyListDateInput } from '@/lib/partyListsApi';
@@ -69,7 +71,7 @@ const recordInclude = {
   },
   attachments: { orderBy: { createdAt: 'asc' as const } },
   job: { select: { id: true, jobNumber: true } },
-  company: { select: { letterheadUrl: true, name: true } },
+  company: { select: { letterheadUrl: true, name: true, operationalSettings: true } },
 } satisfies Prisma.SalesQueryInclude;
 
 type SalesRecord = Prisma.SalesQueryGetPayload<{ include: typeof recordInclude }>;
@@ -148,6 +150,12 @@ export function presentSalesRecord(record: SalesRecord, currencyCode: string) {
   });
   return {
     ...record,
+    company: {
+      name: record.company.name,
+      letterheadUrl:
+        companyLetterheadSrc(record.companyId, record.company.operationalSettings) ?? record.company.letterheadUrl,
+      quotationInfo: readQuotationCompanyInfo(record.company.operationalSettings),
+    },
     quotationNumber: formatQuotationNumber(record.quotationNumber, record.quotationRevision),
     currencyCode,
     options,

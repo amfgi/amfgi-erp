@@ -1,4 +1,6 @@
-export const DEFAULT_TRN = '100364593200003';
+import { DEFAULT_QUOTATION_COMPANY_INFO, type QuotationCompanyInfo, type QuotationSigner } from './quotationCompanyInfo';
+
+export const DEFAULT_TRN = DEFAULT_QUOTATION_COMPANY_INFO.trn;
 export const DEFAULT_PAD_URL = '/sales/almuraqib-pad.jpg';
 
 export type RichText = string;
@@ -98,7 +100,11 @@ export function plainText(value: string | null | undefined) {
 export function quotationIncludesLine(projectDescription: string | null | undefined) {
   const description = plainText(projectDescription).replace(/[.\s]+$/g, '').trim();
   if (!description) return '';
-  return `THIS QUOTATION INCLUDES ${description}.`.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return escapeText(`THIS QUOTATION INCLUDES ${description}.`);
+}
+
+function escapeText(value: string) {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 const RICH_TEXT_TAGS = 'b|strong|i|em|u|span|font|br|p|div|h1|h2|h3|ul|ol|li|table|thead|tbody|tfoot|tr|th|td|colgroup|col|img';
@@ -341,13 +347,19 @@ function defaultClosing(): QuotationBlock {
   };
 }
 
-function defaultSignatures(): QuotationBlock {
+function defaultSignatures(info: QuotationCompanyInfo = DEFAULT_QUOTATION_COMPANY_INFO): QuotationBlock {
+  const side = (signer: QuotationSigner): SignatureBlock => ({
+    name: escapeText(signer.name),
+    phone: escapeText(signer.phone),
+    title: escapeText(signer.title),
+    email: escapeText(signer.email),
+  });
   return {
     id: id(),
     type: 'signatures',
-    name: 'AL MURAQIB FIBER GLASS INDUSTRY LLC.',
-    left: { name: 'M. N. Amin', phone: '05 4400 9905', title: 'Head of Sales', email: 'amin@almuraqib.ae' },
-    right: { name: 'Kamrul Hasan', phone: '05 4400 9929', title: 'Managing Director', email: 'kamrul@almuraqib.ae' },
+    name: escapeText(info.companyName),
+    left: side(info.left),
+    right: side(info.right),
   };
 }
 
@@ -378,6 +390,16 @@ export function emptyQuotationDocument(input?: {
     project: input?.project?.trim() || '',
     includesLine: quotationIncludesLine(input?.quoteTitle),
     blocks: [defaultOption(), defaultTerms(), defaultScope(), defaultSpecification(), defaultClosing(), defaultSignatures()],
+  };
+}
+
+/** Puts the company's own TRN, name, and signers on a new quotation. */
+function withCompanyInfo(document: QuotationDocument, info: QuotationCompanyInfo | null | undefined): QuotationDocument {
+  if (!info) return document;
+  return {
+    ...document,
+    trn: info.trn,
+    blocks: document.blocks.map((block) => (block.type === 'signatures' ? { ...defaultSignatures(info), id: block.id } : block)),
   };
 }
 
@@ -790,6 +812,7 @@ type HydrateSource = {
   projectDescription?: string | null;
   customer?: { name?: string | null; phone?: string | null; contactPerson?: string | null; email?: string | null; address?: string | null } | null;
   customerName?: string | null;
+  company?: { quotationInfo?: QuotationCompanyInfo | null } | null;
   options?: Array<{
     name: string;
     lines: Array<{ item: string; description?: string | null; unitPrice: number | string; quantity: number | string }>;
@@ -810,7 +833,7 @@ export function documentFromRecord(source: HydrateSource): QuotationDocument {
     quoteTitle: source.projectDescription,
     date: source.quotationIssuedAt ? String(source.quotationIssuedAt).slice(0, 10) : undefined,
   });
-  if (!source.options?.length) return base;
+  if (!source.options?.length) return withCompanyInfo(base, source.company?.quotationInfo);
   const options: QuotationBlock[] = source.options.map((option) => ({
     id: id(),
     type: 'option' as const,
@@ -826,13 +849,14 @@ export function documentFromRecord(source: HydrateSource): QuotationDocument {
         }))
       : [emptyPriceRow()],
   }));
-  return {
+  return withCompanyInfo({
     ...base,
     blocks: [...options, ...base.blocks.filter((block) => block.type !== 'option')],
-  };
+  }, source.company?.quotationInfo);
 }
 
 export function padImageUrl(letterheadUrl?: string | null) {
+  if (letterheadUrl?.startsWith('/api/companies/')) return letterheadUrl;
   if (letterheadUrl && /\.(png|jpe?g|webp)(\?|$)/i.test(letterheadUrl)) return letterheadUrl;
   return DEFAULT_PAD_URL;
 }

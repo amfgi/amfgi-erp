@@ -1,4 +1,5 @@
 import { appApi } from '../appApi';
+import type { QuotationCompanyInfo } from '@/lib/sales/quotationCompanyInfo';
 import type { QuotationDocument } from '@/lib/sales/quotationDocument';
 
 export type SalesStage = 'QUERY' | 'QUOTATION' | 'PURCHASE_ORDER';
@@ -124,7 +125,7 @@ export type SalesRecord = {
   attachments: SalesAttachment[];
   job: { id: string; jobNumber: string } | null;
   quotationDocument: QuotationDocument | null;
-  company: { letterheadUrl: string | null; name: string } | null;
+  company: { letterheadUrl: string | null; name: string; quotationInfo: QuotationCompanyInfo | null } | null;
   forwarded?: boolean;
 };
 
