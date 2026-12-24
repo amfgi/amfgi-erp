@@ -1,4 +1,4 @@
-import { isWarehouseTransferReceiptNumber } from '@/lib/stock/deleteWarehouseTransferReceipt';
+import { isWarehouseTransferReceiptNumber } from '@/lib/stock/warehouseTransferConstants';
 import { parseReceiptCancellationMetadata } from '@/lib/utils/receiptCancellation';
 
 const INTERCOMPANY_RECEIPT_NUMBER = /^XFER-[A-Z0-9]{8}$/;

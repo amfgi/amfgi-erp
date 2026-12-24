@@ -600,18 +600,26 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Routes: Stock → Warehouse transfers (/stock/warehouse-transfers), new (/warehouse-transfers/new). Moves stock between warehouses within the same company without leaving the company books.',
+            text: 'Routes: Stock → Warehouse transfers (/stock/warehouse-transfers), new (/warehouse-transfers/new), details (/warehouse-transfers/[id]). Moves stock between warehouses within the same company without leaving the company books.',
           },
           {
             type: 'steps',
             items: [
               {
                 title: 'Post transfer',
-                body: 'Pick source warehouse, destination warehouse, date, and material lines. FIFO consumed at source; new layer created at destination preserving unit cost.',
+                body: 'Pick source warehouse, destination warehouse, date (today or earlier), and material lines. The grid shows the stock at both warehouses. FIFO consumed at source; new layer created at destination preserving unit cost. Each transfer gets a number such as WT-0001.',
               },
               {
                 title: 'Ledger',
-                body: 'Searchable history of TRANSFER_OUT / TRANSFER_IN pairs with quantities and warehouses.',
+                body: 'One row per transfer. Search by number, material, warehouse or notes, and filter by warehouse and date. Click a row to open it.',
+              },
+              {
+                title: 'Print or PDF',
+                body: 'The details page prints the transfer on the company letterhead or downloads it as a PDF. Prices are not shown.',
+              },
+              {
+                title: 'Delete',
+                body: 'Deleting from the details page returns all the stock to the source warehouse. It is refused when some of it has already been used at the destination. The goods receipt list shows the incoming stock but cannot edit, cancel, adjust or delete it.',
               },
             ],
           },
@@ -619,7 +627,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
             type: 'callout',
             variant: 'tip',
             title: 'Permission split',
-            body: 'stock.warehouse_transfer.view sees the ledger; stock.warehouse_transfer.transfer is required to post new transfers.',
+            body: 'stock.warehouse_transfer.view sees the ledger; stock.warehouse_transfer.transfer is required to post or delete transfers.',
           },
         ],
       },

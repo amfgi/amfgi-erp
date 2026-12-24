@@ -76,6 +76,7 @@ export async function reverseSubcontractIssue(
       lines: [{ materialId: line.materialId, quantity: issued }],
       notes: params.notes || 'Reverse subcontract issue',
       date: params.date,
+      internal: true,
     });
   }
 

@@ -6,6 +6,9 @@ export type JournalLineInput = {
   credit?: unknown;
   memo?: string | null;
   partyName?: string | null;
+  /** The customer or supplier picked for the line. A line has one or the other. */
+  customerId?: string | null;
+  supplierId?: string | null;
   vatItem?: string | null;
   billable?: boolean;
   jobLabel?: string | null;
@@ -19,6 +22,8 @@ export type PreparedJournalLine = {
   creditFils: number;
   memo: string | null;
   partyName: string | null;
+  customerId: string | null;
+  supplierId: string | null;
   vatItem: string | null;
   billable: boolean;
   jobLabel: string | null;
@@ -52,6 +57,8 @@ export function prepareJournalLines(
       creditFils: credit.fils,
       memo: cleanText(line.memo, 500),
       partyName: cleanText(line.partyName, 200),
+      customerId: line.customerId?.trim() || null,
+      supplierId: line.supplierId?.trim() || null,
       vatItem: cleanText(line.vatItem, 40),
       billable: Boolean(line.billable),
       jobLabel: cleanText(line.jobLabel, 200),

@@ -47,6 +47,9 @@ export interface ReceiptEntry {
   adjustmentReason?: string | null;
   itemsCount: number;
   totalValue: number;
+  /** Stock that came in by a warehouse transfer. It is changed from the transfer, not from here. */
+  isWarehouseTransfer: boolean;
+  warehouseTransfer: { id: string; transferNumber: string } | null;
   materials: ReceiptMaterial[];
 }
 

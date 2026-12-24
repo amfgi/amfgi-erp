@@ -1,3 +1,7 @@
+import {
+  isWarehouseTransferReceiptNumber,
+  WAREHOUSE_TRANSFER_RECEIPT_LOCKED,
+} from '@/lib/stock/warehouseTransferConstants';
 import { Prisma } from '@prisma/client';
 import { resyncDispatchExpense } from '@/lib/accounting/dispatchExpense';
 import { postStockAdjustmentEntry } from '@/lib/accounting/inventoryLedger';
@@ -11,6 +15,7 @@ import {
 import { assertReceiptPrepaidNotUsedLater } from '@/lib/stock/lpoBillState';
 import { decimalEqualsNullable, decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { inventoryPriceFromReceiptLine } from '@/lib/stock/receiptInventoryPrice';
+import { repriceMovedLayer } from '@/lib/stock/movedStockCost';
 import { resolveFactorToBase } from '@/lib/utils/materialUomDb';
 import { recalculateAssemblyAncestorsTx } from '@/lib/utils/materialAssembly';
 import { buildReceiptPriceLogNote, receiptNumberFromPriceLogNote } from '@/lib/utils/priceLogNotes';
@@ -283,7 +288,8 @@ async function recalculateParentTransaction(tx: Tx, transactionId: string, costD
   // A stock count loss is saved with a minus quantity and cost.
   const quantity = Math.abs(decimalToNumberOrZero(transaction.quantity));
   const sign = decimalToNumberOrZero(transaction.quantity) < 0 ? -1 : 1;
-  const totalCost = transaction.type === 'STOCK_OUT'
+  const canGoWithoutBatch = ['STOCK_OUT', 'TRANSFER_OUT', 'TRANSFER_IN'].includes(transaction.type);
+  const totalCost = canGoWithoutBatch
     ? Math.max(linkedCost, decimalToNumberOrZero(transaction.totalCost) + costDelta)
     : linkedCost;
   const averageCost = quantity > CORRECTION_TOLERANCE ? totalCost / quantity : 0;
@@ -473,6 +479,7 @@ export async function applyReceiptLineCorrections(args: {
     decidedBy,
     decisionNote,
   } = args;
+  if (isWarehouseTransferReceiptNumber(receiptNumber)) throw new Error(WAREHOUSE_TRANSFER_RECEIPT_LOCKED);
 
   if (lines.length === 0) {
     throw new Error('At least one line correction is required');
@@ -626,6 +633,21 @@ export async function applyReceiptLineCorrections(args: {
       const costDelta = costAfter - decimalToNumberOrZero(link.costAmount);
       costDeltaByTransaction.set(link.transactionId, (costDeltaByTransaction.get(link.transactionId) ?? 0) + costDelta);
       issuedTransactionIds.add(link.transactionId);
+
+      if (link.transaction.type === 'TRANSFER_OUT') {
+        const moved = await repriceMovedLayer(tx, {
+          companyId,
+          transferOutId: link.transactionId,
+          sourceBatchId: batch.id,
+          quantity: quantityFromBatch,
+          unitCostBefore: decimalToNumberOrZero(link.unitCost),
+          unitCostAfter: plan.after.unitCost,
+        });
+        for (const [transactionId, movedDelta] of moved) {
+          costDeltaByTransaction.set(transactionId, (costDeltaByTransaction.get(transactionId) ?? 0) + movedDelta);
+          issuedTransactionIds.add(transactionId);
+        }
+      }
     }
 
     for (const [transactionId, costDelta] of costDeltaByTransaction) {

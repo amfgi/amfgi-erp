@@ -19,6 +19,7 @@ import { useVatRate } from '@/lib/accounting/useVatRate';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
 import { salesAccess } from '@/lib/sales/access';
 import { downloadQuotationPdf } from '@/lib/sales/downloadQuotationPdf';
+import { DEFAULT_TRN } from '@/lib/sales/quotationDocument';
 import type { ProformaJobSource, ProformaSheetSource, SalesInvoiceView } from '@/lib/sales/invoiceService';
 import {
   appendJobItems,
@@ -96,7 +97,7 @@ export default function ProformaForm({ mode = 'proforma' }: { mode?: 'proforma' 
   const keepJobLines = useRef(false);
   /** A posted invoice open for correction. Nothing saves until Save correction. */
   const [correcting, setCorrecting] = useState(false);
-  const { search: searchMaterials } = usePagedMaterialSearch();
+  const { search: searchMaterials } = usePagedMaterialSearch('product');
   const { data: unitRows } = useGetUnitsQuery();
   const unitNames = useMemo(() => (unitRows ? unitRows.map((unit) => unit.name) : undefined), [unitRows]);
   const [loadError, setLoadError] = useState('');
@@ -177,6 +178,9 @@ export default function ProformaForm({ mode = 'proforma' }: { mode?: 'proforma' 
       const fresh = emptyProformaDocument({ date: dubaiTodayYmd() });
       setDocument(isInvoice ? { ...fresh, title: INVOICE_TITLE } : fresh);
       savedKey.current = null;
+      // The customer page opens a new sheet with its customer picked.
+      const startCustomerId = searchParams.get('customerId') ?? '';
+      if (startCustomerId) void chooseCustomer(startCustomerId, true);
       return;
     }
     loadInvoice(startId).catch((error: unknown) => {
@@ -194,7 +198,12 @@ export default function ProformaForm({ mode = 'proforma' }: { mode?: 'proforma' 
     fetch(`/api/sales/invoices/sheet-source?customerId=${encodeURIComponent(customerId)}`)
       .then((response) => readData<ProformaSheetSource>(response))
       .then((data) => {
-        if (!cancelled) setSource(data);
+        if (cancelled) return;
+        setSource(data);
+        // A new sheet starts with the default TRN; the company's own replaces it unless the user typed one.
+        const companyTrn = data.companyTrn;
+        if (idRef.current || companyTrn === null) return;
+        setDocument((current) => (current && current.trn === DEFAULT_TRN ? { ...current, trn: companyTrn } : current));
       })
       .catch(() => undefined);
     return () => {
@@ -203,10 +212,10 @@ export default function ProformaForm({ mode = 'proforma' }: { mode?: 'proforma' 
   }, [customerId]);
 
   /** A new customer fills the customer box; the user can still change any of it on the sheet. */
-  async function chooseCustomer(nextId: string) {
+  async function chooseCustomer(nextId: string, onNewSheet = false) {
     setCustomerId(nextId);
     setJobIds([]);
-    if (!nextId || !document) return;
+    if (!nextId || (!document && !onNewSheet)) return;
     try {
       const data = await readData<ProformaSheetSource>(await fetch(`/api/sales/invoices/sheet-source?customerId=${encodeURIComponent(nextId)}`));
       setSource(data);
@@ -503,7 +512,7 @@ export default function ProformaForm({ mode = 'proforma' }: { mode?: 'proforma' 
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {invoice ? (
-            <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" disabled={pdfBusy} onClick={() => void downloadPdf()}>
+            <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" disabled={pdfBusy || !source} title={source ? undefined : 'The letterhead is still loading.'} onClick={() => void downloadPdf()}>
               <Download className="size-4" /> PDF
             </Button>
           ) : null}
@@ -627,6 +636,7 @@ export default function ProformaForm({ mode = 'proforma' }: { mode?: 'proforma' 
         document={document}
         onChange={setDocument}
         readOnly={!editable || capturing}
+        paper={capturing}
         proformaNumber={isInvoice ? sourceProforma : number || 'Given when saved'}
         invoiceNumber={isInvoice ? invoiceNumber || 'Given when posted' : undefined}
         letterheadUrl={source?.letterheadUrl}

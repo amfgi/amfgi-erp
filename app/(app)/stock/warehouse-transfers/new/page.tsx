@@ -7,6 +7,9 @@ import toast from 'react-hot-toast';
 import DispatchLineGrid from '@/components/stock/DispatchLineGrid';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
+import { canTransferWarehouse } from '@/lib/permissions/stockModuleAccess';
+import { documentDateProblem, EARLIER_OR_TODAY_MESSAGE } from '@/lib/documents/documentDateLimit';
+import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
 import SearchSelect from '@/components/ui/SearchSelect';
 import { cn } from '@/lib/utils';
 import {
@@ -78,7 +81,7 @@ export default function NewWarehouseTransferPage() {
   const { data: session } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
-  const canTransfer = isSA || perms.includes('stock.warehouse_transfer.transfer');
+  const canTransfer = canTransferWarehouse(perms, isSA);
   const activeCompanyId = session?.user?.activeCompanyId ?? '';
 
   const { data: materials = [] } = useGetMaterialsQuery(undefined, { skip: !canTransfer });
@@ -90,7 +93,7 @@ export default function NewWarehouseTransferPage() {
   const [sourceWarehouseId, setSourceWarehouseId] = useState('');
   const [destinationWarehouseId, setDestinationWarehouseId] = useState('');
   const [lines, setLines] = useState<Line[]>(() => normalizeLines([emptyLine()]));
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(dubaiTodayYmd);
   const [notes, setNotes] = useState('');
 
   const activeMaterials = useMemo(
@@ -150,6 +153,18 @@ export default function NewWarehouseTransferPage() {
       return;
     }
 
+    const dateProblem = documentDateProblem(date, dubaiTodayYmd(), EARLIER_OR_TODAY_MESSAGE);
+    if (dateProblem) {
+      toast.error(dateProblem);
+      return;
+    }
+
+    const withoutQuantity = lines.find((line) => line.materialId && !line.dispatchQty.trim());
+    if (withoutQuantity) {
+      const name = activeMaterials.find((material) => material.id === withoutQuantity.materialId)?.name ?? 'a material';
+      toast.error(`Enter the quantity of ${name}, or remove the line`);
+      return;
+    }
     const validLines = lines.filter((line) => line.materialId && line.dispatchQty);
     if (validLines.length === 0) {
       toast.error('Add at least one material line');
@@ -198,15 +213,17 @@ export default function NewWarehouseTransferPage() {
         })),
       }).unwrap();
 
-      if ('lineCount' in result) {
-        toast.success(
-          `Transferred ${result.lineCount} material(s) from ${result.sourceWarehouse} to ${result.destinationWarehouse}`,
-        );
-      } else {
-        toast.success(
-          `Transferred ${result.transferredQty} of ${result.materialName} from ${result.sourceWarehouse} to ${result.destinationWarehouse}`,
-        );
-      }
+      const moved =
+        'lineCount' in result ? `${result.lineCount} material(s)` : `${result.transferredQty} of ${result.materialName}`;
+      toast.success(
+        <span>
+          Transferred {moved} from {result.sourceWarehouse} to {result.destinationWarehouse}.{' '}
+          <Link href={`/stock/warehouse-transfers/${result.transferGroupId}`} className="font-semibold underline">
+            Open {result.transferNumber ?? 'transfer'}
+          </Link>
+        </span>,
+        { duration: 8000 },
+      );
 
       setSourceWarehouseId('');
       setDestinationWarehouseId('');
@@ -284,10 +301,14 @@ export default function NewWarehouseTransferPage() {
               onChange={setSourceWarehouseId}
               placeholder="Source warehouse..."
               dropdownInPortal
-              items={warehouses.map((warehouse) => ({
-                id: warehouse.id,
-                label: warehouse.name,
-              }))}
+              openOnFocus
+              browseAllOnOpen
+              items={warehouses
+                .filter((warehouse) => warehouse.id !== destinationWarehouseId)
+                .map((warehouse) => ({
+                  id: warehouse.id,
+                  label: warehouse.name,
+                }))}
             />
             <SearchSelect
               label="To warehouse"
@@ -295,6 +316,8 @@ export default function NewWarehouseTransferPage() {
               onChange={setDestinationWarehouseId}
               placeholder="Destination warehouse..."
               dropdownInPortal
+              openOnFocus
+              browseAllOnOpen
               items={warehouses
                 .filter((warehouse) => warehouse.id !== sourceWarehouseId)
                 .map((warehouse) => ({
@@ -302,17 +325,18 @@ export default function NewWarehouseTransferPage() {
                   label: warehouse.name,
                 }))}
             />
-            <label className="block space-y-1.5">
-              <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Date</span>
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">Date</span>
               <DateField
                 required
+                max={dubaiTodayYmd()}
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
                 className="w-full rounded-md border border-border bg-background px-3 py-2.5 text-sm text-foreground shadow-sm focus:outline-none focus:ring-2 focus:ring-ring"
               />
             </label>
-            <label className="block space-y-1.5">
-              <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Notes</span>
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">Notes</span>
               <input
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
@@ -331,12 +355,13 @@ export default function NewWarehouseTransferPage() {
           showWarehouseColumn={false}
           emptyMessage={
             gridEnabled
-              ? 'Add materials below. Warehouse stock shows balances at the source warehouse.'
+              ? 'Add materials below. From stock and To stock show the balance at each warehouse.'
               : 'Select source and destination warehouses to add lines.'
           }
           onUpdateLine={updateLine}
           persistScope="warehouse-transfer"
           variant="warehouse-transfer"
+          destinationWarehouseId={destinationWarehouseId}
           gridEnabled={gridEnabled}
         />
       </form>

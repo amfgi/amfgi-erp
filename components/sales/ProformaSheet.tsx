@@ -38,13 +38,16 @@ import {
   infoSplitPct,
   isHidden,
   moveInfoBox,
+  keptColumnWidths,
   matchUnit,
+  paperColumns,
   proformaColumnWidths,
-  richLines,
   proformaTotals,
+  rowMaterialId,
   rowMoney,
   setFieldShown,
   moveSheetSection,
+  pickedUnitPrice,
   sectionAnchor,
   sizeInfoBox,
   spaceInfoBox,
@@ -53,6 +56,8 @@ import {
   syncProformaWords,
   defaultNote,
   withJobItems,
+  withPickedMaterial,
+  withProduct,
   type ProformaColumn,
   type ProformaColumnKind,
   type ProformaDeductionRow,
@@ -66,6 +71,7 @@ import {
   type ProformaRow,
   type ProformaSection,
 } from '@/lib/sales/proformaDocument';
+import { productLabel, visibleMaterialName } from '@/lib/materials/materialNames';
 import { padImageUrl, plainText } from '@/lib/sales/quotationDocument';
 import type { MaterialSelectItem } from '@/lib/stock/pagedSelectSearch';
 
@@ -91,10 +97,26 @@ function filled(value: string | null | undefined) {
   return plainText(value).length > 0 || /<img\b/i.test(String(value ?? ''));
 }
 
-function rowHasContent(row: ProformaRow) {
+/** On paper a row with only a Product has nothing to show. */
+function rowHasContent(row: ProformaRow, paper: boolean) {
   return filled(row.description)
+    || Boolean(!paper && row.product?.trim())
     || Boolean(row.unit.trim() || row.quantity.trim() || row.unitPrice.trim())
     || Object.values(row.extras).some((value) => filled(value));
+}
+
+/** Room the suggestion list can need, in px (its max-h-72 and the gap). */
+const SUGGEST_HEIGHT = 292;
+
+/** The list opens under its box, or above it when the window ends too soon below. */
+function suggestPlace(box: HTMLElement) {
+  const rect = box.getBoundingClientRect();
+  const width = Math.max(rect.width, 380);
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+  const above = window.innerHeight - rect.bottom < SUGGEST_HEIGHT && rect.top > window.innerHeight - rect.bottom;
+  return above
+    ? { left, width, top: undefined, bottom: window.innerHeight - rect.top + 2 }
+    : { left, width, top: rect.bottom + 2, bottom: undefined };
 }
 
 function RemoveButton({ label, onClick }: { label: string; onClick: () => void }) {
@@ -185,7 +207,7 @@ function startColumnResize(
       current -= 4 - neighbor;
       neighbor = 4;
     }
-    onChange({ ...start, [key]: current, [nextKey]: neighbor });
+    onChange(keptColumnWidths({ ...start, [key]: current, [nextKey]: neighbor }));
   };
   const up = () => {
     window.removeEventListener('pointermove', move);
@@ -199,6 +221,7 @@ export function ProformaSheet({
   document,
   onChange,
   readOnly = false,
+  paper = false,
   proformaNumber,
   invoiceNumber,
   letterheadUrl,
@@ -213,6 +236,8 @@ export function ProformaSheet({
   document: ProformaDocument;
   onChange?: (document: ProformaDocument) => void;
   readOnly?: boolean;
+  /** True while the PDF is taken: the Product column is left out. */
+  paper?: boolean;
   proformaNumber: string;
   /** Set on an invoice: its number shows first, and the proforma number (if any) as the reference. */
   invoiceNumber?: string;
@@ -223,7 +248,7 @@ export function ProformaSheet({
   jobPayments?: Array<ProformaPayment & { reference: string }>;
   /** The chosen job's quoted items, offered for the item table. */
   jobItems?: ProformaJobPrefill['items'];
-  /** Material list search for the item description, like a search box. */
+  /** Material list search for the Product column, like a search box. */
   searchMaterials?: (query: string) => Promise<MaterialSelectItem[]>;
   /** The system's units. A typed unit is saved as the system writes it, and only when the system has it. */
   units?: string[];
@@ -232,13 +257,13 @@ export function ProformaSheet({
 }) {
   const [shadeRow, setShadeRow] = useState<string | null>(null);
   const [removeRow, setRemoveRow] = useState<ProformaRow | null>(null);
-  const [suggest, setSuggest] = useState<{ rowId: string; query: string; items: MaterialSelectItem[]; index: number; left: number; top: number; width: number } | null>(null);
+  const [suggest, setSuggest] = useState<{ rowId: string; query: string; items: MaterialSelectItem[]; index: number; left: number; top?: number; bottom?: number; width: number } | null>(null);
   /** Units typed that the system does not have, by row. They stay in the box with a warning and are not saved. */
   const [unitDrafts, setUnitDrafts] = useState<Record<string, string>>({});
   const searchTimer = useRef<number | null>(null);
   const searchSeq = useRef(0);
-  /** The name picked for each row, so the list does not open again for it. */
-  const pickedName = useRef<Record<string, string>>({});
+  /** Unit prices filled in from a material's sale price, by row. */
+  const filledPrice = useRef<Record<string, string>>({});
   const savedSections = useSheetSections(!readOnly);
   /** A section or Info box being saved for later, waiting for its name. */
   const [saving, setSaving] = useState<{ title: string; body: string; place: SheetSectionPlace } | null>(null);
@@ -274,7 +299,7 @@ export function ProformaSheet({
   const showNotes = filled(document.notes);
   const showSign = document.showReceiver || document.showStamp;
   // A row with nothing in it is only a place to type; it stays off the PDF.
-  const shownRows = useMemo(() => (readOnly ? document.rows.filter(rowHasContent) : document.rows), [document.rows, readOnly]);
+  const shownRows = useMemo(() => (readOnly ? document.rows.filter((row) => rowHasContent(row, paper)) : document.rows), [document.rows, paper, readOnly]);
   // Custom sections sit after the part of the sheet they follow, in their own order, like paragraphs.
   const blockIds = useMemo(() => {
     const at = (anchor: SectionAnchor) => document.sections.filter((section) => sectionAnchor(section) === anchor).map((section) => section.id);
@@ -300,7 +325,7 @@ export function ProformaSheet({
     readOnly,
     blockIds,
     normalize: (next) => syncProformaWords(next, vatHundredths),
-    layoutKey: `${proformaNumber}|${vatHundredths}`,
+    layoutKey: `${proformaNumber}|${vatHundredths}|${paper}`,
   });
   const { sheetRef, pages, edit, act } = editor;
 
@@ -314,13 +339,13 @@ export function ProformaSheet({
     };
     const follow = (event: Event) => {
       if (event.target instanceof Element && event.target.closest('[data-proforma-suggest]')) return;
-      const box = [...(sheetRef.current?.querySelectorAll<HTMLElement>(`[data-proforma-description="${suggestRow}"]`) ?? [])].find((node) => !node.closest('[inert]'));
+      const box = [...(sheetRef.current?.querySelectorAll<HTMLElement>(`[data-proforma-product="${suggestRow}"]`) ?? [])].find((node) => !node.closest('[inert]'));
       if (!box) {
         setSuggest(null);
         return;
       }
-      const rect = box.getBoundingClientRect();
-      setSuggest((current) => (current && current.rowId === suggestRow ? { ...current, left: rect.left, top: rect.bottom + 2 } : current));
+      const place = suggestPlace(box);
+      setSuggest((current) => (current && current.rowId === suggestRow ? { ...current, ...place } : current));
     };
     window.addEventListener('pointerdown', close, true);
     window.addEventListener('scroll', follow, true);
@@ -336,29 +361,40 @@ export function ProformaSheet({
     if (searchTimer.current) window.clearTimeout(searchTimer.current);
   }, []);
 
-  /** Typing the first line of the item description looks the material up, like a search box. */
-  function lookUp(rowId: string, html: string) {
-    if (!searchMaterials) return;
+  /** Drops a search that is waiting or on its way. */
+  function stopLookUp() {
     if (searchTimer.current) window.clearTimeout(searchTimer.current);
-    const query = (richLines(html)[0] ?? '').trim();
-    const field = window.getSelection()?.anchorNode;
-    const box = (field instanceof Element ? field : field?.parentElement)?.closest('[data-proforma-description]');
-    if (query.length < 2 || !box || pickedName.current[rowId] === query.toLowerCase()) {
+    searchSeq.current += 1;
+  }
+
+  /** Typing in Product looks the material up, like a search box. */
+  function lookUp(rowId: string, typed: string, box: HTMLElement, linked: boolean) {
+    if (!searchMaterials) return;
+    stopLookUp();
+    const query = typed.replace(/\s+/g, ' ').trim();
+    // The text of the material already on the row does not open the list again.
+    if (query.length < 2 || linked) {
       setSuggest(null);
       return;
     }
     const ask = ++searchSeq.current;
     searchTimer.current = window.setTimeout(() => {
       searchMaterials(query).then((found) => {
-        if (ask !== searchSeq.current) return;
-        const rect = box.getBoundingClientRect();
-        setSuggest({ rowId, query, items: found.slice(0, 8), index: 0, left: rect.left, top: rect.bottom + 2, width: Math.max(rect.width, 260) });
+        // The list belongs to the box being typed in, not to one already left.
+        if (ask !== searchSeq.current || window.document.activeElement !== box) return;
+        setSuggest({ rowId, query, items: found.slice(0, 8), index: 0, ...suggestPlace(box) });
       }).catch(() => undefined);
     }, 250);
   }
 
   function suggestKeys(event: ReactKeyboardEvent<HTMLElement>, rowId: string) {
+    // Product is one line of text; Enter only picks from the list.
+    if (event.key === 'Enter') event.preventDefault();
     if (!suggest || suggest.rowId !== rowId) return;
+    if (event.key === 'Tab' && !suggest.items.length) {
+      setSuggest(null);
+      return;
+    }
     if (event.key === 'Escape') {
       event.preventDefault();
       setSuggest(null);
@@ -372,26 +408,24 @@ export function ProformaSheet({
     } else if (event.key === 'Enter' || event.key === 'Tab') {
       event.preventDefault();
       event.stopPropagation();
-      pickMaterial(rowId, suggest.items[suggest.index]);
+      pickMaterial(rowId, suggest.items[suggest.index], suggest.query);
     }
   }
 
-  /** Puts the picked material's name and its unit on the row. */
-  function pickMaterial(rowId: string, item: MaterialSelectItem) {
+  /** Puts the picked material on the row: Product, its visible name in the description, its unit and its sale price. */
+  function pickMaterial(rowId: string, item: MaterialSelectItem, search: string) {
+    stopLookUp();
     setSuggest(null);
-    const name = item.material.name;
-    pickedName.current[rowId] = name.trim().toLowerCase();
     const current = editor.documentRef.current;
     act({
       ...current,
       rows: current.rows.map((row) => {
         if (row.id !== rowId) return row;
-        const rest = richLines(row.description).slice(1).map(escapeHtml);
         // The material's own unit, written the way the system's unit list writes it.
         const unit = item.material.unit ? matchUnit(item.material.unit, units ?? []) || item.material.unit : row.unit;
-        const kept = { ...row };
-        delete kept.stock;
-        return { ...kept, description: [escapeHtml(name), ...rest].join('<br>'), unit, materialId: item.material.id, materialName: name };
+        const unitPrice = pickedUnitPrice(row.unitPrice, filledPrice.current[rowId], item.material.salePrice);
+        if (unitPrice !== row.unitPrice) filledPrice.current[rowId] = unitPrice;
+        return { ...withPickedMaterial(row, item.material, search), unit, unitPrice };
       }),
     });
     setUnitDrafts((drafts) => {
@@ -705,7 +739,7 @@ export function ProformaSheet({
     act({ ...document, deductions, skippedPayments: [...new Set([...(document.skippedPayments ?? []), deduction.source])] });
   }
   const pad = padImageUrl(letterheadUrl);
-  const widths = proformaColumnWidths(document);
+  const widths = proformaColumnWidths(paper ? { ...document, columns: paperColumns(document.columns) } : document);
 
   /** Resize handles on a cell: the right edge sets the column width, the bottom edge the row height. */
   function cellEdges(rowKey: string, column: ProformaColumn, next: ProformaColumn | undefined) {
@@ -798,19 +832,38 @@ export function ProformaSheet({
     }
   }
 
+  /** The columns on this copy of the sheet: all of them in the system, without Product on the PDF. */
+  const shownColumns = paper ? paperColumns(document.columns) : document.columns;
+  const systemOnly = (column: ProformaColumn) => (column.kind === 'product' ? 'sheet-system-only' : '');
+
   function cell(row: ProformaRow, column: ProformaColumn) {
     if (column.kind === 'sl') return <span className="block text-center">{serials.get(row.id) ?? ''}</span>;
+    if (column.kind === 'product') {
+      if (readOnly) return <span className="block whitespace-pre-wrap break-words">{row.product}</span>;
+      return (
+        <textarea
+          data-proforma-product={row.id}
+          value={row.product ?? ''}
+          rows={1}
+          maxLength={2000}
+          aria-label="Product"
+          placeholder="Search"
+          title="Search by IDs, item name, external item name or description. Not on the PDF."
+          className="block w-full resize-none overflow-hidden break-words bg-transparent outline-none placeholder:text-[#94a3b8]"
+          style={{ fieldSizing: 'content' } as CSSProperties}
+          onKeyDown={(event) => suggestKeys(event, row.id)}
+          onChange={(event) => {
+            const next = withProduct(row, event.target.value);
+            edit({ ...document, rows: document.rows.map((entry) => (entry.id === row.id ? next : entry)) }, `product:${row.id}`);
+            lookUp(row.id, event.target.value, event.currentTarget, Boolean(rowMaterialId(next)));
+          }}
+        />
+      );
+    }
     if (column.kind === 'description') {
       return (
-        <div data-proforma-description={row.id} onKeyDownCapture={(event) => suggestKeys(event, row.id)}>
-          <RichText
-            value={row.description}
-            readOnly={readOnly}
-            onChange={(description) => {
-              setRow(row.id, { description }, 'description');
-              lookUp(row.id, description);
-            }}
-          />
+        <div data-proforma-description={row.id}>
+          <RichText value={row.description} readOnly={readOnly} onChange={(description) => setRow(row.id, { description }, 'description')} />
         </div>
       );
     }
@@ -1190,27 +1243,28 @@ export function ProformaSheet({
   function itemColgroup() {
     return (
       <colgroup>
-        {document.columns.map((column) => <col key={column.id} style={{ width: `${widths[column.id]}%` }} />)}
+        {shownColumns.map((column) => <col key={column.id} className={systemOnly(column)} style={{ width: `${widths[column.id]}%` }} />)}
       </colgroup>
     );
   }
 
   function itemRow(row: ProformaRow) {
-    const columns = document.columns;
+    const columns = shownColumns;
     return (
               <tr key={row.id} className="group/row align-top" style={{ ...(row.shade ? { backgroundColor: row.shade } : {}), ...rowHeightStyle(document.rowHeights?.[row.id]) }}>
                 {columns.map((column, index) => (
-                  <td key={column.id} className="relative border border-black px-1 py-0.5" style={rowHeightStyle(document.rowHeights?.[row.id])}>
+                  <td key={column.id} className={`relative border border-black px-[3px] py-px ${systemOnly(column)}`} style={rowHeightStyle(document.rowHeights?.[row.id])}>
                     {cell(row, column)}
                     {cellEdges(row.id, column, columns[index + 1])}
                     {!readOnly && index === columns.length - 1 ? (
-                      <span className={`quotation-edit-only absolute right-0.5 top-0.5 z-30 items-center gap-0.5 rounded border border-[#d4d4d4] shadow-sm ${shadeRow === row.id ? 'flex' : 'hidden group-hover/row:flex group-focus-within/row:flex'}`} style={{ backgroundColor: '#ffffff' }}>
+                      // The row tools sit just outside the table, in the page margin, so the amount stays in view.
+                      <span className={`quotation-edit-only absolute left-full top-0 z-30 flex-col items-center gap-0.5 rounded border border-[#d4d4d4] shadow-sm ${shadeRow === row.id ? 'flex' : 'hidden group-hover/row:flex group-focus-within/row:flex'}`} style={{ backgroundColor: '#ffffff' }}>
                         <button type="button" aria-label="Row colour" title="Row colour" className="inline-flex size-5 items-center justify-center rounded text-[#64748b] hover:bg-[#e8eef5]" onClick={() => setShadeRow((open) => (open === row.id ? null : row.id))}>
                           <Paintbrush className="size-3" />
                         </button>
-                        <RemoveButton label="Remove row" onClick={() => (filled(row.description) || row.quantity || row.unitPrice ? setRemoveRow(row) : act({ ...document, rows: document.rows.filter((entry) => entry.id !== row.id) }))} />
+                        <RemoveButton label="Remove row" onClick={() => (row.product?.trim() || filled(row.description) || row.quantity || row.unitPrice ? setRemoveRow(row) : act({ ...document, rows: document.rows.filter((entry) => entry.id !== row.id) }))} />
                         {shadeRow === row.id ? (
-                          <span className="absolute right-0 top-6 z-40 flex gap-1 rounded border border-[#d4d4d4] p-1 shadow" style={{ backgroundColor: '#ffffff', color: '#111111' }}>
+                          <span className="absolute right-full top-0 z-40 mr-1 flex gap-1 whitespace-nowrap rounded border border-[#d4d4d4] p-1 shadow" style={{ backgroundColor: '#ffffff', color: '#111111' }}>
                             {ROW_SHADES.map((shade) => (
                               <button key={shade} type="button" aria-label={`Colour ${shade}`} className="size-4 rounded border border-slate-300" style={{ backgroundColor: shade }} onClick={() => { act({ ...document, rows: document.rows.map((entry) => (entry.id === row.id ? { ...entry, shade } : entry)) }); setShadeRow(null); }} />
                             ))}
@@ -1227,34 +1281,35 @@ export function ProformaSheet({
 
   /** The column titles with the first row, so a title never sits alone at the bottom of a page. */
   function renderItems() {
-    const columns = document.columns;
+    const columns = shownColumns;
     const first = shownRows[0];
     return (
-      <table className="quotation-item-table w-full table-fixed border-collapse border border-black text-[9.5pt] leading-snug">
+      <table className="quotation-item-table w-full table-fixed border-collapse border border-black text-[9.5pt] leading-tight">
         {itemColgroup()}
           <thead>
             <tr className="bg-[#d9e2f3] text-center text-[9pt] font-semibold leading-tight" style={rowHeightStyle(document.rowHeights?.header)}>
               {columns.map((column, index) => {
                 const next = columns[index + 1];
                 return (
-                  <th key={column.id} className="relative border border-black px-1 py-0.5 align-middle" style={rowHeightStyle(document.rowHeights?.header)}>
+                  <th key={column.id} className={`group/col relative border border-black px-[2px] py-px align-middle ${systemOnly(column)}`} style={rowHeightStyle(document.rowHeights?.header)}>
                     {readOnly ? column.name : (
-                      <span className="flex flex-col items-center gap-0.5">
+                      <>
                         <textarea
                           value={column.name}
                           aria-label="Column name"
                           maxLength={60}
                           rows={1}
-                          className="w-full resize-none overflow-hidden bg-transparent text-center font-semibold leading-tight outline-none"
+                          className="block w-full resize-none overflow-hidden bg-transparent text-center font-semibold leading-tight outline-none"
                           style={{ fieldSizing: 'content' } as CSSProperties}
                           onChange={(event) => edit({ ...document, columns: columns.map((entry) => (entry.id === column.id ? { ...entry, name: event.target.value.replace(/\n/g, ' ') } : entry)) }, `column:${column.id}`)}
                         />
-                        <span className="quotation-edit-only flex items-center gap-0.5 font-normal text-slate-500">
+                        {/* Above the title, only while the pointer or the cursor is on it, so the titles take no extra line. */}
+                        <span className="quotation-edit-only absolute bottom-full left-1/2 z-30 hidden -translate-x-1/2 items-center gap-0.5 rounded border border-[#d4d4d4] bg-white px-0.5 font-normal text-slate-500 shadow-sm group-hover/col:flex group-focus-within/col:flex" style={{ backgroundColor: '#ffffff' }}>
                           <button type="button" aria-label="Move column left" title="Move left" disabled={index === 0} className="disabled:opacity-30" onClick={() => moveColumn(column.id, -1)}><ChevronLeft className="size-3" /></button>
                           <button type="button" aria-label="Move column right" title="Move right" disabled={index === columns.length - 1} className="disabled:opacity-30" onClick={() => moveColumn(column.id, 1)}><ChevronRight className="size-3" /></button>
                           {REQUIRED_COLUMNS.includes(column.kind) ? null : <RemoveButton label="Remove column" onClick={() => removeColumn(column)} />}
                         </span>
-                      </span>
+                      </>
                     )}
                     {cellEdges('header', column, next)}
                   </th>
@@ -1272,7 +1327,7 @@ export function ProformaSheet({
     const row = document.rows.find((entry) => entry.id === rowId);
     if (!row) return null;
     return (
-      <table className="quotation-item-table sheet-joined w-full table-fixed border-collapse border border-black text-[9.5pt] leading-snug">
+      <table className="quotation-item-table sheet-joined w-full table-fixed border-collapse border border-black text-[9.5pt] leading-tight">
         {itemColgroup()}
         <tbody>{itemRow(row)}</tbody>
       </table>
@@ -1668,7 +1723,7 @@ export function ProformaSheet({
           </>
         }
       >
-        <p className="text-sm text-muted-foreground">{plainText(removeRow?.description).slice(0, 80) || 'This row'} will be removed from the proforma.</p>
+        <p className="text-sm text-muted-foreground">{plainText(removeRow?.description).slice(0, 80) || removeRow?.product?.trim().slice(0, 80) || 'This row'} will be removed from the proforma.</p>
       </Modal>
       <Modal
         isOpen={Boolean(saving || renaming || deleting)}
@@ -1717,7 +1772,7 @@ export function ProformaSheet({
           data-proforma-suggest=""
           role="listbox"
           className="fixed z-[80] max-h-72 overflow-y-auto rounded-md border border-border bg-popover py-1 text-sm text-popover-foreground shadow-lg"
-          style={{ left: suggest.left, top: suggest.top, width: suggest.width }}
+          style={{ left: suggest.left, top: suggest.top, bottom: suggest.bottom, width: suggest.width }}
         >
           {suggest.items.map((item, index) => (
             <button
@@ -1728,9 +1783,12 @@ export function ProformaSheet({
               className={`flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left ${index === suggest.index ? 'bg-muted' : 'hover:bg-muted/60'}`}
               onMouseDown={(event) => event.preventDefault()}
               onMouseEnter={() => setSuggest((current) => (current ? { ...current, index } : current))}
-              onClick={() => pickMaterial(suggest.rowId, item)}
+              onClick={() => pickMaterial(suggest.rowId, item, suggest.query)}
             >
-              <span className="truncate font-medium">{item.label}</span>
+              <span className="min-w-0">
+                <span className="block truncate font-medium">{productLabel(item.material, suggest.query)}</span>
+                <span className="block truncate text-[11px] text-muted-foreground">{visibleMaterialName(item.material)}</span>
+              </span>
               <span className="shrink-0 text-[11px] text-muted-foreground">{item.material.unit}</span>
             </button>
           ))}
@@ -1742,6 +1800,3 @@ export function ProformaSheet({
   );
 }
 
-function escapeHtml(value: string) {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}

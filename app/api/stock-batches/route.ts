@@ -1,6 +1,8 @@
 import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
 import { parseListLimit, parseListOffset } from '@/lib/pagination/serverList';
+import { transferIdFromMeta, warehouseTransferRefs } from '@/lib/stock/warehouseTransferDocument';
+import { parseWarehouseTransferNumber } from '@/lib/stock/warehouseTransferConstants';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import type { Prisma } from '@prisma/client';
@@ -47,7 +49,9 @@ const stockBatchListInclude = {
 
 type StockBatchRow = Prisma.StockBatchGetPayload<{ include: typeof stockBatchListInclude }>;
 
-function serializeStockBatchRow(row: StockBatchRow) {
+type TransferRefs = Awaited<ReturnType<typeof warehouseTransferRefs>>;
+
+function serializeStockBatchRow(row: StockBatchRow, transfers: TransferRefs) {
   const quantityReceived = decimalToNumberOrZero(row.quantityReceived);
   const quantityAvailable = decimalToNumberOrZero(row.quantityAvailable);
   const consumedQty = quantityReceived - quantityAvailable;
@@ -58,6 +62,7 @@ function serializeStockBatchRow(row: StockBatchRow) {
     id: row.id,
     batchNumber: row.batchNumber,
     receiptNumber: row.receiptNumber,
+    warehouseTransfer: transfers.get(transferIdFromMeta(row.meta) ?? '') ?? null,
     materialId: row.materialId,
     materialName: row.material?.name ?? 'Unknown',
     materialUnit: row.material?.unit ?? '-',
@@ -79,7 +84,28 @@ function serializeStockBatchRow(row: StockBatchRow) {
   };
 }
 
-function buildStockBatchWhere(companyId: string, search: string): Prisma.StockBatchWhereInput {
+async function serializeStockBatchRows(companyId: string, rows: StockBatchRow[]) {
+  const ids = rows.map((row) => transferIdFromMeta(row.meta)).filter((id): id is string => id !== null);
+  const transfers = await warehouseTransferRefs(prisma, companyId, ids);
+  return rows.map((row) => serializeStockBatchRow(row, transfers));
+}
+
+/** The transfer behind a search such as "WT-0012". */
+async function searchedTransferId(companyId: string, search: string) {
+  const number = /^wt/i.test(search) ? parseWarehouseTransferNumber(search) : null;
+  if (number == null) return null;
+  const transfer = await prisma.warehouseTransfer.findFirst({
+    where: { companyId, number, deletedAt: null },
+    select: { id: true },
+  });
+  return transfer?.id ?? null;
+}
+
+function buildStockBatchWhere(
+  companyId: string,
+  search: string,
+  transferId: string | null,
+): Prisma.StockBatchWhereInput {
   const where: Prisma.StockBatchWhereInput = { companyId };
   if (!search) return where;
 
@@ -91,6 +117,7 @@ function buildStockBatchWhere(companyId: string, search: string): Prisma.StockBa
       { supplier: { contains: search, mode: 'insensitive' } },
       { material: { name: { contains: search, mode: 'insensitive' } } },
       { supplierRef: { name: { contains: search, mode: 'insensitive' } } },
+      ...(transferId ? [{ meta: { path: ['transferGroupId'], equals: transferId } }] : []),
     ],
   };
 }
@@ -112,9 +139,9 @@ export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const limitParam = searchParams.get('limit');
   const search = searchParams.get('search')?.trim() ?? '';
-  const where = buildStockBatchWhere(companyId, search);
 
   try {
+    const where = buildStockBatchWhere(companyId, search, await searchedTransferId(companyId, search));
     if (limitParam !== null) {
       const limit = parseListLimit(limitParam);
       const offset = parseListOffset(searchParams.get('offset'));
@@ -131,7 +158,7 @@ export async function GET(req: Request) {
       ]);
 
       return successResponse({
-        items: rows.map(serializeStockBatchRow),
+        items: await serializeStockBatchRows(companyId, rows),
         total,
       });
     }
@@ -142,7 +169,7 @@ export async function GET(req: Request) {
       orderBy: [{ receivedDate: 'desc' }, { createdAt: 'desc' }],
     });
 
-    return successResponse(rows.map(serializeStockBatchRow));
+    return successResponse(await serializeStockBatchRows(companyId, rows));
   } catch (error: unknown) {
     return errorResponse(error instanceof Error ? error.message : 'Failed to load stock batches', 500);
   }

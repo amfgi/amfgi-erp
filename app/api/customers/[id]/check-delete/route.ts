@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { loadCustomerDeleteDecision } from '@/lib/customers/loadCustomerDeleteDecision';
 import { prisma } from '@/lib/db/prisma';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 
@@ -40,19 +41,14 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     },
   });
 
-  const isLocal = customer.source === 'LOCAL';
-  const canHardDelete = isLocal && jobCount === 0;
-  const canDeactivate = isLocal && jobCount > 0;
+  const decision = await loadCustomerDeleteDecision(prisma, {
+    companyId: session.user.activeCompanyId,
+    customerId: customer.id,
+    source: customer.source,
+  });
 
   return successResponse({
-    source: customer.source,
-    canDelete: isLocal,
-    canHardDelete,
-    canDeactivate,
-    deleteBlockedReason:
-      customer.source === 'PARTY_API_SYNC'
-        ? 'synced_from_party_api'
-        : undefined,
+    ...decision,
     linkedJobs: jobs,
     linkedJobsCount: jobCount,
   });

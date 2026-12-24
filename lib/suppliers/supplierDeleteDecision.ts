@@ -4,6 +4,7 @@ export type SupplierDeleteFacts = {
   orderCount: number;
   billCount: number;
   ledgerCount: number;
+  journalLineCount: number;
   deliveryNoteCount: number;
 };
 
@@ -41,6 +42,7 @@ export function supplierDeleteDecision(facts: SupplierDeleteFacts): SupplierDele
 
   const links = [
     linkPhrase(facts.ledgerCount, 'payable ledger', 'payable ledgers'),
+    linkPhrase(facts.journalLineCount, 'journal line', 'journal lines'),
     linkPhrase(facts.orderCount, 'purchase order', 'purchase orders'),
     linkPhrase(facts.billCount, 'bill', 'bills'),
     linkPhrase(facts.batchCount, 'stock batch', 'stock batches'),
@@ -55,7 +57,7 @@ export function supplierDeleteDecision(facts: SupplierDeleteFacts): SupplierDele
       canDeactivate: false,
       linkedBatchesCount,
       message:
-        'This supplier is not linked to stock, orders, bills, a payable ledger, or delivery notes and will be permanently deleted.',
+        'This supplier is not linked to stock, orders, bills, a payable ledger, journal entries, or delivery notes and will be permanently deleted.',
     };
   }
 

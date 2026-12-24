@@ -10,6 +10,7 @@ import {
   type AsOfMovementType,
   type AsOfReceiptAnchor,
 } from '@/lib/stock/asOfStock';
+import { WAREHOUSE_TRANSFER_RECEIPT_PREFIX } from '@/lib/stock/warehouseTransferConstants';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 import { readCompanyOperationalSettings } from '@/lib/utils/companyOperationalSettings';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
@@ -29,6 +30,9 @@ type InventoryByWarehouseWarehouseCol = {
   id: string;
   name: string;
 };
+
+/** Stock moved between warehouses is not a purchase, so it never sets the last purchase price. */
+const TRANSFER_RECEIPTS = `${WAREHOUSE_TRANSFER_RECEIPT_PREFIX}%`;
 
 const MOVEMENT_TYPES = new Set<AsOfMovementType>([
   'STOCK_IN',
@@ -108,6 +112,7 @@ async function liveInventory(
       WHERE "companyId" = ${companyId}
         AND "receiptNumber" IS NOT NULL
         AND btrim("receiptNumber") <> ''
+        AND "receiptNumber" NOT LIKE ${TRANSFER_RECEIPTS}
       ORDER BY "materialId", "receivedDate" DESC, "createdAt" DESC
     `,
   ]);
@@ -213,6 +218,7 @@ async function asOfInventory(
         WHERE "companyId" = ${companyId}
           AND "receiptNumber" IS NOT NULL
           AND btrim("receiptNumber") <> ''
+          AND "receiptNumber" NOT LIKE ${TRANSFER_RECEIPTS}
           AND "receivedDate" <= ${cutoff}
           AND COALESCE("notes", '') NOT LIKE '%[RECEIPT_CANCELLED_AT:%'
         ORDER BY "materialId", "receivedDate" DESC, "createdAt" DESC

@@ -95,7 +95,11 @@ export async function reverseAndDeleteStockTransaction(
     const links = normalizeTransactionBatchLinks(txn.batchesUsed);
     let warehouseReduction = qty;
     if (links.length > 0) {
-      warehouseReduction = await consumeTransactionBatchQuantitiesBestEffort(tx, links);
+      // The part taken into negative stock has no batch, and it leaves this warehouse too.
+      const linkedQty = links.reduce((sum, link) => sum + link.quantityFromBatch, 0);
+      const quantityWithoutBatch = Math.max(0, qty - linkedQty);
+      warehouseReduction =
+        (await consumeTransactionBatchQuantitiesBestEffort(tx, links)) + quantityWithoutBatch;
       inboundBatchIdsToCleanup.push(...links.map((link) => link.batchId));
     }
     if (warehouseReduction > EPSILON) {

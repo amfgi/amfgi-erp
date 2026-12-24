@@ -75,7 +75,7 @@ export function CompanyLetterheadCard({
     const json = await res.json().catch(() => null);
     if (!res.ok || !json?.success) throw new Error(json?.error || fallback);
     setOperationalSettings(writeCompanyLetterhead(operationalSettings, json.data.letterhead));
-    dispatch(appApi.util.invalidateTags(['SalesQuery']));
+    dispatch(appApi.util.invalidateTags(['SalesQuery', 'LocalPurchaseOrder']));
   };
 
   const upload = async (file: File) => {
@@ -121,8 +121,8 @@ export function CompanyLetterheadCard({
       <CardHeader>
         <CardTitle className="text-lg">Letterhead</CardTitle>
         <CardDescription>
-          The page printed behind this company&apos;s quotations and their purchase order copies. Other companies are not
-          affected.
+          The page printed behind this company&apos;s quotations, proformas, invoices, and local purchase orders. Other
+          companies are not affected.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-6 md:flex-row md:items-start">

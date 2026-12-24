@@ -1,16 +1,24 @@
 import { randomUUID } from 'crypto';
+import { readQuotationCompanyInfo } from '@/lib/sales/quotationCompanyInfo';
+import { sheetLetterheadUrl } from '@/lib/utils/companyLetterhead';
 import { Prisma } from '@prisma/client';
 
 import {
   BatchPaymentError,
   assertDocumentsOpen,
   assertOneParty,
+  assertOpenUnchanged,
+  assertSameShares,
   batchReplay,
   creditCheckJournalIds,
   customerSliceJournal,
   dedupeDocumentIds,
+  parsePaymentAmount,
   requireBatchKey,
+  shareFils,
+  shareOf,
   sumFils,
+  type BatchShares,
 } from '@/lib/accounting/batchPayment';
 import { childAccountName } from '@/lib/accounting/accountPath';
 import { AccountingError, insertSavedJournalTx, insertSavedReversalTx } from '@/lib/accounting/service';
@@ -18,7 +26,7 @@ import { closeCustomerChequeBatch, insertCustomerCheque, prepareCustomerCheque }
 import { convertChoiceProblem, receivableLinksForCustomers, resolveReceivableForPosting } from '@/lib/customers/customerReceivable';
 import { readVatHundredths } from '@/lib/accounting/companyVat';
 import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
-import { filsToDecimalString, parseMoney, type PostingSideFacts } from '@/lib/accounting/rules';
+import { filsToDecimalString, type PostingSideFacts } from '@/lib/accounting/rules';
 import { rememberPaymentAccount, readPaymentAccountMemory } from '@/lib/accounting/paymentAccountMemory';
 import type { PaymentMethod } from '@/lib/accounting/paymentMethod';
 import { assertReceiptsNotDeposited } from '@/lib/accounting/pettyCashDeposits';
@@ -26,6 +34,7 @@ import { listPaymentAccounts } from '@/lib/accounting/supplierPayables';
 import { prisma } from '@/lib/db/prisma';
 import { documentDateProblem, EARLIER_OR_TODAY_MESSAGE } from '@/lib/documents/documentDateLimit';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
+import { matchMaterial, type MatchedMaterial } from '@/lib/materials/matchMaterial';
 import { formatDocumentNumber, queryNumberKey, salesYearCode } from '@/lib/sales/format';
 import {
   amountDueFils,
@@ -335,7 +344,7 @@ function present(invoice: InvoiceListRow, shared: Map<string, SharedCheque> = ne
 function readReceiptAmount(raw: string | null, openFils: number): number {
   if (raw == null) return openFils;
   if (raw.trim() === '') throw new SalesError('Enter an amount greater than zero.');
-  const parsed = parseMoney(raw);
+  const parsed = parsePaymentAmount(raw);
   if (!parsed.ok) throw new SalesError(parsed.error);
   if (parsed.fils <= 0) throw new SalesError('Enter an amount greater than zero.');
   if (parsed.fils > openFils) throw new SalesError('The amount is higher than the open balance.');
@@ -688,6 +697,8 @@ export type ProformaSheetSource = {
   customer: { id: string; name: string; address: string; trn: string; contact: string; phone: string; email: string } | null;
   jobs: Array<{ id: string; jobNumber: string; lpoNumber: string; projectName: string; projectDetails: string; site: string; status: string }>;
   letterheadUrl: string | null;
+  /** TRN saved for this company. Null when it was never saved. */
+  companyTrn: string | null;
   companyName: string;
 };
 
@@ -706,7 +717,7 @@ export async function proformaSheetSource(companyId: string, customerId: string)
       orderBy: [{ createdAt: 'desc' }],
       take: 300,
     }),
-    prisma.company.findUnique({ where: { id: companyId }, select: { letterheadUrl: true, name: true } }),
+    prisma.company.findUnique({ where: { id: companyId }, select: { id: true, letterheadUrl: true, name: true, operationalSettings: true } }),
   ]);
   if (customerId && !customer) throw new SalesError('Choose a customer.', 404);
   return {
@@ -728,7 +739,8 @@ export async function proformaSheetSource(companyId: string, customerId: string)
       site: job.site ?? '',
       status: job.status,
     })),
-    letterheadUrl: company?.letterheadUrl ?? null,
+    letterheadUrl: company ? sheetLetterheadUrl(company) : null,
+    companyTrn: readQuotationCompanyInfo(company?.operationalSettings)?.trn ?? null,
     companyName: company?.name ?? '',
   };
 }
@@ -751,7 +763,7 @@ export type JobPaymentReceived = {
 export type ProformaJobSource = {
   job: { id: string; jobNumber: string; lpoNumber: string; quotationNumber: string; projectName: string; projectDetails: string; site: string; contactPerson: string };
   /** Priced lines of the job's accepted quotation, in order. Empty when the job has none. */
-  items: Array<{ item: string; description: string; quantity: number; unitPrice: number }>;
+  items: Array<{ item: string; description: string; quantity: number; unitPrice: number; material: MatchedMaterial | null }>;
   payments: JobPaymentReceived[];
 };
 
@@ -802,6 +814,14 @@ export async function proformaJobSource(companyId: string, jobId: string, exclud
   });
   const query = job.salesQueries[0];
   const option = query ? query.options.find((entry) => entry.id === query.acceptedOptionId) ?? (query.options.length === 1 ? query.options[0] : undefined) : undefined;
+  const lines = option?.lines ?? [];
+  // Quotation lines carry no material, so the one an item stands for is found by its text.
+  const materials = lines.length
+    ? await prisma.material.findMany({
+        where: { companyId, isActive: true },
+        select: { id: true, ids: true, name: true, externalItemName: true, description: true, unit: true },
+      })
+    : [];
   return {
     job: {
       id: job.id,
@@ -813,11 +833,12 @@ export async function proformaJobSource(companyId: string, jobId: string, exclud
       site: job.site ?? '',
       contactPerson: job.contactPerson ?? '',
     },
-    items: (option?.lines ?? []).map((line) => ({
+    items: lines.map((line) => ({
       item: line.item,
       description: line.description ?? '',
       quantity: moneyNumber(line.quantity),
       unitPrice: moneyNumber(line.unitPrice),
+      material: matchMaterial(line.item, materials),
     })),
     payments: receipts
       .map((receipt) => ({
@@ -1557,6 +1578,8 @@ export async function receiveInvoicePayment(input: {
   chequeNumber?: string | null;
   chequeDate?: string | null;
   amount?: string | null;
+  /** The open balance the user saw. A different balance now refuses the payment. */
+  openBefore?: string | null;
 }) {
   const method = input.method ?? 'CASH';
   const entryDate = parseUtcDate(input.date);
@@ -1583,6 +1606,7 @@ export async function receiveInvoicePayment(input: {
       const totalFils = decimalToFils(invoice.subtotal) + decimalToFils(invoice.vatAmount);
       const paidFils = invoice.receipts.reduce((sum, receipt) => sum + decimalToFils(receipt.amount), 0);
       const openFils = Math.max(0, totalFils - paidFils);
+      assertOpenUnchanged(input.openBefore, openFils, invoice.invoiceNumber);
       const amountFils = readReceiptAmount(input.amount ?? null, openFils);
       const cheque = method === 'CHEQUE'
         ? await prepareCustomerCheque(tx, {
@@ -1638,6 +1662,8 @@ export async function receiveInvoiceBatch(input: {
   companyId: string;
   userId: string;
   invoiceIds: string[];
+  /** Amount per invoice id. Left out, every invoice is received in full. */
+  shares?: BatchShares | null;
   batchKey: string;
   date: string;
   paymentAccountId: string;
@@ -1656,9 +1682,12 @@ export async function receiveInvoiceBatch(input: {
       for (const id of invoiceIds) await lockInvoice(tx, input.companyId, id);
       const stored = await tx.salesInvoiceReceipt.findMany({
         where: { companyId: input.companyId, batchKey },
-        select: { invoiceId: true },
+        select: { invoiceId: true, amount: true },
       });
-      if (batchReplay(stored.length > 0 ? stored.map((row) => row.invoiceId) : null, invoiceIds) === 'replay') return;
+      if (batchReplay(stored.length > 0 ? stored.map((row) => row.invoiceId) : null, invoiceIds) === 'replay') {
+        assertSameShares(stored.map((row) => ({ id: row.invoiceId, fils: decimalToFils(row.amount) })), input.shares);
+        return;
+      }
       const invoices = await tx.salesInvoice.findMany({
         where: { id: { in: invoiceIds }, companyId: input.companyId },
         include: {
@@ -1668,7 +1697,7 @@ export async function receiveInvoiceBatch(input: {
       });
       if (invoices.length !== invoiceIds.length) throw new SalesError('Invoice not found.', 404);
       assertOneParty(invoices.map((invoice) => invoice.customer.id), 'customer');
-      const opens: Array<{ invoice: (typeof invoices)[number]; openFils: number }> = [];
+      const opens: Array<{ invoice: (typeof invoices)[number]; amountFils: number }> = [];
       for (const invoice of invoices) {
         if (invoice.paymentJournalEntryId) throw new SalesError('This invoice was already paid and cannot be included.');
         if (invoice.status === 'VOID') throw new SalesError('A void invoice cannot take a receipt.');
@@ -1684,9 +1713,11 @@ export async function receiveInvoiceBatch(input: {
         const paidFils = invoice.receipts.reduce((sum, receipt) => sum + decimalToFils(receipt.amount), 0);
         const openFils = Math.max(0, totalFils - paidFils);
         if (openFils <= 0) throw new SalesError('One of these documents is no longer open.');
-        opens.push({ invoice, openFils });
+        const share = shareOf(input.shares, invoice.id, invoice.invoiceNumber);
+        assertOpenUnchanged(share?.open, openFils, invoice.invoiceNumber);
+        opens.push({ invoice, amountFils: shareFils(share?.amount, openFils, invoice.invoiceNumber) });
       }
-      assertDocumentsOpen(opens.map((row) => row.openFils));
+      assertDocumentsOpen(opens.map((row) => row.amountFils));
       opens.sort((a, b) => a.invoice.id.localeCompare(b.invoice.id));
       const cheque = method === 'CHEQUE'
         ? await prepareCustomerCheque(tx, {
@@ -1700,7 +1731,7 @@ export async function receiveInvoiceBatch(input: {
         ? cheque!.clearingAccountId
         : await assertPaymentAccount(tx, input.companyId, method, input.paymentAccountId);
       const posted: Array<{ id: string; journalEntryId: string; amountFils: number }> = [];
-      for (const { invoice, openFils } of opens) {
+      for (const { invoice, amountFils } of opens) {
         const receiptId = randomUUID();
         const journalEntryId = await insertSavedJournalTx(tx, {
           companyId: input.companyId,
@@ -1708,7 +1739,7 @@ export async function receiveInvoiceBatch(input: {
           entryDate,
           idempotencyKey: `sales-invoice-receipt:${receiptId}`,
           lines: customerSliceJournal({
-            openFils,
+            amountFils,
             paymentAccountId,
             receivableAccountId: invoice.receivableAccountId!,
             memo: `Invoice ${invoice.invoiceNumber}`,
@@ -1722,7 +1753,7 @@ export async function receiveInvoiceBatch(input: {
             invoiceId: invoice.id,
             journalEntryId,
             receiptDate: entryDate,
-            amount: filsToDecimalString(openFils),
+            amount: filsToDecimalString(amountFils),
             method,
             cashAccountId: cheque ? null : paymentAccountId,
             batchKey,
@@ -1734,7 +1765,7 @@ export async function receiveInvoiceBatch(input: {
           invoice.receivableAccountId!,
           creditCheckJournalIds(invoice.journalEntryId!, journalEntryId),
         );
-        posted.push({ id: receiptId, journalEntryId, amountFils: openFils });
+        posted.push({ id: receiptId, journalEntryId, amountFils });
       }
       if (cheque && posted[0]) {
         await insertCustomerCheque(tx, {

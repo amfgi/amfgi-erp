@@ -15,9 +15,17 @@ export function lineTakesStock(input: { materialId: string | null; takeStock: bo
   return input.takeStock ?? takesStockByRule(input);
 }
 
+function clean(value: string) {
+  return value.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/** The same text, whatever the case and spacing. */
+export function sameWords(left: string, right: string): boolean {
+  return clean(left) === clean(right);
+}
+
 /** A row stays linked to its material only while its first line still starts with the material's name. */
 export function stillNamesMaterial(firstLine: string, materialName: string): boolean {
-  const clean = (value: string) => value.replace(/\s+/g, ' ').trim().toLowerCase();
   const name = clean(materialName);
   return name.length > 0 && clean(firstLine).startsWith(name);
 }

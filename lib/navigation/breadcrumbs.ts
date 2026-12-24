@@ -49,6 +49,7 @@ const ROUTES: RouteDef[] = [
   { pattern: '/stock/inter-company-transfers/new', label: 'New', parent: '/stock/inter-company-transfers' },
   { pattern: '/stock/warehouse-transfers', label: 'Warehouse transfers', parent: '/stock' },
   { pattern: '/stock/warehouse-transfers/new', label: 'New', parent: '/stock/warehouse-transfers' },
+  { pattern: '/stock/warehouse-transfers/:id', label: 'Transfer', parent: '/stock/warehouse-transfers' },
   { pattern: '/stock/issue-reconcile', label: 'Issue reconcile', parent: '/stock' },
   { pattern: '/stock/issue-reconcile/new', label: 'New', parent: '/stock/issue-reconcile' },
   { pattern: '/stock/integrity', label: 'Stock integrity', parent: '/stock' },
@@ -61,6 +62,9 @@ const ROUTES: RouteDef[] = [
   { pattern: '/suppliers/:id/edit', label: 'Supplier', parent: '/suppliers' },
 
   { pattern: '/customers', label: 'Customers', parent: '/dashboard' },
+  { pattern: '/customers/new', label: 'New', parent: '/customers' },
+  { pattern: '/customers/:id', label: 'Customer', parent: '/customers' },
+  { pattern: '/customers/:id/edit', label: 'Customer', parent: '/customers' },
   { pattern: '/customers/jobs', label: 'Jobs', parent: '/customers' },
   { pattern: '/customers/jobs/form', label: 'New', parent: '/customers/jobs' },
   { pattern: '/customers/jobs/:id', label: 'Job', parent: '/customers/jobs' },

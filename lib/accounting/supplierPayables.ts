@@ -5,14 +5,20 @@ import {
   BatchPaymentError,
   assertDocumentsOpen,
   assertOneParty,
+  assertOpenUnchanged,
+  assertSameShares,
   batchReplay,
   chequeDocumentLabel,
   dedupeDocumentIds,
+  parsePaymentAmount,
   requireBatchKey,
+  shareFils,
+  shareOf,
   sumFils,
   supplierDocumentSteps,
   supplierSliceJournal,
   voidBatchDecision,
+  type BatchShares,
 } from '@/lib/accounting/batchPayment';
 import { assertSettlementDate, nextChequeClearKey, reverseChequeClear } from '@/lib/accounting/customerCheques';
 import { rememberPaymentAccount } from '@/lib/accounting/paymentAccountMemory';
@@ -26,7 +32,6 @@ import {
   chartAccountName,
   chequeBankProblem,
   filsToDecimalString,
-  parseMoney,
   type CashAccountFacts,
   type ChartAccountKey,
 } from '@/lib/accounting/rules';
@@ -731,13 +736,15 @@ export async function paySupplierBill(
     method: PaymentMethod;
     paymentDate: string;
     amount: string;
+    /** The open balance the user saw. A different balance now refuses the payment. */
+    openBefore?: string | null;
     cashAccountId?: string | null;
     bankAccountId?: string | null;
     chequeNumber?: string | null;
     chequeDate?: string | null;
   },
 ): Promise<{ paymentId: string }> {
-  const amount = parseMoney(input.amount);
+  const amount = parsePaymentAmount(input.amount);
   if (!amount.ok) throw new AccountingError(amount.error);
   if (amount.fils <= 0) throw new AccountingError('Enter an amount greater than zero.');
   const laterDay = documentDateProblem(input.paymentDate, dubaiTodayYmd(), EARLIER_OR_TODAY_MESSAGE);
@@ -764,6 +771,11 @@ export async function paySupplierBill(
   await tx.$queryRaw`SELECT id FROM "SupplierBill" WHERE id = ${bill.id} FOR UPDATE`;
   const open = await openFilsOf(tx, bill.id);
   if (paymentDate < open.billDate) throw new AccountingError('The payment date cannot be before the bill date.');
+  try {
+    assertOpenUnchanged(input.openBefore, open.open, input.receiptNumber);
+  } catch (error) {
+    asBatchError(error);
+  }
   if (amount.fils > open.open) throw new AccountingError('The amount is higher than the open balance.');
 
   const supplier = await tx.supplier.findFirst({
@@ -870,6 +882,8 @@ export async function paySupplierBills(
     companyId: string;
     userId: string | null;
     receiptNumbers: string[];
+    /** Amount per receipt number. Left out, every receipt is paid in full. */
+    shares?: BatchShares | null;
     batchKey: string;
     method: PaymentMethod;
     paymentDate: string;
@@ -923,10 +937,16 @@ export async function paySupplierBills(
   }
   const stored = await tx.supplierPayment.findMany({
     where: { companyId: input.companyId, batchKey },
-    select: { bill: { select: { receiptNumber: true } } },
+    select: { amount: true, bill: { select: { receiptNumber: true } } },
   });
   try {
-    if (batchReplay(stored.length > 0 ? stored.map((row) => row.bill.receiptNumber) : null, receiptNumbers) === 'replay') return;
+    if (batchReplay(stored.length > 0 ? stored.map((row) => row.bill.receiptNumber) : null, receiptNumbers) === 'replay') {
+      assertSameShares(
+        stored.map((row) => ({ id: row.bill.receiptNumber, fils: toFils(decimalToNumberOrZero(row.amount)) })),
+        input.shares,
+      );
+      return;
+    }
   } catch (error) {
     asBatchError(error);
   }
@@ -935,7 +955,7 @@ export async function paySupplierBills(
     receiptNumber: string;
     supplierId: string;
     payableAccountId: string;
-    openFils: number;
+    amountFils: number;
     memo: string;
     partyName: string | null;
   }> = [];
@@ -948,18 +968,26 @@ export async function paySupplierBills(
     if (paymentDate < fresh.billDate) throw new AccountingError('The payment date cannot be before the bill date.');
     const open = toFils(decimalToNumberOrZero(fresh.total)) - paidFils(fresh.payments);
     if (open <= 0) throw new AccountingError('One of these documents is no longer open.');
+    let amountFils = open;
+    try {
+      const share = shareOf(input.shares, fresh.receiptNumber, fresh.receiptNumber);
+      assertOpenUnchanged(share?.open, open, fresh.receiptNumber);
+      amountFils = shareFils(share?.amount, open, fresh.receiptNumber);
+    } catch (error) {
+      asBatchError(error);
+    }
     opened.push({
       billId: fresh.id,
       receiptNumber: fresh.receiptNumber,
       supplierId: fresh.supplierId,
       payableAccountId: fresh.payableAccountId,
-      openFils: open,
+      amountFils,
       memo: [fresh.receiptNumber, fresh.supplierInvoiceNumber].filter(Boolean).join(' · '),
       partyName: fresh.supplier.name,
     });
   }
   try {
-    assertDocumentsOpen(opened.map((row) => row.openFils));
+    assertDocumentsOpen(opened.map((row) => row.amountFils));
     assertOneParty(opened.map((row) => row.supplierId), 'supplier');
   } catch (error) {
     asBatchError(error);
@@ -999,7 +1027,7 @@ export async function paySupplierBills(
     if (duplicate) throw new AccountingError('That cheque number is already pending or cleared.');
     creditAccountId = (await accountByKey(tx, input.companyId, 'cheques_payable')).id;
   }
-  const posted: Array<{ paymentId: string; openFils: number }> = [];
+  const posted: Array<{ paymentId: string; amountFils: number }> = [];
   for (const row of opened) {
     const paymentId = randomUUID();
     const journalEntryId = await insertSavedJournalTx(tx, {
@@ -1008,7 +1036,7 @@ export async function paySupplierBills(
       entryDate: paymentDate,
       idempotencyKey: `supplier-payment:${paymentId}`,
       lines: supplierSliceJournal({
-        openFils: row.openFils,
+        amountFils: row.amountFils,
         payableAccountId: row.payableAccountId,
         creditAccountId,
         memo: row.memo,
@@ -1022,13 +1050,13 @@ export async function paySupplierBills(
         billId: row.billId,
         journalEntryId,
         paymentDate,
-        amount: filsToDecimalString(row.openFils),
+        amount: filsToDecimalString(row.amountFils),
         method: input.method,
         cashAccountId: input.method === 'CHEQUE' ? null : creditAccountId,
         batchKey,
       },
     });
-    posted.push({ paymentId, openFils: row.openFils });
+    posted.push({ paymentId, amountFils: row.amountFils });
   }
   if (input.method === 'CHEQUE' && posted[0] && chequeDate) {
     await tx.supplierCheque.create({
@@ -1039,7 +1067,7 @@ export async function paySupplierBills(
         chequeNumber,
         bankAccountId,
         chequeDate,
-        amount: filsToDecimalString(sumFils(posted.map((row) => row.openFils))),
+        amount: filsToDecimalString(sumFils(posted.map((row) => row.amountFils))),
         status: 'PENDING',
       },
     });
@@ -1634,12 +1662,19 @@ export async function supplierBalanceReport(db: Reader, companyId: string) {
   const extraIds = [...new Set(pointers.flatMap((pointer) => (
     pointer.payableAccountId && !ownedIds.has(pointer.payableAccountId) ? [pointer.payableAccountId] : []
   )))];
-  const extra = extraIds.length
-    ? await db.ledgerAccount.findMany({
-        where: { companyId, id: { in: extraIds } },
-        orderBy: { name: 'asc' },
-      })
-    : [];
+  const extra = await db.ledgerAccount.findMany({
+    where: {
+      companyId,
+      id: { notIn: [...ownedIds] },
+      OR: [
+        { id: { in: extraIds } },
+        // A ledger the suppliers have moved away from can still hold what they are owed.
+        { supplierBills: { some: {} } },
+        { accountType: { systemKey: 'accounts_payable' }, journalLines: { some: { supplierId: { not: null } } } },
+      ],
+    },
+    orderBy: { name: 'asc' },
+  });
   const accounts = [...owned, ...extra];
   if (accounts.length === 0) return [];
   const grouped = await db.journalLine.groupBy({

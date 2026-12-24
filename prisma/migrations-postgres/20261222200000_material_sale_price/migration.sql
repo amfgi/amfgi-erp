@@ -1,0 +1,1 @@
+ALTER TABLE "Material" ADD COLUMN "salePrice" DECIMAL(18,2);

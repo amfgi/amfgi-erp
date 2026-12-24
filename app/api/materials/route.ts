@@ -17,7 +17,7 @@ import { resolveMaterialPostingAccounts } from '@/lib/accounting/materialLedgers
 import { AccountingError } from '@/lib/accounting/service';
 import { isDynamicStockAssembly } from '@/lib/utils/materialAssembly';
 import { lowStockMaterialsFromSql } from '@/lib/stock/lowStock';
-import { sortMaterialsBySearchRelevance } from '@/lib/pagination/materialSearchRelevance';
+import { sortMaterialsByProductPriority, sortMaterialsBySearchRelevance } from '@/lib/pagination/materialSearchRelevance';
 import { buildMaterialListOrderBy } from '@/lib/pagination/materialListSort';
 import { parseListLimit, parseListOffset } from '@/lib/pagination/serverList';
 import type { Prisma } from '@prisma/client';
@@ -73,6 +73,21 @@ function buildMaterialListWhere(
   };
 }
 
+/** A search from the Product column of a proforma or invoice: IDs, item name, external item name, description. */
+async function searchMaterialsByProduct(companyId: string, search: string, offset: number, limit: number) {
+  // % and _ are typed as part of an ID here, not as wildcards.
+  const contains = { contains: search.replace(/[\\%_]/g, '\\$&'), mode: 'insensitive' as const };
+  // Every match is ranked before the page is cut, so an IDs match is never left behind on a later page.
+  const matches = await prisma.material.findMany({
+    where: { companyId, isActive: true, OR: [{ ids: contains }, { name: contains }, { externalItemName: contains }, { description: contains }] },
+    select: { id: true, ids: true, name: true, externalItemName: true, description: true },
+  });
+  const pageIds = sortMaterialsByProductPriority(matches, search).slice(offset, offset + limit).map((row) => row.id);
+  const materials = await prisma.material.findMany({ where: { companyId, id: { in: pageIds } }, include: materialListInclude });
+  const byId = new Map(materials.map((material) => [material.id, serializeMaterialListRow(material)]));
+  return { items: pageIds.flatMap((id) => byId.get(id) ?? []), total: matches.length };
+}
+
 const MaterialSchema = z.object({
   name:                z.string().min(1).max(100),
   description:         z.string().max(500).optional(),
@@ -86,6 +101,7 @@ const MaterialSchema = z.object({
   externalItemName:    z.string().min(1).max(100).optional(),
   ids:                 z.string().max(2000).optional(),
   unitCost:            z.number().finite().min(0).optional(),
+  salePrice:           z.number().finite().min(0).optional(),
   reorderLevel:        z.number().finite().min(0).optional(),
   netWeight:           z.number().finite().min(0).optional(),
   grossWeight:         z.number().finite().min(0).optional(),
@@ -158,6 +174,9 @@ export async function GET(req: Request) {
       const limit = parseListLimit(limitParam);
       const offset = parseListOffset(searchParams.get('offset'));
       const search = searchParams.get('search')?.trim() ?? '';
+      if (search && searchParams.get('searchBy') === 'product') {
+        return successResponse(await searchMaterialsByProduct(companyId, search, offset, limit));
+      }
       const sortBy = searchParams.get('sortBy');
       const sortDir = searchParams.get('sortDir');
       const lowStockOnly = searchParams.get('stock') === 'low';

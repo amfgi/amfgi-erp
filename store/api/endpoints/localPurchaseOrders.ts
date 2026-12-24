@@ -63,6 +63,7 @@ export type LocalPurchaseOrderDetail = {
     phone: string | null;
     email: string | null;
     letterheadUrl: string | null;
+    trn: string | null;
   };
   lines: LocalPurchaseOrderLine[];
 };

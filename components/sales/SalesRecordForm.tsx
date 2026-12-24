@@ -354,7 +354,8 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
   const [createJob, createJobState] = useCreateJobFromSalesMutation();
 
   const [queryNumber, setQueryNumber] = useState('');
-  const [customerId, setCustomerId] = useState('');
+  /** The customer page opens a new query with its customer picked. */
+  const [customerId, setCustomerId] = useState(id ? '' : params.get('customerId') ?? '');
   const [newCustomer, setNewCustomer] = useState(false);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');

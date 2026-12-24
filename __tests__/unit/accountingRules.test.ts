@@ -141,7 +141,26 @@ describe('default chart matcher', () => {
       accounts: [account({ id: 'child', name: 'Bank', accountTypeId: 't-bank', parentId: 'parent' })],
       scope: 'all',
     });
-    expect(child).toContainEqual({ kind: 'insert-account', systemKey: 'bank', name: 'Cash and cash equivalents', typeKey: 'bank' });
+    expect(child).toContainEqual({ kind: 'insert-account', systemKey: 'bank', name: 'BANK', typeKey: 'bank' });
+  });
+
+  it('starts a new company with BANK of type Bank and Petty Cash under it', () => {
+    const actions = planChartSeed({ groups: [], types: [], accounts: [], scope: 'all' });
+    const bank = actions.findIndex((action) => action.kind === 'insert-account' && action.systemKey === 'bank');
+    const petty = actions.findIndex((action) => action.kind === 'insert-petty-cash');
+    expect(actions).toContainEqual(expect.objectContaining({ kind: 'insert-type', systemKey: 'bank', name: 'Bank' }));
+    expect(actions[bank]).toMatchObject({ name: 'BANK', typeKey: 'bank' });
+    expect(actions[petty]).toMatchObject({ name: 'Petty Cash', typeKey: 'bank', parentKey: 'bank' });
+    expect(petty).toBeGreaterThan(bank);
+  });
+
+  it('does not add Petty cash to a chart that already has accounts', () => {
+    const accounts = [account({ id: 'root', name: 'Cash and cash equivalents', accountTypeId: 't-bank' })];
+    const input = { groups: [group('g-asset', 'Asset')], types: [type('t-bank', 'Bank', 'g-asset')], accounts };
+    const actions = planChartSeed({ ...input, scope: 'all' });
+    expect(actions).toContainEqual({ kind: 'attach-account', id: 'root', systemKey: 'bank' });
+    expect(actions.some((action) => action.kind === 'insert-petty-cash')).toBe(false);
+    expect(planChartSeed({ ...input, accounts: [], scope: 'protected' }).some((action) => action.kind === 'insert-petty-cash')).toBe(false);
   });
 
   it('does not reuse a row that already has a different key', () => {
@@ -176,7 +195,7 @@ describe('default chart matcher', () => {
       accounts: [],
       scope: 'protected',
     });
-    expect(bank).toContainEqual({ kind: 'insert-account', systemKey: 'bank', name: 'Cash and cash equivalents', typeKey: 'bank' });
+    expect(bank).toContainEqual({ kind: 'insert-account', systemKey: 'bank', name: 'BANK', typeKey: 'bank' });
   });
 
   it('restores Cost of sales on the protected pass and still skips Salaries', () => {
@@ -283,19 +302,19 @@ describe('posting side checks', () => {
     const actions = planChartBackfill({
       groups: [group('g-cogs', 'Cost of Goods Sold', 'cost_of_goods_sold')],
       types: [
-        type('t-bank', 'Bank', 'g-asset', 'bank'),
+        type('t-bank', 'Cash and cash equivalents', 'g-asset', 'bank'),
         type('t-oca', 'Other Current Asset', 'g-asset', 'other_current_asset'),
         type('t-current', 'Current assets', 'g-asset', 'current_assets'),
       ],
       accounts: [
-        account({ id: 'bank', name: 'Bank', accountTypeId: 't-bank', systemKey: 'bank' }),
+        account({ id: 'bank', name: 'Cash and cash equivalents', accountTypeId: 't-bank', systemKey: 'bank' }),
         account({ id: 'inventory', name: 'Inventory', accountTypeId: 't-oca', systemKey: 'inventory' }),
         account({ id: 'petty', name: 'Petty cash', accountTypeId: 't-oca', systemKey: 'petty_cash' }),
       ],
     });
     expect(actions).toContainEqual({ kind: 'rename-group', id: 'g-cogs', name: 'Cost of sales' });
-    expect(actions).toContainEqual({ kind: 'rename-type', id: 't-bank', name: 'Cash and cash equivalents' });
-    expect(actions).toContainEqual({ kind: 'rename-account', id: 'bank', name: 'Cash and cash equivalents' });
+    expect(actions).toContainEqual({ kind: 'rename-type', id: 't-bank', name: 'Bank' });
+    expect(actions).toContainEqual({ kind: 'rename-account', id: 'bank', name: 'BANK' });
     expect(actions).toContainEqual({ kind: 'move-account-type', id: 'inventory', accountTypeId: 't-current' });
     expect(actions.some((action) => action.kind === 'rename-type' && action.id === 't-oca')).toBe(false);
     expect(actions.some((action) => action.kind === 'move-account-type' && action.id === 'petty')).toBe(false);
@@ -305,12 +324,12 @@ describe('posting side checks', () => {
     const actions = planChartBackfill({
       groups: [],
       types: [
-        type('t-bank', 'Bank', 'g-asset', 'bank'),
-        type('t-cash', 'Cash and cash equivalents', 'g-asset'),
+        type('t-bank', 'Cash and cash equivalents', 'g-asset', 'bank'),
+        type('t-cash', 'Bank', 'g-asset'),
       ],
       accounts: [
-        account({ id: 'bank', name: 'Bank', accountTypeId: 't-bank', systemKey: 'bank' }),
-        account({ id: 'cash', name: 'Cash and cash equivalents', accountTypeId: 't-cash' }),
+        account({ id: 'bank', name: 'Cash and cash equivalents', accountTypeId: 't-bank', systemKey: 'bank' }),
+        account({ id: 'cash', name: 'Bank', accountTypeId: 't-cash' }),
       ],
     });
     expect(actions.some((action) => action.kind === 'rename-type' && action.id === 't-bank')).toBe(false);

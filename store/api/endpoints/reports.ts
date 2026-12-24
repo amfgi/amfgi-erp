@@ -157,6 +157,8 @@ export interface SupplierTraceabilityRow {
   batchId: string;
   batchNumber: string;
   receiptNumber: string | null;
+  /** Set when the batch came from a warehouse transfer. Supplier and receipt are those it was bought with. */
+  warehouseTransfer: { id: string; transferNumber: string } | null;
   supplierId: string | null;
   supplierName: string;
   materialId: string;

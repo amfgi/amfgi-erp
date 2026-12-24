@@ -12,6 +12,7 @@ import {
   LINE_GRID_NAV_ATTR,
   type MergeLineGridInputPropsOptions,
 } from '@/lib/stock/lineGridKeyboardNav';
+import { fitColumnWidth, measureTextWidth } from '@/lib/stock/lineGridAutoFit';
 import { withBlockInputWheelChange } from '@/lib/utils/blockInputWheelChange';
 import { cn } from '@/lib/utils';
 import type { Material } from '@/store/hooks';
@@ -42,7 +43,8 @@ export type DispatchLineGridPersistScope = 'dispatch-entry' | 'delivery-note' | 
 const PREFERENCE_KEY_BY_SCOPE: Record<DispatchLineGridPersistScope, string> = {
   'dispatch-entry': 'stock-dispatch-entry-line-grid',
   'delivery-note': 'stock-dispatch-delivery-note-line-grid',
-  'warehouse-transfer': 'stock-warehouse-transfer-line-grid',
+  // "-fit": widths saved under the earlier key hold every column, so they would switch auto width off.
+  'warehouse-transfer': 'stock-warehouse-transfer-line-grid-fit',
 };
 
 interface DispatchLineGridProps {
@@ -64,6 +66,8 @@ interface DispatchLineGridProps {
   gridEnabled?: boolean;
   /** Warehouse transfer worksheet: hide return/warehouse columns; relabel dispatch qty. */
   variant?: 'dispatch' | 'warehouse-transfer' | 'subcontract';
+  /** Warehouse transfer worksheet: the warehouse whose balance shows as "To stock". */
+  destinationWarehouseId?: string;
   /** Subcontract DN edit: show issued/received/outstanding + receive inputs on the same grid. */
   showSubcontractReceive?: boolean;
   /** Lock issue columns when partial receive has started. */
@@ -79,6 +83,7 @@ type DispatchGridColumnKey =
   | 'material'
   | 'uom'
   | 'warehouseStock'
+  | 'destinationStock'
   | 'globalStock'
   | 'dispatchQty'
   | 'returnQty'
@@ -108,6 +113,29 @@ const DEFAULT_GRID_COLUMNS: LineGridColumnConfig[] = [
   { key: 'returnQty', label: 'Return Qty', visible: true, width: 132, minWidth: 110, maxWidth: 220 },
   { key: 'warehouse', label: 'Warehouse', visible: true, width: 220, minWidth: 180, maxWidth: 320 },
 ];
+
+/** Column widths here follow the data; `maxWidth` is where a long value goes to a second line instead. */
+const TRANSFER_GRID_COLUMNS: LineGridColumnConfig[] = [
+  { key: 'line', label: '#', visible: true, width: 48, minWidth: 40, maxWidth: 72 },
+  { key: 'material', label: 'Material', visible: true, width: 280, minWidth: 220, maxWidth: 380, autoWidth: true },
+  { key: 'uom', label: 'UOM', visible: true, width: 140, minWidth: 90, maxWidth: 220, autoWidth: true },
+  { key: 'warehouseStock', label: 'From stock', visible: true, width: 150, minWidth: 120, maxWidth: 220, autoWidth: true },
+  { key: 'destinationStock', label: 'To stock', visible: true, width: 150, minWidth: 120, maxWidth: 220, autoWidth: true },
+  { key: 'globalStock', label: 'Total stock', visible: true, width: 150, minWidth: 120, maxWidth: 220, autoWidth: true },
+  { key: 'dispatchQty', label: 'Transfer Qty', visible: true, width: 132, minWidth: 130, maxWidth: 220, autoWidth: true },
+];
+
+/** Cell side padding and border. */
+const CELL_PADDING = 20;
+const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+
+function headerTextWidth(label: string) {
+  return measureTextWidth(label.toUpperCase(), { size: 11, weight: 600, letterSpacing: 11 * 0.18 });
+}
+
+function materialNameWidth(name: string) {
+  return measureTextWidth(name, { size: 14 });
+}
 
 function getSelectedUom(material: Material | undefined, quantityUomId: string) {
   if (!material) return null;
@@ -201,12 +229,13 @@ function mergeStoredGridColumns(
     const base = defaultByKey.get(key)!;
     const v = stored?.visible?.[key];
     const w = stored?.widths?.[key];
+    const hasWidth = typeof w === 'number' && Number.isFinite(w);
     const width =
-      typeof w === 'number' && Number.isFinite(w)
+      hasWidth
         ? Math.round(Math.max(base.minWidth ?? 64, Math.min(base.maxWidth ?? 420, w)))
         : base.width;
     const visible = typeof v === 'boolean' ? v : base.visible;
-    return { ...base, visible, width };
+    return { ...base, visible, width, autoWidth: base.autoWidth && !hasWidth };
   });
 }
 
@@ -214,7 +243,7 @@ function gridColumnsToPreferencePayload(columns: LineGridColumnConfig[]): LineGr
   return {
     order: columns.map((c) => c.key),
     visible: Object.fromEntries(columns.map((c) => [c.key, c.visible])),
-    widths: Object.fromEntries(columns.map((c) => [c.key, c.width])),
+    widths: Object.fromEntries(columns.filter((c) => !c.autoWidth).map((c) => [c.key, c.width])),
   };
 }
 
@@ -256,6 +285,7 @@ export default function DispatchLineGrid({
   budgetWarningMaterialIds,
   gridEnabled,
   variant = 'dispatch',
+  destinationWarehouseId = '',
   showSubcontractReceive = false,
   subcontractIssueReadOnly = false,
   onInsertRowAbove,
@@ -281,17 +311,7 @@ export default function DispatchLineGrid({
   );
 
   const defaultColumnsForScope = useMemo(() => {
-    if (isWarehouseTransfer) {
-      return DEFAULT_GRID_COLUMNS.map((column) =>
-        column.key === 'dispatchQty'
-          ? { ...column, label: 'Transfer Qty' }
-          : column.key === 'returnQty'
-            ? { ...column, visible: false }
-            : column.key === 'warehouse'
-              ? { ...column, visible: false }
-              : column,
-      );
-    }
+    if (isWarehouseTransfer) return TRANSFER_GRID_COLUMNS;
     if (isSubcontract) {
       const base = DEFAULT_GRID_COLUMNS.map((column) =>
         column.key === 'dispatchQty'
@@ -345,9 +365,58 @@ export default function DispatchLineGrid({
       return true;
     });
   }, [gridColumns, effectiveShowWarehouseColumn, isWarehouseTransfer, isSubcontract]);
+  const fittedWidths = useMemo(() => {
+    const autoColumns = visibleGridColumns.filter((column) => column.autoWidth);
+    if (autoColumns.length === 0) return {};
+    const rows = lines
+      .filter((line) => line.materialId)
+      .map((line) => ({ line, mat: materials.find((material) => material.id === line.materialId) }));
+    const stockText = (value: { quantity: number; unitName: string }) =>
+      `${value.quantity.toFixed(3)} ${value.unitName}`;
+    const textOf = (key: DispatchGridColumnKey, { line, mat }: (typeof rows)[number]) => {
+      switch (key) {
+        case 'material':
+          return mat?.name ?? '';
+        case 'uom':
+          return getMaterialUomOptions(mat).find((uom) => uom.value === line.quantityUomId)?.label ?? '';
+        case 'warehouseStock':
+          return stockText(formatWarehouseStock(mat, line.warehouseId, line.quantityUomId));
+        case 'destinationStock':
+          return stockText(formatWarehouseStock(mat, destinationWarehouseId, line.quantityUomId));
+        case 'globalStock':
+          return stockText(formatGlobalStock(mat, line.quantityUomId));
+        case 'dispatchQty':
+          return line.dispatchQty;
+        default:
+          return '';
+      }
+    };
+    return Object.fromEntries(
+      autoColumns.map((column) => {
+        const key = column.key as DispatchGridColumnKey;
+        const measure = (text: string) => {
+          if (key === 'material') return materialNameWidth(text);
+          if (key === 'uom') return measureTextWidth(text, { size: 12 });
+          if (key === 'dispatchQty') return measureTextWidth(text, { size: 14 });
+          return measureTextWidth(text, { size: 14, family: MONO_FONT });
+        };
+        const minWidth = Math.max(column.minWidth ?? 64, Math.ceil(headerTextWidth(column.label) + CELL_PADDING));
+        const width = fitColumnWidth(rows.map((row) => textOf(key, row)), measure, {
+          minWidth,
+          maxWidth: Math.max(minWidth, column.maxWidth ?? 420),
+          padding: CELL_PADDING,
+        });
+        return [column.key, width];
+      })
+    );
+  }, [visibleGridColumns, lines, materials, destinationWarehouseId]);
+  const columnWidth = useCallback(
+    (column: LineGridColumnConfig) => (column.autoWidth ? fittedWidths[column.key] ?? column.width : column.width),
+    [fittedWidths]
+  );
   const gridTemplateColumns = useMemo(
-    () => visibleGridColumns.map((column) => `${column.width}px`).join(' '),
-    [visibleGridColumns]
+    () => visibleGridColumns.map((column) => `${columnWidth(column)}px`).join(' '),
+    [visibleGridColumns, columnWidth]
   );
   const navigableColumns = useMemo(
     () =>
@@ -568,7 +637,7 @@ export default function DispatchLineGrid({
 
     const pointerId = e.pointerId;
     const startX = e.clientX;
-    const startWidth = col.width;
+    const startWidth = columnWidth(col);
 
     const onMove = (moveEvent: PointerEvent) => {
       if (moveEvent.pointerId !== pointerId) return;
@@ -578,6 +647,7 @@ export default function DispatchLineGrid({
           column.key === columnKey
             ? {
                 ...column,
+                autoWidth: false,
                 width: Math.max(column.minWidth ?? 64, Math.min(column.maxWidth ?? 420, next)),
               }
             : column
@@ -599,6 +669,14 @@ export default function DispatchLineGrid({
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
+  };
+
+  /** Double-click on a column edge fits the column to its data again. */
+  const resetColumnWidth = (columnKey: string) => {
+    if (!defaultColumnsForScope.find((column) => column.key === columnKey)?.autoWidth) return;
+    setGridColumns((current) =>
+      current.map((column) => (column.key === columnKey ? { ...column, autoWidth: true } : column))
+    );
   };
 
   return (
@@ -638,6 +716,7 @@ export default function DispatchLineGrid({
                   aria-label={`Resize ${column.label} column`}
                   className="absolute right-0 top-0 z-1 h-full w-2 max-w-[10px] touch-none cursor-col-resize border-0 bg-transparent p-0 hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   onPointerDown={(ev) => beginHeaderResize(ev, column.key)}
+                  onDoubleClick={() => resetColumnWidth(column.key)}
                 />
               </div>
             ))}
@@ -657,6 +736,7 @@ export default function DispatchLineGrid({
                 Boolean(line.materialId) && budgetWarningMaterialIdSet?.has(line.materialId) === true;
 
               const isActiveRow = activeRowIndex === idx;
+              const destinationStockDisplay = formatWarehouseStock(mat, destinationWarehouseId, line.quantityUomId);
 
               return (
                 <div
@@ -683,9 +763,20 @@ export default function DispatchLineGrid({
                             {idx + 1}
                           </div>
                         );
-                      case 'material':
+                      case 'material': {
+                        // An input cannot wrap, so a name wider than the column shows as text until it is edited.
+                        const wrapsName =
+                          isWarehouseTransfer && mat
+                            ? materialNameWidth(mat.name) + CELL_PADDING > columnWidth(column)
+                            : false;
                         return (
-                          <div key={column.key} className={`${cellClassName} min-w-0`}>
+                          <div key={column.key} className={cn(cellClassName, 'min-w-0', wrapsName && 'group/name relative')}>
+                            {wrapsName ? (
+                              <div className="px-2 py-1.5 text-sm text-foreground wrap-break-word group-focus-within/name:invisible">
+                                {mat?.name}
+                              </div>
+                            ) : null}
+                            <div className={wrapsName ? 'absolute inset-0 [&_div]:h-full' : undefined}>
                             <SearchSelect
                               value={line.materialId}
                               onChange={(id) => onUpdateLine(line.id, 'materialId', id)}
@@ -703,7 +794,10 @@ export default function DispatchLineGrid({
                               passThroughArrowKeys
                               onAfterSelect={(_id, method) => afterSelectNav(idx, 'material', method)}
                               inputProps={cellNavInputProps(idx, 'material', {
-                                className: '!rounded-none !border-0 !bg-transparent !px-2 !py-1.5 !text-sm focus:!ring-0 min-w-0',
+                                className: cn(
+                                  '!rounded-none !border-0 !bg-transparent !px-2 !py-1.5 !text-sm focus:!ring-0 min-w-0',
+                                  wrapsName && 'h-full !transition-none not-focus:!text-transparent'
+                                ),
                               })}
                               renderItem={(item) => (
                                 <div className="flex w-full min-w-0 items-center justify-between gap-3">
@@ -712,8 +806,10 @@ export default function DispatchLineGrid({
                                 </div>
                               )}
                             />
+                            </div>
                           </div>
                         );
+                      }
                       case 'uom':
                         return (
                           <div key={column.key} className={cellClassName}>
@@ -758,6 +854,25 @@ export default function DispatchLineGrid({
                               </>
                             ) : (
                               <div className="text-sm text-emerald-700 dark:text-emerald-300">—</div>
+                            )}
+                          </div>
+                        );
+                      case 'destinationStock':
+                        return (
+                          <div key={column.key} className={`${cellClassName} px-2 py-1.5 text-right font-mono`}>
+                            {mat && destinationWarehouseId && selectedUom ? (
+                              <>
+                                <div className="text-sm text-violet-700 dark:text-violet-300">
+                                  {destinationStockDisplay.quantity.toFixed(3)} {destinationStockDisplay.unitName}
+                                </div>
+                                {showBaseStockLine(line.quantityUomId) ? (
+                                  <div className="mt-0.5 text-[10px] text-muted-foreground">
+                                    {getWarehouseBaseStock(mat, destinationWarehouseId).toFixed(3)} {mat.unit}
+                                  </div>
+                                ) : null}
+                              </>
+                            ) : (
+                              <div className="text-sm text-violet-700 dark:text-violet-300">—</div>
                             )}
                           </div>
                         );

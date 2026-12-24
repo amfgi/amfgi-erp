@@ -4,15 +4,19 @@
  * the saved totals agree. The server rebuilds SalesInvoiceLine and SalesInvoiceDeduction rows from it.
  */
 import { DEFAULT_TRN, looseHtml, moneyWordsUnderThousand, plainText, sameRichText, sanitizeRichText, type RichText } from '@/lib/sales/quotationDocument';
-import { stillNamesMaterial, type StockChoice } from '@/lib/sales/invoiceStockRules';
+import { sameWords, stillNamesMaterial, type StockChoice } from '@/lib/sales/invoiceStockRules';
+import type { MatchedMaterial } from '@/lib/materials/matchMaterial';
+import { visibleMaterialName, productLabel, type NamedMaterial } from '@/lib/materials/materialNames';
 import { amountDueFils, lineTotalFils, proformaVatFils } from '@/lib/sales/invoicePosting';
 
-export type ProformaColumnKind = 'sl' | 'description' | 'unit' | 'quantity' | 'unitPrice' | 'percent' | 'total' | 'custom';
+export type ProformaColumnKind = 'sl' | 'product' | 'description' | 'unit' | 'quantity' | 'unitPrice' | 'percent' | 'total' | 'custom';
 
 export type ProformaColumn = { id: string; kind: ProformaColumnKind; name: string };
 
 export type ProformaRow = {
   id: string;
+  /** What the material list was searched by: its IDs, name, external name or description. Plain text, never on the PDF. */
+  product?: string;
   description: RichText;
   unit: string;
   quantity: string;
@@ -21,7 +25,10 @@ export type ProformaRow = {
   extras: Record<string, RichText>;
   /** Row background, such as #dbeafe. Empty for none. */
   shade?: string;
-  /** The material picked for this row, and its name then. The link holds while the row still starts with that name. */
+  /**
+   * The material picked for this row, and what the Product column showed then. The link holds while Product still
+   * says that. A row saved before the Product column holds it while the description starts with the name.
+   */
   materialId?: string;
   materialName?: string;
   /** Set when the user ticked or unticked the row's stock on an invoice. Missing goes by the usual rule. */
@@ -226,6 +233,7 @@ export const ROW_SHADES = ['#dbeafe', '#dcfce7', '#fef9c3', '#fde2e2', '#ede9fe'
 
 const FIXED_COLUMNS: Record<Exclude<ProformaColumnKind, 'custom'>, string> = {
   sl: 'SL. NO',
+  product: 'PRODUCT',
   description: 'ITEM DESCRIPTION',
   unit: 'UNIT',
   quantity: 'QUANTITY',
@@ -234,20 +242,21 @@ const FIXED_COLUMNS: Record<Exclude<ProformaColumnKind, 'custom'>, string> = {
   total: 'TOTAL VALUE (AED)',
 };
 
-/** Columns that hold the money. They can move but never leave the table. */
-export const REQUIRED_COLUMNS: ProformaColumnKind[] = ['description', 'quantity', 'unitPrice', 'total'];
+/** The item and money columns. They can move but never leave the table. */
+export const REQUIRED_COLUMNS: ProformaColumnKind[] = ['product', 'description', 'quantity', 'unitPrice', 'total'];
 /** Columns the user can add back after removing them. */
-export const OPTIONAL_COLUMNS: Array<Exclude<ProformaColumnKind, 'custom' | 'description' | 'quantity' | 'unitPrice' | 'total'>> = ['sl', 'unit', 'percent'];
+export const OPTIONAL_COLUMNS: Array<Exclude<ProformaColumnKind, 'custom' | 'product' | 'description' | 'quantity' | 'unitPrice' | 'total'>> = ['sl', 'unit', 'percent'];
 
 const DEFAULT_WIDTH: Record<ProformaColumnKind, number> = {
-  sl: 7,
-  description: 37,
-  unit: 8,
+  sl: 5,
+  product: 16,
+  description: 45,
+  unit: 7,
   quantity: 10,
-  unitPrice: 13,
-  percent: 10,
-  total: 15,
-  custom: 12,
+  unitPrice: 12,
+  percent: 12,
+  total: 14,
+  custom: 11,
 };
 
 const LIMITS = { rows: 300, columns: 12, custom: 4, deductions: 50, infoRows: 20, sections: 20, number: 30 };
@@ -265,7 +274,37 @@ export function customColumn(name = 'COLUMN'): ProformaColumn {
 }
 
 export function emptyProformaRow(): ProformaRow {
-  return { id: newId(), description: '', unit: '', quantity: '', unitPrice: '', percent: '100', extras: {} };
+  return { id: newId(), product: '', description: '', unit: '', quantity: '', unitPrice: '', percent: '100', extras: {} };
+}
+
+/**
+ * The unit price a row takes when a material is picked: the material's sale price. A price the user
+ * typed stays. One an earlier pick filled in follows the new material, blank when it has no sale price.
+ */
+export function pickedUnitPrice(current: string, earlierFill: string | undefined, salePrice: number | null | undefined): string {
+  const typed = current.trim();
+  if (typed && typed !== earlierFill) return current;
+  return salePrice && salePrice > 0 ? salePrice.toFixed(2) : '';
+}
+
+/** Puts a picked material on a row: Product, the visible name as the description's first line, and the link by id. */
+export function withPickedMaterial(row: ProformaRow, material: NamedMaterial & { id: string }, search = ''): ProformaRow {
+  const next: ProformaRow = { ...row };
+  delete next.stock;
+  const product = productLabel(material, search);
+  const rest = richLines(row.description).slice(1).map(escapeHtml);
+  return { ...next, product, description: [escapeHtml(visibleMaterialName(material)), ...rest].join('<br>'), materialId: material.id, materialName: product };
+}
+
+/** Sets what Product says. An emptied Product lets go of the material. */
+export function withProduct(row: ProformaRow, product: string): ProformaRow {
+  const next: ProformaRow = { ...row, product };
+  if (!product.trim()) {
+    delete next.materialId;
+    delete next.materialName;
+    delete next.stock;
+  }
+  return next;
 }
 
 export function emptyDeduction(): ProformaDeductionRow {
@@ -384,7 +423,7 @@ export function emptyProformaDocument(input?: {
     infoRows: [],
     customer: { name: '', address: '', trn: '', contact: '', phone: '', ...input?.customer },
     project: input?.project ?? '',
-    columns: (['sl', 'description', 'unit', 'quantity', 'unitPrice', 'total'] as const).map(fixedColumn),
+    columns: (['sl', 'product', 'description', 'unit', 'quantity', 'unitPrice', 'total'] as const).map(fixedColumn),
     rows: [emptyProformaRow()],
     includeVat: input?.includeVat ?? true,
     deductions: [],
@@ -401,15 +440,35 @@ export function hasColumn(document: Pick<ProformaDocument, 'columns'>, kind: Pro
   return document.columns.some((column) => column.kind === kind);
 }
 
-/** Column widths in percent of the table, summing to 100. */
+/** The columns that print. Product is only for finding the material in the system. */
+export function paperColumns(columns: ProformaColumn[]) {
+  return columns.filter((column) => column.kind !== 'product');
+}
+
+/**
+ * Column widths in percent of the table, summing to 100. Product takes its share out of the description,
+ * so every other column is as wide on screen as on the PDF, where the description has the whole of it.
+ */
 export function proformaColumnWidths(document: Pick<ProformaDocument, 'columns' | 'widths'>) {
   const stored = document.widths ?? {};
-  const values = document.columns.map((column) => {
+  const columns = paperColumns(document.columns);
+  const values = columns.map((column) => {
     const number = Number(stored[column.id]);
     return Number.isFinite(number) && number >= 4 ? number : DEFAULT_WIDTH[column.kind];
   });
   const sum = values.reduce((total, value) => total + value, 0) || 1;
-  return Object.fromEntries(document.columns.map((column, index) => [column.id, (values[index] / sum) * 100]));
+  const widths: Record<string, number> = Object.fromEntries(columns.map((column, index) => [column.id, (values[index] / sum) * 100]));
+  if (columns.length === document.columns.length) return widths;
+  const chosen = Number(stored.product);
+  const product = Number.isFinite(chosen) && chosen >= 4
+    ? Math.min(chosen, widths.description - 4)
+    : Math.min(DEFAULT_WIDTH.product, widths.description * 0.4);
+  return { ...widths, product, description: widths.description - product };
+}
+
+/** Widths as they are kept: the description with Product's share in it. */
+export function keptColumnWidths(shown: Record<string, number>): Record<string, number> {
+  return shown.product ? { ...shown, description: shown.description + shown.product } : shown;
 }
 
 // ---------------------------------------------------------------- money
@@ -537,8 +596,10 @@ export type ProformaLineFromSheet = {
 };
 
 /** The material a row stands for, while the row still names it. */
-export function rowMaterialId(row: Pick<ProformaRow, 'description' | 'materialId' | 'materialName'>): string | null {
+export function rowMaterialId(row: Pick<ProformaRow, 'product' | 'description' | 'materialId' | 'materialName'>): string | null {
   if (!row.materialId || !row.materialName) return null;
+  // Short IDs start alike ("12" and "123"), so Product has to say the whole of it.
+  if (row.product?.trim()) return sameWords(row.product, row.materialName) ? row.materialId : null;
   return stillNamesMaterial(richLines(row.description)[0] ?? '', row.materialName) ? row.materialId : null;
 }
 
@@ -618,6 +679,11 @@ function cleanColumns(value: unknown): ProformaColumn[] {
     seen.add(kind);
     columns.push({ id: kind, kind, name: plainText(String(record.name ?? '')).slice(0, 60) || FIXED_COLUMNS[kind] });
   }
+  // Sheets saved before the Product column get it on the left of the description.
+  if (!seen.has('product')) {
+    columns.splice(Math.max(0, columns.findIndex((entry) => entry.kind === 'description')), 0, fixedColumn('product'));
+    seen.add('product');
+  }
   for (const kind of REQUIRED_COLUMNS) {
     if (!seen.has(kind)) {
       const column = fixedColumn(kind as Exclude<ProformaColumnKind, 'custom'>);
@@ -666,9 +732,15 @@ function cleanRows(value: unknown, columns: ProformaColumn[]): ProformaRow[] {
     const materialId = shortText(record.materialId, 80).trim();
     const materialName = shortText(record.materialName, 500).trim();
     const stock = record.stock === 'take' || record.stock === 'keep' ? record.stock : undefined;
+    const description = text(record.description);
+    // A row linked before the Product column shows the name it was linked by.
+    const product = typeof record.product === 'string'
+      ? shortText(record.product, 2000)
+      : materialId && stillNamesMaterial(richLines(description)[0] ?? '', materialName) ? materialName : '';
     return [{
       id: cleanId(record.id),
-      description: text(record.description),
+      product,
+      description,
       unit: shortText(record.unit, 20),
       quantity: shortText(record.quantity, LIMITS.number),
       unitPrice: shortText(record.unitPrice, LIMITS.number),
@@ -863,11 +935,12 @@ export type ProformaJobPrefill = {
   projectDetails: string;
   site: string;
   contactPerson: string;
-  items: Array<{ item: string; description: string; quantity: number; unitPrice: number }>;
+  /** The quoted items, each with the material it clearly stands for, if any. */
+  items: Array<{ item: string; description: string; quantity: number; unitPrice: number; material?: MatchedMaterial | null }>;
 };
 
 export function rowsHaveContent(document: ProformaDocument) {
-  return document.rows.some((row) => plainText(row.description) || row.quantity.trim() || row.unitPrice.trim() || Object.values(row.extras).some((value) => plainText(value)));
+  return document.rows.some((row) => row.product?.trim() || plainText(row.description) || row.quantity.trim() || row.unitPrice.trim() || Object.values(row.extras).some((value) => plainText(value)));
 }
 
 /** A phone already on the contact line, or the separate phone field. */
@@ -887,12 +960,14 @@ export function contactWithPhone(name: string, phone: string): string {
   return `${person}, ${number}`;
 }
 
+/** Quoted items as rows. A matched material fills Product and the unit; the quotation's own words and price stay. */
 function jobItemRows(items: ProformaJobPrefill['items']): ProformaRow[] {
   return items.slice(0, LIMITS.rows).map((line) => ({
     ...emptyProformaRow(),
     description: [line.item, line.description].filter(Boolean).map(escapeHtml).join('<br>').replace(/\n/g, '<br>'),
     quantity: line.quantity > 0 ? String(line.quantity) : '',
     unitPrice: line.unitPrice > 0 ? line.unitPrice.toFixed(2) : '',
+    ...(line.material ? { product: line.material.product, unit: line.material.unit, materialId: line.material.id, materialName: line.material.product } : {}),
   }));
 }
 
@@ -960,7 +1035,7 @@ export function syncJobReferences(
 /** Adds a further job's quoted items under the rows already there. Empty rows give way. */
 export function appendJobItems(document: ProformaDocument, items: ProformaJobPrefill['items']): ProformaDocument {
   if (!items.length) return document;
-  const kept = document.rows.filter((row) => plainText(row.description) || row.quantity.trim() || row.unitPrice.trim() || Object.values(row.extras).some((value) => plainText(value)));
+  const kept = document.rows.filter((row) => row.product?.trim() || plainText(row.description) || row.quantity.trim() || row.unitPrice.trim() || Object.values(row.extras).some((value) => plainText(value)));
   return { ...document, rows: [...kept, ...jobItemRows(items)].slice(0, LIMITS.rows) };
 }
 
@@ -985,7 +1060,7 @@ function escapeHtml(value: string) {
 export function documentFromProforma(source: ProformaRecordSource): ProformaDocument {
   const usesPercent = source.lines.some((line) => line.percent !== 100);
   const usesUnit = source.lines.some((line) => Boolean(line.unit));
-  const kinds: Array<Exclude<ProformaColumnKind, 'custom'>> = ['sl', 'description'];
+  const kinds: Array<Exclude<ProformaColumnKind, 'custom'>> = ['sl', 'product', 'description'];
   if (usesUnit) kinds.push('unit');
   kinds.push('quantity', 'unitPrice');
   if (usesPercent) kinds.push('percent');

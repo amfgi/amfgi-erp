@@ -126,6 +126,25 @@ async function applySeed(db: Prisma.TransactionClient, companyId: string, action
             systemKey: action.systemKey,
           },
         });
+      } else if (action.kind === 'insert-petty-cash') {
+        const accountTypeId = typeIds.get(action.typeKey);
+        const parent = await db.ledgerAccount.findFirst({
+          where: { companyId, systemKey: action.parentKey },
+          select: { id: true, accountTypeId: true },
+        });
+        if (!accountTypeId || parent?.accountTypeId !== accountTypeId) continue;
+        await db.ledgerAccount.create({
+          data: {
+            id: randomUUID(),
+            companyId,
+            accountTypeId,
+            parentId: parent.id,
+            name: action.name,
+            isActive: true,
+            isPettyCash: true,
+            systemKey: action.systemKey,
+          },
+        });
       }
     } catch (error) {
       if (!isUniqueConflict(error)) throw error;

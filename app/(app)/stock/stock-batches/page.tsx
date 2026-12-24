@@ -141,7 +141,9 @@ export default function StockBatchesPage() {
             {batch.batchNumber}
           </div>
           <div className="mt-1 text-xs text-muted-foreground">
-            Receipt {batch.receiptNumber || '-'}
+            {batch.warehouseTransfer
+              ? `Transfer ${batch.warehouseTransfer.transferNumber}`
+              : `Receipt ${batch.receiptNumber || '-'}`}
           </div>
         </div>
       ),
@@ -364,7 +366,12 @@ export default function StockBatchesPage() {
                     {selectedBatch.batchNumber}
                   </h3>
                   <p className="mt-1 text-sm text-foreground">
-                    {selectedBatch.materialName} {selectedBatch.receiptNumber ? `· ${selectedBatch.receiptNumber}` : ''}
+                    {selectedBatch.materialName}{' '}
+                    {selectedBatch.warehouseTransfer
+                      ? `· ${selectedBatch.warehouseTransfer.transferNumber}`
+                      : selectedBatch.receiptNumber
+                        ? `· ${selectedBatch.receiptNumber}`
+                        : ''}
                   </p>
                 </div>
 

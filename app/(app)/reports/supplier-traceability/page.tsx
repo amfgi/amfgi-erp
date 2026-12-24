@@ -91,6 +91,7 @@ export default function SupplierTraceabilityPage() {
       const haystack = [
         row.supplierName,
         row.receiptNumber ?? '',
+        row.warehouseTransfer?.transferNumber ?? '',
         row.batchNumber,
         row.materialName,
         row.warehouseName ?? '',
@@ -232,7 +233,12 @@ export default function SupplierTraceabilityPage() {
                             </Link>
                           </p>
                           <p>Receipt: {row.receiptNumber || 'No receipt number'}</p>
-                          <p>Received: {formatDate(row.receivedDate)}</p>
+                          {row.warehouseTransfer ? (
+                            <p>Moved by transfer: {row.warehouseTransfer.transferNumber}</p>
+                          ) : null}
+                          <p>
+                            {row.warehouseTransfer ? 'Moved' : 'Received'}: {formatDate(row.receivedDate)}
+                          </p>
                         </div>
                       </td>
                       <td className="px-3 py-2.5 align-top">

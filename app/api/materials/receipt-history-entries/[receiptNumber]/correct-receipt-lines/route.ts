@@ -3,6 +3,10 @@ import { prisma } from '@/lib/db/prisma';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
 import { requestReceiptLineCorrection } from '@/lib/utils/receiptLineCorrection';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
+import {
+  isWarehouseTransferReceiptNumber,
+  WAREHOUSE_TRANSFER_RECEIPT_LOCKED,
+} from '@/lib/stock/warehouseTransferConstants';
 import { z } from 'zod';
 
 const CorrectReceiptLinesSchema = z.object({
@@ -46,6 +50,9 @@ export async function POST(
 
   if (!receiptNumber) {
     return errorResponse('Receipt number is required', 400);
+  }
+  if (isWarehouseTransferReceiptNumber(receiptNumber)) {
+    return errorResponse(WAREHOUSE_TRANSFER_RECEIPT_LOCKED, 409);
   }
 
   try {

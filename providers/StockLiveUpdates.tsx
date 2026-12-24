@@ -5,6 +5,10 @@ import { useSession } from 'next-auth/react';
 import { useStore } from 'react-redux';
 import { appApi } from '@/store/api/appApi';
 import { adminApi } from '@/store/api/adminApi';
+import {
+  warehouseTransferPageParams,
+  type WarehouseTransferPageQuery,
+} from '@/store/api/endpoints/transactions';
 import { STOCK_LEDGER_INVALIDATES } from '@/store/api/stockInvalidation';
 import { useAppDispatch } from '@/store/hooks';
 import { switchActiveCompany } from '@/store/slices/companySlice';
@@ -248,13 +252,8 @@ export default function StockLiveUpdates() {
       }),
       ...warehouseTransferPageArgs.map(async (arg) => {
         if (!arg || typeof arg !== 'object') return;
-        const params = arg as { limit: number; offset: number; search?: string };
-        const searchParams = new URLSearchParams();
-        searchParams.set('limit', String(params.limit));
-        searchParams.set('offset', String(params.offset));
-        if (params.search?.trim()) searchParams.set('search', params.search.trim());
         const json = await fetchJson<{ data: unknown }>(
-          `/api/transactions/warehouse-transfers?${searchParams.toString()}`,
+          `/api/transactions/warehouse-transfers?${warehouseTransferPageParams(arg as WarehouseTransferPageQuery)}`,
         );
         upsertQueryData(appApi, 'getWarehouseTransferLedgerPage', arg, json.data);
       }),
@@ -352,6 +351,7 @@ export default function StockLiveUpdates() {
     const state = store.getState();
     const customerListArgs = selectCachedArgs(appApi, state, 'getCustomers');
     const customerPageArgs = selectCachedArgs(appApi, state, 'getCustomersPage');
+    const customerByIdArgs = selectCachedArgs(appApi, state, 'getCustomerById');
 
     await Promise.allSettled([
       ...customerListArgs.map(async (arg) => {
@@ -373,6 +373,11 @@ export default function StockLiveUpdates() {
         if (params.status && params.status !== 'all') searchParams.set('status', params.status);
         const json = await fetchJson<{ data: unknown }>(`/api/customers?${searchParams.toString()}`);
         upsertQueryData(appApi, 'getCustomersPage', arg, json.data);
+      }),
+      ...customerByIdArgs.map(async (arg) => {
+        if (typeof arg !== 'string' || !arg) return;
+        const json = await fetchJson<{ data: unknown }>(`/api/customers/${encodeURIComponent(arg)}`);
+        upsertQueryData(appApi, 'getCustomerById', arg, json.data);
       }),
     ]);
   }, [fetchJson, selectCachedArgs, store, upsertQueryData]);

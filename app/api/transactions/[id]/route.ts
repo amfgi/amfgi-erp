@@ -7,6 +7,9 @@ import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 import { reverseAndDeleteStockTransaction } from '@/lib/stock/reverseAndDeleteTransaction';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
 
+/** One side of a transfer alone would leave the two warehouses out of step. */
+const TRANSFER_LINE_LOCKED = 'This entry belongs to a warehouse transfer. Delete the whole transfer from Stock > Warehouse transfers.';
+
 function isReconcileTransaction(notes?: string | null) {
   const value = (notes ?? '').trim().toLowerCase();
   return value.startsWith('non-stock reconcile');
@@ -120,6 +123,10 @@ export async function DELETE(_: Request, { params }: { params: Promise<{ id: str
         throw new Error('Unauthorized');
       }
 
+      if (txn.warehouseTransferId) {
+        throw new Error(TRANSFER_LINE_LOCKED);
+      }
+
       if (!session.user.isSuperAdmin) {
         const hasDispatch = session.user.permissions.includes('transaction.stock_out');
         const hasReconcile = session.user.permissions.includes('transaction.reconcile');
@@ -152,7 +159,7 @@ export async function DELETE(_: Request, { params }: { params: Promise<{ id: str
     return successResponse(result);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Failed to delete transaction';
-    const status = message === 'Unauthorized' ? 403 : message === 'Transaction not found' ? 404 : message === INVOICE_STOCK_LOCKED ? 409 : 500;
+    const status = message === 'Unauthorized' ? 403 : message === 'Transaction not found' ? 404 : message === INVOICE_STOCK_LOCKED || message === TRANSFER_LINE_LOCKED ? 409 : 500;
     return errorResponse(message, status);
   }
 }

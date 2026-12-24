@@ -2,11 +2,15 @@ import {
   BatchPaymentError,
   assertDocumentsOpen,
   assertOneParty,
+  assertOpenUnchanged,
+  assertSameShares,
   batchReplay,
   creditCheckJournalIds,
   customerSliceJournal,
   dedupeDocumentIds,
   requireBatchKey,
+  shareFils,
+  shareOf,
   sumFils,
   supplierDocumentSteps,
   supplierSliceJournal,
@@ -16,8 +20,8 @@ import {
 describe('batch payment books', () => {
   it('posts two customer cash journals and no third journal for the total', () => {
     const slices = [
-      customerSliceJournal({ openFils: 1050, paymentAccountId: 'cash', receivableAccountId: 'ar', memo: 'INV-A', partyName: 'Ada' }),
-      customerSliceJournal({ openFils: 2100, paymentAccountId: 'cash', receivableAccountId: 'ar', memo: 'INV-B', partyName: 'Ada' }),
+      customerSliceJournal({ amountFils: 1050, paymentAccountId: 'cash', receivableAccountId: 'ar', memo: 'INV-A', partyName: 'Ada' }),
+      customerSliceJournal({ amountFils: 2100, paymentAccountId: 'cash', receivableAccountId: 'ar', memo: 'INV-B', partyName: 'Ada' }),
     ];
     expect(slices).toHaveLength(2);
     const debits = slices.flatMap((lines) => lines.filter((line) => line.debit)).map((line) => line.debit);
@@ -28,8 +32,8 @@ describe('batch payment books', () => {
 
   it('posts two supplier cheque journals and one cheque for the sum', () => {
     const slices = [
-      supplierSliceJournal({ openFils: 1050, payableAccountId: 'ap', creditAccountId: 'clearing', memo: 'R1', partyName: 'Gulf' }),
-      supplierSliceJournal({ openFils: 2100, payableAccountId: 'ap', creditAccountId: 'clearing', memo: 'R2', partyName: 'Gulf' }),
+      supplierSliceJournal({ amountFils: 1050, payableAccountId: 'ap', creditAccountId: 'clearing', memo: 'R1', partyName: 'Gulf' }),
+      supplierSliceJournal({ amountFils: 2100, payableAccountId: 'ap', creditAccountId: 'clearing', memo: 'R2', partyName: 'Gulf' }),
     ];
     expect(slices).toHaveLength(2);
     const credits = slices.flatMap((lines) => lines.filter((line) => line.credit)).map((line) => line.credit);
@@ -73,5 +77,35 @@ describe('batch payment books', () => {
     expect(first).toEqual(['issue-a', 'receipt-a']);
     expect(first).not.toContain('receipt-b');
     expect(second).toEqual(['issue-b', 'receipt-b']);
+  });
+
+  it('pays a part of a document, the whole of it when no amount is given, and never more than is open', () => {
+    expect(shareFils('40', 10000, 'R1')).toBe(4000);
+    expect(shareFils('100.00', 10000, 'R1')).toBe(10000);
+    expect(shareFils(undefined, 10000, 'R1')).toBe(10000);
+    expect(() => shareFils('100.01', 10000, 'R1')).toThrow(/R1: the amount is higher/);
+    expect(() => shareFils('', 10000, 'R1')).toThrow(/greater than zero/);
+    expect(() => shareFils('0', 10000, 'R1')).toThrow(/greater than zero/);
+    expect(() => shareFils('-5', 10000, 'R1')).toThrow('R1: The amount cannot be negative.');
+    expect(() => shareFils('1.234', 10000, 'R1')).toThrow(/2 decimal/);
+  });
+
+  it('refuses a payment typed against a balance that has changed since', () => {
+    expect(() => assertOpenUnchanged('100.00', 10000, 'R1')).not.toThrow();
+    expect(() => assertOpenUnchanged(undefined, 6000, 'R1')).not.toThrow();
+    expect(() => assertOpenUnchanged('100.00', 6000, 'R1')).toThrow(/balance of R1 has changed/);
+  });
+
+  it('refuses a document whose amount is missing when amounts were sent', () => {
+    expect(shareOf(undefined, 'R1', 'R1')).toBeNull();
+    expect(shareOf({ R1: { amount: '40', open: '100.00' } }, 'R1', 'R1')).toEqual({ amount: '40', open: '100.00' });
+    expect(() => shareOf({ R2: { amount: '40', open: '100.00' } }, 'R1', 'R1')).toThrow('R1: enter an amount.');
+  });
+
+  it('takes a retry with the saved amounts and refuses one with other amounts', () => {
+    const stored = [{ id: 'R1', fils: 4000 }];
+    expect(() => assertSameShares(stored, { R1: { amount: '40', open: '100.00' } })).not.toThrow();
+    expect(() => assertSameShares(stored, undefined)).not.toThrow();
+    expect(() => assertSameShares(stored, { R1: { amount: '50', open: '100.00' } })).toThrow(/different amounts/);
   });
 });

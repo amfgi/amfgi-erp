@@ -17,9 +17,9 @@ const ManualStockAdjustmentLineSchema = z.object({
 
 const ManualStockAdjustmentSchema = z.object({
   lines: z.array(ManualStockAdjustmentLineSchema).min(1, 'At least one adjustment line is required'),
-  reason: z.string().trim().min(3).max(500),
+  reason: z.string().trim().min(3, 'Enter a reason of at least 3 characters.').max(500),
   evidenceType: z.enum(['PHYSICAL_COUNT', 'DAMAGE_REPORT', 'SUPPLIER_CLAIM', 'CUSTOMER_RETURN', 'OTHER']),
-  evidenceReference: z.string().trim().min(3).max(100),
+  evidenceReference: z.string().trim().min(3, 'Enter an evidence reference of at least 3 characters.').max(100),
   evidenceNotes: z.string().trim().max(500).optional(),
   notes: z.string().trim().max(20000).optional(),
 });

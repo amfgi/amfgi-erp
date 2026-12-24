@@ -45,6 +45,16 @@ export function systemJournalSource(entry: Pick<JournalEditabilityEntry, 'idempo
   return SYSTEM_SOURCES.find(([prefix]) => key.startsWith(prefix))?.[1] ?? 'another document';
 }
 
+/** Null when the entry can be reversed from the Journal page, otherwise the reason it cannot. */
+export function journalReverseBlockReason(entry: Pick<JournalEditabilityEntry, 'idempotencyKey' | 'reversedById'>): string | null {
+  // Reversing only the entry would leave the bill, invoice or payment open while the ledger says otherwise.
+  if (isSystemJournal(entry)) {
+    return 'This entry was posted from another document. Cancel or void that document, and its entry is reversed too.';
+  }
+  if (entry.reversedById) return 'That entry has already been reversed.';
+  return null;
+}
+
 /** Null when the entry can be edited, otherwise the reason it cannot. */
 export function journalEditBlockReason(entry: JournalEditabilityEntry): string | null {
   if (entry.status === 'DRAFT') return null;

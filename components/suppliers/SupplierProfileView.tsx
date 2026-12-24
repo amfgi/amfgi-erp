@@ -5,6 +5,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { AlertTriangle, ArrowLeft, ArrowRight, BookOpen, Mail, MapPin, Pencil, Phone, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 
+import BalanceAmount from '@/components/accounting/BalanceAmount';
+import LedgerMemo from '@/components/accounting/LedgerMemo';
 import { useBreadcrumbLabel } from '@/components/layout/BreadcrumbLabel';
 import SupplierDeleteModal from '@/components/suppliers/SupplierDeleteModal';
 import SupplierDocuments from '@/components/suppliers/SupplierDocuments';
@@ -14,7 +16,9 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/shadcn/aler
 import { Button } from '@/components/ui/shadcn/button';
 import { Skeleton } from '@/components/ui/shadcn/skeleton';
 import { canManageAccounting } from '@/lib/accounting/access';
+import type { MemoPart } from '@/lib/accounting/ledgerMemo';
 import { formatMoney } from '@/lib/accounting/rules';
+import { balanceText, ledgerColumnTotals } from '@/lib/accounting/ledgerColumns';
 import { canDeleteSuppliers, canEditSuppliers } from '@/lib/auth/supplierAccess';
 import { isSupplierFolder, type SupplierFolderKey } from '@/lib/suppliers/supplierFolders';
 import { localTodayYmd, parseHistoryFilter, type SupplierHistoryFilter } from '@/lib/suppliers/supplierHistoryRules';
@@ -59,7 +63,7 @@ type SupplierRecord = {
 
 type LedgerReport = {
   typeName: string;
-  rows: Array<{ id: string; date: string; num: number | string; memo: string; split: string; amountFils: number }>;
+  rows: Array<{ id: string; date: string; num: number | string; memo: string; memoParts: MemoPart[]; split: string; debitFils: number; creditFils: number }>;
   totalFils: number;
 };
 
@@ -71,7 +75,10 @@ type Summary = {
   fileCount: number;
   lpoCount: number;
   receiptCount: number;
+  /** Everything owed, from the ledger: unpaid bills and manual journal entries. */
   openPayable: number;
+  unpaidBills: number;
+  otherEntries: number;
 };
 
 const TABS = [
@@ -161,14 +168,17 @@ function AccountLedgerCard({
   canOpen,
   report,
   reportState,
+  openPayable,
 }: {
   link: PayableLink | null | undefined;
   canOpen: boolean;
   report: LedgerReport | null;
   reportState: 'idle' | 'loading' | 'ready' | 'failed';
+  openPayable: number | null;
 }) {
   const shared = ledgerSharedNames(link);
   const chartHref = link?.accountId ? `/accounting/chart?id=${encodeURIComponent(link.accountId)}` : null;
+  const differs = report != null && openPayable != null && Math.round(openPayable * 100) !== report.totalFils;
   const recent = report ? report.rows.slice(-LEDGER_RECENT_ROWS).reverse() : [];
 
   return (
@@ -205,11 +215,19 @@ function AccountLedgerCard({
                 {reportState === 'loading' && !report ? (
                   <Skeleton className="mt-1 ml-auto h-6 w-24" />
                 ) : (
-                  <p className="mt-0.5 text-lg font-semibold tabular-nums">{report ? formatMoney(report.totalFils) : '—'}</p>
+                  <p className="mt-0.5 text-lg font-semibold tabular-nums">{report ? <BalanceAmount fils={ledgerColumnTotals(report.rows).netFils} /> : '—'}</p>
                 )}
               </div>
             ) : null}
           </div>
+
+          {canOpen && differs ? (
+            <p className="mt-2 text-xs text-muted-foreground">
+              {shared.length > 0
+                ? 'This ledger is shared, so its balance includes other suppliers. Open payable counts only this supplier: put their name on a manual journal line to include it.'
+                : 'This supplier also has entries on another payable ledger, so this balance is not the whole Open payable.'}
+            </p>
+          ) : null}
 
           {canOpen ? (
             <div className="mt-3 overflow-hidden rounded-xl border border-border">
@@ -231,7 +249,8 @@ function AccountLedgerCard({
                         <th className="px-3 py-2 font-medium">Date</th>
                         <th className="px-3 py-2 font-medium">No.</th>
                         <th className="px-3 py-2 font-medium">Memo</th>
-                        <th className="px-3 py-2 text-right font-medium">Amount</th>
+                        <th className="px-3 py-2 text-right font-medium">Debit</th>
+                        <th className="px-3 py-2 text-right font-medium">Credit</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -239,10 +258,11 @@ function AccountLedgerCard({
                         <tr key={row.id} className="border-t border-border">
                           <td className="whitespace-nowrap px-3 py-2 text-xs">{formatDate(row.date)}</td>
                           <td className="px-3 py-2 font-mono text-xs">{row.num}</td>
-                          <td className="max-w-[16rem] truncate px-3 py-2 text-xs text-muted-foreground" title={row.memo || row.split}>
-                            {row.memo || row.split || '—'}
+                          <td className="min-w-56 px-3 py-2 text-xs text-muted-foreground">
+                            {row.memo ? <LedgerMemo parts={row.memoParts} /> : row.split || '—'}
                           </td>
-                          <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.amountFils)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{row.debitFils ? formatMoney(row.debitFils) : ''}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{row.creditFils ? formatMoney(row.creditFils) : ''}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -468,9 +488,15 @@ export default function SupplierProfileView({ supplierId }: { supplierId: string
     trnTone ? { label: 'TRN', hint: validityLabel(trnDays), tone: trnTone, folder: 'trn' as const } : null,
   ].filter((item): item is { label: string; hint: string | null; tone: 'expired' | 'soon'; folder: SupplierFolderKey } => Boolean(item));
 
+  const otherEntries = summaryFailed ? 0 : summary?.otherEntries ?? 0;
+  const payableHint = otherEntries === 0
+    ? 'Unpaid bills'
+    : `Unpaid bills ${formatCurrency(summary?.unpaidBills ?? 0)}, manual entries ${balanceText(Math.round(-otherEntries * 100), (fils) => formatCurrency(fils / 100))}`;
+  const paidAhead = !summaryFailed && (summary?.openPayable ?? 0) < 0;
+  const payableFilter: HistoryFilter = otherEntries === 0 ? '' : 'payment';
   const hasOpenPayable = !summaryFailed && (summary?.openPayable ?? 0) > 0;
   const stats: Array<{ label: string; value: string; hint: string; href: string; tab: TabId; type?: HistoryFilter; highlight?: boolean }> = [
-    { label: 'Open payable', value: figure(summary?.openPayable, true), hint: 'Unpaid bills', href: profileHref(supplierId, 'history', folder, ''), tab: 'history', type: '', highlight: hasOpenPayable },
+    { label: 'Open payable', value: paidAhead ? `${formatCurrency(Math.abs(summary?.openPayable ?? 0))} Debit` : figure(summary?.openPayable, true), hint: paidAhead ? `Paid ahead. ${payableHint}` : payableHint, href: profileHref(supplierId, 'history', folder, payableFilter), tab: 'history', type: payableFilter, highlight: hasOpenPayable },
     { label: 'Purchase orders', value: figure(summary?.lpoCount), hint: 'All time', href: profileHref(supplierId, 'history', folder, 'purchase'), tab: 'history', type: 'purchase' },
     { label: 'Receipts', value: figure(summary?.receiptCount), hint: 'Goods received', href: profileHref(supplierId, 'history', folder, 'purchase'), tab: 'history', type: 'purchase' },
     { label: 'Files', value: figure(summary?.fileCount), hint: 'On Drive', href: profileHref(supplierId, 'documents', folder, ''), tab: 'documents' },
@@ -665,7 +691,7 @@ export default function SupplierProfileView({ supplierId }: { supplierId: string
                 )}
               </section>
 
-              <AccountLedgerCard link={supplier.payableLedger} canOpen={canOpenLedger} report={ledgerReport} reportState={ledgerState} />
+              <AccountLedgerCard link={supplier.payableLedger} canOpen={canOpenLedger} report={ledgerReport} reportState={ledgerState} openPayable={summaryFailed ? null : summary?.openPayable ?? null} />
 
               <Section title="Address">
                 <Field label="City" value={supplier.city} />

@@ -275,7 +275,7 @@ export default function InvoiceDocumentModal({
       const response = await fetch(`/api/sales/invoices/${invoice.id}/payment`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ date: postDate, ...paymentPayload() }),
+        body: JSON.stringify({ date: postDate, openBefore: filsToDecimalString(invoice.openFils), ...paymentPayload() }),
       });
       applySaved(await readData<SalesInvoiceView>(response));
       noteUsedPaymentAccount();

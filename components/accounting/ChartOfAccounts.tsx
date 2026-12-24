@@ -1,16 +1,22 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSession } from 'next-auth/react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
 import { ChevronDown, ChevronRight, CornerDownRight } from 'lucide-react';
 
+import BalanceAmount from '@/components/accounting/BalanceAmount';
+import LedgerExportButton from '@/components/accounting/LedgerExportButton';
+import LedgerMemo from '@/components/accounting/LedgerMemo';
 import SearchSelect from '@/components/ui/SearchSelect';
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
 import { accountPathName } from '@/lib/accounting/accountPath';
+import { ledgerColumnLabels, ledgerColumnTotals } from '@/lib/accounting/ledgerColumns';
+import type { MemoPart } from '@/lib/accounting/ledgerMemo';
 import { isPettyCashAccount, namedPettyCash } from '@/lib/accounting/paymentMethod';
 import { formatMoney } from '@/lib/accounting/rules';
 
@@ -59,17 +65,24 @@ type ReportRow = {
   type: string;
   date: string;
   num: number;
+  account: string;
   name: string;
   memo: string;
+  memoParts: MemoPart[];
   split: string;
-  amountFils: number;
+  debitFils: number;
+  creditFils: number;
 };
 
 type AccountReport = {
   accountName: string;
   typeName: string;
+  /** A bank or petty cash account, shown as Cash in and Cash out. */
+  isCash: boolean;
+  hasSubaccounts: boolean;
+  from: string;
+  to: string;
   rows: ReportRow[];
-  totalFils: number;
 };
 
 function dubaiToday(): string {
@@ -120,6 +133,7 @@ async function readJson(res: Response): Promise<ApiFailure & { data?: unknown }>
 }
 
 export default function ChartOfAccounts() {
+  const { data: session } = useSession();
   const router = useRouter();
   const searchParams = useSearchParams();
   const openedId = searchParams.get('id') ?? '';
@@ -263,6 +277,9 @@ export default function ChartOfAccounts() {
     return cache;
   }, [accounts, byParent]);
 
+  const reportLabels = ledgerColumnLabels(report?.isCash ?? false);
+  const reportTotals = useMemo(() => ledgerColumnTotals(report?.rows ?? []), [report]);
+
   function pathName(account: AccountRow): string {
     return accountPathName(account.id, accounts);
   }
@@ -405,6 +422,15 @@ export default function ChartOfAccounts() {
     }
   }
 
+  const exportInput = report && !reportLoading && report.from === reportFrom && report.to === reportTo
+    ? {
+        ...report,
+        companyName: session?.user?.activeCompanyName ?? '',
+        period: reportHeading(report.from, report.to),
+        balanceFils: opened && pathName(opened) === report.accountName ? balanceTotal.get(opened.id) ?? 0 : null,
+      }
+    : null;
+
   return (
     <div className="space-y-4">
       {openedId ? (
@@ -415,11 +441,12 @@ export default function ChartOfAccounts() {
               <h1 className="text-xl font-semibold text-foreground">Account QuickReport</h1>
               <p className="text-sm text-muted-foreground">{reportHeading(reportFrom, reportTo)}</p>
               {opened ? (
-                <p className="text-sm text-muted-foreground">Balance {formatMoney(opened.balanceFils ?? 0)}. The lines below are only the selected dates.</p>
+                <p className="text-sm text-muted-foreground">Balance <BalanceAmount fils={balanceTotal.get(opened.id) ?? 0} />{(byParent.get(opened.id) ?? []).length > 0 ? ', subaccounts included' : ''}. The lines below are only the selected dates.</p>
               ) : null}
             </div>
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" onClick={backToList}>Back to list view</Button>
+              <LedgerExportButton input={exportInput} from={reportFrom} to={reportTo} onFromChange={setReportFrom} onToChange={setReportTo} />
               <Button type="button" variant="outline" disabled={!opened} onClick={() => { if (opened) setDeleteTarget(opened); }}>Delete</Button>
               <Button type="button" disabled={!opened} onClick={() => { if (opened) openEdit(opened); }}>Edit</Button>
             </div>
@@ -440,34 +467,44 @@ export default function ChartOfAccounts() {
                     <th className="px-3 py-2 font-medium">Type</th>
                     <th className="px-3 py-2 font-medium">Date</th>
                     <th className="px-3 py-2 font-medium">Num</th>
+                    {report?.hasSubaccounts ? <th className="px-3 py-2 font-medium">Account</th> : null}
                     <th className="px-3 py-2 font-medium">Name</th>
                     <th className="px-3 py-2 font-medium">Memo</th>
                     <th className="px-3 py-2 font-medium">Split</th>
-                    <th className="px-3 py-2 text-right font-medium">Amount</th>
+                    <th className="px-3 py-2 text-right font-medium">{reportLabels.debit}</th>
+                    <th className="px-3 py-2 text-right font-medium">{reportLabels.credit}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {reportLoading ? (
-                    <tr><td className="px-3 py-6 text-muted-foreground" colSpan={7}>Loading transactions.</td></tr>
+                    <tr><td className="px-3 py-6 text-muted-foreground" colSpan={9}>Loading transactions.</td></tr>
                   ) : !report || report.rows.length === 0 ? (
-                    <tr><td className="px-3 py-6 text-muted-foreground" colSpan={7}>No transactions in this period.</td></tr>
+                    <tr><td className="px-3 py-6 text-muted-foreground" colSpan={9}>No transactions in this period.</td></tr>
                   ) : report.rows.map((row, index) => (
                     <tr key={row.id} className={`border-b border-border/70 ${index % 2 === 1 ? 'bg-muted/30' : ''}`}>
                       <td className="px-3 py-2">{row.type}</td>
                       <td className="px-3 py-2">{reportDate(row.date)}</td>
                       <td className="px-3 py-2">{row.num}</td>
+                      {report.hasSubaccounts ? <td className="px-3 py-2">{row.account}</td> : null}
                       <td className="px-3 py-2">{row.name}</td>
-                      <td className="px-3 py-2">{row.memo}</td>
+                      <td className="min-w-72 px-3 py-2"><LedgerMemo parts={row.memoParts} /></td>
                       <td className="px-3 py-2">{row.split}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.amountFils)}</td>
+                      <td className={`px-3 py-2 text-right tabular-nums ${reportLabels.debitClass}`}>{row.debitFils ? formatMoney(row.debitFils) : ''}</td>
+                      <td className={`px-3 py-2 text-right tabular-nums ${reportLabels.creditClass}`}>{row.creditFils ? formatMoney(row.creditFils) : ''}</td>
                     </tr>
                   ))}
                 </tbody>
                 {report && !reportLoading ? (
                   <tfoot>
                     <tr className="border-t border-border font-medium">
-                      <td className="px-3 py-2" colSpan={6}>Total</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{formatMoney(report.totalFils)}</td>
+                      <td className="px-3 py-2" colSpan={report.hasSubaccounts ? 7 : 6}>Total</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{formatMoney(reportTotals.debitFils)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{formatMoney(reportTotals.creditFils)}</td>
+                    </tr>
+                    <tr className="font-medium">
+                      <td className="px-3 py-2" colSpan={report.hasSubaccounts ? 7 : 6}>{reportTotals.netFils === 0 ? 'Net' : reportTotals.netFils > 0 ? reportLabels.netDebit : reportLabels.netCredit}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{reportTotals.netFils >= 0 ? formatMoney(reportTotals.netFils) : ''}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{reportTotals.netFils < 0 ? formatMoney(-reportTotals.netFils) : ''}</td>
                     </tr>
                   </tfoot>
                 ) : null}
@@ -561,8 +598,8 @@ export default function ChartOfAccounts() {
                           </span>
                         </td>
                         <td className="px-3 py-2">{account.accountType?.name}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{formatMoney(balanceTotal.get(account.id) ?? 0)}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{formatMoney(account.balanceFils ?? 0)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums"><BalanceAmount align fils={balanceTotal.get(account.id) ?? 0} /></td>
+                        <td className="px-3 py-2 text-right tabular-nums"><BalanceAmount align fils={account.balanceFils ?? 0} /></td>
                       </tr>
                     );
                   })}

@@ -29,6 +29,7 @@ const UpdateSchema = z.object({
   externalItemName:    z.string().min(1).max(100).optional(),
   ids:                 z.string().max(2000).nullable().optional(),
   unitCost:            z.number().finite().min(0).optional(),
+  salePrice:           z.number().finite().min(0).nullable().optional(),
   reorderLevel:        z.number().finite().min(0).nullable().optional(),
   netWeight:           z.number().finite().min(0).nullable().optional(),
   grossWeight:         z.number().finite().min(0).nullable().optional(),

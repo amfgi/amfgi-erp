@@ -145,20 +145,65 @@ export interface TransferLedgerItem {
   performedBy: string;
 }
 
-export interface WarehouseTransferLedgerItem {
+interface WarehouseTransferHeader {
   id: string;
-  materialId: string;
-  materialName: string;
-  unit: string;
-  quantity: number;
-  sourceWarehouseId: string | null;
-  sourceWarehouseName: string | null;
-  destinationWarehouseId: string | null;
-  destinationWarehouseName: string | null;
-  notes?: string | null;
+  /** Shown number, such as WT-0001. */
+  transferNumber: string;
   date: string | Date;
-  createdAt?: string | Date;
-  performedBy: string;
+  sourceWarehouseId: string | null;
+  sourceWarehouseName: string;
+  destinationWarehouseId: string | null;
+  destinationWarehouseName: string;
+  notes: string | null;
+  createdByName: string | null;
+  createdAt: string | Date;
+}
+
+/** One transfer in the list, whatever the number of materials on it. */
+export interface WarehouseTransferLedgerItem extends WarehouseTransferHeader {
+  itemsCount: number;
+  /** The first few materials. */
+  materials: Array<{ name: string; quantity: number; unit: string }>;
+}
+
+export interface WarehouseTransferDetail extends WarehouseTransferHeader {
+  company: {
+    name: string;
+    address: string | null;
+    phone: string | null;
+    email: string | null;
+    letterheadUrl: string | null;
+    trn: string | null;
+  };
+  lines: Array<{
+    id: string;
+    materialId: string;
+    materialName: string;
+    /** As typed on the transfer. */
+    quantity: number;
+    unit: string;
+    baseQuantity: number;
+    baseUnit: string;
+  }>;
+}
+
+export interface WarehouseTransferPageQuery {
+  limit: number;
+  offset: number;
+  search?: string;
+  sourceWarehouseId?: string;
+  destinationWarehouseId?: string;
+  from?: string;
+  to?: string;
+}
+
+export function warehouseTransferPageParams(query: WarehouseTransferPageQuery) {
+  const params = new URLSearchParams({ limit: String(query.limit), offset: String(query.offset) });
+  for (const key of ['search', 'sourceWarehouseId', 'destinationWarehouseId', 'from', 'to'] as const) {
+    const value = query[key]?.trim();
+    if (value) params.set(key, value);
+  }
+  return params.toString();
 }
 
 export interface WarehouseTransferLinePayload {
@@ -183,10 +228,12 @@ interface WarehouseTransferSingleResult {
   transferOutId: string;
   transferInId: string;
   transferGroupId: string;
+  transferNumber: string | null;
 }
 
 export interface WarehouseTransferBatchResult {
   transferGroupId: string;
+  transferNumber: string | null;
   sourceWarehouse: string;
   destinationWarehouse: string;
   lineCount: number;
@@ -451,6 +498,7 @@ export const transactionsApi = appApi.injectEndpoints({
         { type: 'Transaction', id: 'LIST' },
         { type: 'Transaction', id: 'TRANSFER_LEDGER' },
         { type: 'Transaction', id: 'WAREHOUSE_TRANSFER_LEDGER' },
+        { type: 'ReceiptEntry' },
         { type: 'StockValuation' },
       ],
     }),
@@ -463,17 +511,36 @@ export const transactionsApi = appApi.injectEndpoints({
 
     getWarehouseTransferLedgerPage: builder.query<
       { items: WarehouseTransferLedgerItem[]; total: number },
-      { limit: number; offset: number; search?: string }
+      WarehouseTransferPageQuery
     >({
-      query: ({ limit, offset, search }) => {
-        const params = new URLSearchParams();
-        params.set('limit', String(limit));
-        params.set('offset', String(offset));
-        if (search?.trim()) params.set('search', search.trim());
-        return `/transactions/warehouse-transfers?${params.toString()}`;
-      },
+      query: (arg) => `/transactions/warehouse-transfers?${warehouseTransferPageParams(arg)}`,
       transformResponse: (r: { data: { items: WarehouseTransferLedgerItem[]; total: number } }) => r.data,
       providesTags: [{ type: 'Transaction', id: 'WAREHOUSE_TRANSFER_LEDGER' }],
+    }),
+
+    getWarehouseTransfer: builder.query<WarehouseTransferDetail, string>({
+      query: (id) => `/transactions/warehouse-transfers/${encodeURIComponent(id)}`,
+      transformResponse: (r: { data: WarehouseTransferDetail }) => r.data,
+      providesTags: (result, error, id) => [{ type: 'Transaction', id: `WAREHOUSE_TRANSFER:${id}` }],
+    }),
+
+    deleteWarehouseTransfer: builder.mutation<{ deleted: boolean; transferNumber: string }, string>({
+      query: (id) => ({
+        url: `/transactions/warehouse-transfers/${encodeURIComponent(id)}`,
+        method: 'DELETE',
+      }),
+      transformResponse: (r: { data: { deleted: boolean; transferNumber: string } }) => r.data,
+      invalidatesTags: (result) =>
+        result
+          ? [
+              { type: 'Material', id: 'LIST' },
+              { type: 'StockBatch', id: 'LIST' },
+              { type: 'Transaction', id: 'LIST' },
+              { type: 'Transaction', id: 'WAREHOUSE_TRANSFER_LEDGER' },
+              { type: 'ReceiptEntry' },
+              { type: 'StockValuation' },
+            ]
+          : [],
     }),
 
     getDispatchEntry: builder.query<DispatchEntryResponse, { jobId: string; date: string }>({
@@ -605,6 +672,8 @@ export const {
   useWarehouseTransferStockMutation,
   useGetWarehouseTransferLedgerQuery,
   useGetWarehouseTransferLedgerPageQuery,
+  useGetWarehouseTransferQuery,
+  useDeleteWarehouseTransferMutation,
   useGetDispatchEntryQuery,
   useGetDispatchEntryRevisionsQuery,
   useGetNonStockReconcileDataQuery,

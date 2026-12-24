@@ -141,7 +141,7 @@ export function emptyLpoSection(): LpoSection {
   return { id: newId(), type: 'blank', name: 'Terms &amp; Conditions', body: '' };
 }
 
-export type LpoCompanyInfo = { name: string; address: string | null; phone?: string | null };
+export type LpoCompanyInfo = { name: string; address: string | null; phone?: string | null; trn?: string | null };
 
 export type LpoSupplierInfo = {
   name: string;
@@ -206,7 +206,7 @@ export function emptyLpoDocument(input?: {
     supplier: { name: '', address: '', contact: '', trn: '' },
     shipTo: companyShipTo(input?.company),
     warehouseId: input?.warehouseId ?? '',
-    companyTrn: DEFAULT_TRN,
+    companyTrn: input?.company?.trn ?? DEFAULT_TRN,
     terms: [
       { id: newId(), label: 'Payment Terms', value: 'Due on receipt' },
       { id: newId(), label: 'Delivery', value: '' },

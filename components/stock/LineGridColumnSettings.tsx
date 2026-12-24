@@ -15,6 +15,8 @@ export interface LineGridColumnConfig {
   width: number;
   minWidth?: number;
   maxWidth?: number;
+  /** The width follows the data, between minWidth and maxWidth, until somebody drags it. */
+  autoWidth?: boolean;
 }
 
 interface LineGridColumnSettingsProps {

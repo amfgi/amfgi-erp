@@ -12,6 +12,8 @@ import {
   parseReceiptHeaderMetadata,
   resolveReceiptBillAmount,
 } from '@/lib/utils/receiptHeaderMetadata';
+import { transferIdFromMeta, warehouseTransferRefs } from '@/lib/stock/warehouseTransferDocument';
+import { isWarehouseTransferReceiptNumber } from '@/lib/stock/warehouseTransferConstants';
 import { getDeliveryNoteTransferReceiptNumbers } from '@/lib/stock/receiptHistoryFilters';
 
 export async function GET(req: Request) {
@@ -23,6 +25,7 @@ export async function GET(req: Request) {
 
   if (!session.user.activeCompanyId) return errorResponse('No active company selected', 400);
 
+  const companyId = session.user.activeCompanyId;
   const { searchParams } = new URL(req.url);
   const filterType = searchParams.get('filterType') ?? 'all';
   const dateStr = searchParams.get('date');
@@ -139,6 +142,8 @@ export async function GET(req: Request) {
         adjustmentReason: adjustmentMetadata.adjustmentReason,
         itemsCount: lines.length,
         totalValue,
+        isWarehouseTransfer: isWarehouseTransferReceiptNumber(receiptNumber),
+        transferId: transferIdFromMeta(firstLine?.meta),
         billAmount,
         includeTax: headerMetadata.includeTax ?? undefined,
         taxAmount: headerMetadata.taxAmount ?? undefined,
@@ -180,6 +185,18 @@ export async function GET(req: Request) {
       })
       .map(({ postedAt: _postedAt, ...entry }) => entry);
 
+    const withTransfers = async (rows: typeof filteredEntries) => {
+      const refs = await warehouseTransferRefs(
+        prisma,
+        companyId,
+        rows.flatMap((entry) => (entry.isWarehouseTransfer && entry.transferId ? [entry.transferId] : []))
+      );
+      return rows.map(({ transferId, ...entry }) => ({
+        ...entry,
+        warehouseTransfer: (entry.isWarehouseTransfer && transferId && refs.get(transferId)) || null,
+      }));
+    };
+
     const dateRange = {
       startDate,
       endDate,
@@ -189,14 +206,14 @@ export async function GET(req: Request) {
     if (limitParam !== null) {
       const limit = parseListLimit(limitParam);
       return successResponse({
-        entries: filteredEntries.slice(offset, offset + limit),
+        entries: await withTransfers(filteredEntries.slice(offset, offset + limit)),
         total: filteredEntries.length,
         dateRange,
       });
     }
 
     return successResponse({
-      entries: filteredEntries,
+      entries: await withTransfers(filteredEntries),
       dateRange,
     });
   } catch (err: unknown) {

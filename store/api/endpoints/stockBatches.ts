@@ -7,6 +7,8 @@ export interface StockBatch {
   id: string;
   batchNumber: string;
   receiptNumber: string | null;
+  /** Set when the batch came from a warehouse transfer. */
+  warehouseTransfer: { id: string; transferNumber: string } | null;
   materialId: string;
   materialName: string;
   materialUnit: string;

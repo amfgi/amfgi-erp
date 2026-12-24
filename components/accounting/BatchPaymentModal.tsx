@@ -8,10 +8,11 @@ import { DateField } from '@/components/ui/DateField';
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
+import { shareFils, sumFils, type BatchShares } from '@/lib/accounting/batchPayment';
 import { selectionFromPaymentAccountMemory, type PaymentAccountMemory } from '@/lib/accounting/paymentAccountMemory';
 import type { PaymentAccountOption } from '@/lib/accounting/paymentAccountOptions';
 import { readPaymentMethod, type PaymentMethod } from '@/lib/accounting/paymentMethod';
-import { formatMoney } from '@/lib/accounting/rules';
+import { filsToDecimalString, formatMoney, parseMoney } from '@/lib/accounting/rules';
 import { EARLIER_OR_TODAY_MESSAGE, documentDateProblem } from '@/lib/documents/documentDateLimit';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
 
@@ -42,7 +43,18 @@ export default function BatchPaymentModal({
   const batchKey = useRef(crypto.randomUUID());
   const today = dubaiTodayYmd();
   const earliest = rows.reduce((max, row) => (row.documentDate > max ? row.documentDate : max), rows[0]?.documentDate ?? today);
-  const totalFils = rows.reduce((sum, row) => sum + row.openFils, 0);
+  // Each document starts at its whole open balance; a smaller amount leaves the rest open on it.
+  const [amounts, setAmounts] = useState<Record<string, string>>(() => (
+    Object.fromEntries(rows.map((row) => [row.id, filsToDecimalString(row.openFils)]))
+  ));
+  const shares = rows.map((row) => {
+    const amount = amounts[row.id] ?? '';
+    const parsed = parseMoney(amount);
+    const fils = parsed.ok ? parsed.fils : 0;
+    return { row, amount, fils, leftFils: row.openFils - fils };
+  });
+  const openTotalFils = sumFils(rows.map((row) => row.openFils));
+  const totalFils = sumFils(shares.map((share) => share.fils));
   const [cashAccounts, setCashAccounts] = useState<PaymentAccountOption[]>([]);
   const [bankAccounts, setBankAccounts] = useState<PaymentAccountOption[]>([]);
   const [method, setMethod] = useState<PaymentMethod>('CASH');
@@ -96,6 +108,12 @@ export default function BatchPaymentModal({
       setError(dateProblem);
       return;
     }
+    try {
+      for (const share of shares) shareFils(share.amount, share.row.openFils, share.row.primary);
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : 'Check the amounts.');
+      return;
+    }
     if (method === 'CASH' && !cashAccountId) {
       setError('Choose petty cash.');
       return;
@@ -108,6 +126,9 @@ export default function BatchPaymentModal({
       setError(!customerCheque && !bankAccountId ? 'Choose a bank account.' : !chequeNumber.trim() ? 'Enter the cheque number.' : 'Enter the cheque date.');
       return;
     }
+    const sentShares: BatchShares = Object.fromEntries(
+      shares.map((share) => [share.row.id, { amount: share.amount.trim(), open: filsToDecimalString(share.row.openFils) }]),
+    );
     setSaving(true);
     setError('');
     try {
@@ -116,6 +137,7 @@ export default function BatchPaymentModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           batchKey: batchKey.current,
+          shares: sentShares,
           method,
           date,
           paymentAccountId: method === 'DEPOSIT' ? bankAccountId : cashAccountId,
@@ -147,7 +169,7 @@ export default function BatchPaymentModal({
         if (!saving) onClose();
       }}
       title={`${partyName} · ${rows.length}`}
-      size="md"
+      size="lg"
       actions={(
         <>
           <Button type="button" variant="outline" disabled={saving} onClick={onClose}>Cancel</Button>
@@ -159,24 +181,48 @@ export default function BatchPaymentModal({
     >
       <div className="flex flex-col gap-3">
         <MoneyDirectionBadge type={kind === 'invoices' ? 'RECEIVABLE' : 'PAYABLE'} className="self-start" />
-        <div className="max-h-40 overflow-auto rounded-md border border-border">
+        <div className="max-h-64 overflow-auto rounded-md border border-border">
           <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-border text-left text-xs text-muted-foreground">
+                <th className="px-3 py-1.5 font-medium">{kind === 'invoices' ? 'Invoice' : 'Bill'}</th>
+                <th className="px-3 py-1.5 text-right font-medium">Open</th>
+                <th className="w-36 px-3 py-1.5 text-right font-medium">{kind === 'invoices' ? 'Receive now' : 'Pay now'}</th>
+                <th className="px-3 py-1.5 text-right font-medium">Left open</th>
+              </tr>
+            </thead>
             <tbody>
-              {rows.map((row) => (
+              {shares.map(({ row, amount, leftFils }) => (
                 <tr key={row.id} className="border-b border-border/70 last:border-0">
                   <td className="px-3 py-1.5">
                     <div className="font-medium text-foreground">{row.primary}</div>
                     <div className="text-xs text-muted-foreground">{row.secondary}</div>
                   </td>
                   <td className="px-3 py-1.5 text-right tabular-nums">{formatMoney(row.openFils)}</td>
+                  <td className="px-3 py-1.5">
+                    <Input
+                      className="h-8 text-right tabular-nums"
+                      inputMode="decimal"
+                      aria-label={`Amount for ${row.primary}`}
+                      disabled={saving}
+                      value={amount}
+                      onChange={(event) => {
+                        setError('');
+                        setAmounts((current) => ({ ...current, [row.id]: event.target.value }));
+                      }}
+                    />
+                  </td>
+                  <td className={leftFils < 0 ? 'px-3 py-1.5 text-right tabular-nums text-destructive' : 'px-3 py-1.5 text-right tabular-nums'}>
+                    {formatMoney(leftFils)}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
         <div className="flex items-center justify-between text-sm">
-          <span className="text-muted-foreground">Total</span>
-          <span className="font-semibold tabular-nums">{formatMoney(totalFils)}</span>
+          <span className="text-muted-foreground">{`Open ${formatMoney(openTotalFils)} · Left open ${formatMoney(openTotalFils - totalFils)}`}</span>
+          <span className="font-semibold tabular-nums">{`Total ${formatMoney(totalFils)}`}</span>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="flex flex-col gap-1.5 text-sm text-muted-foreground">

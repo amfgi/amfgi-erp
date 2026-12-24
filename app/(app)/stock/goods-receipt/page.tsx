@@ -12,6 +12,7 @@ import { Card, CardContent } from '@/components/ui/shadcn/card';
 import DataTable from '@/components/ui/DataTable';
 import { Badge } from '@/components/ui/Badge';
 import toast from 'react-hot-toast';
+import { canViewWarehouseTransfer } from '@/lib/permissions/stockModuleAccess';
 import { DEFAULT_LIST_PAGE_SIZE } from '@/lib/pagination/serverList';
 import { cn } from '@/lib/utils';
 import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
@@ -75,6 +76,13 @@ function receiptEditHref(receiptNumber: string) {
   return `/stock/goods-receipt/receive?edit=${encodeURIComponent(receiptNumber)}`;
 }
 
+/** Transferred stock opens its transfer; one without a transfer page opens read-only. */
+function receiptHref(entry: ReceiptEntry, canViewTransfers: boolean) {
+  if (!entry.isWarehouseTransfer) return receiptEditHref(entry.receiptNumber);
+  if (entry.warehouseTransfer && canViewTransfers) return `/stock/warehouse-transfers/${entry.warehouseTransfer.id}`;
+  return `/stock/goods-receipt/receive?view=${encodeURIComponent(entry.receiptNumber)}`;
+}
+
 function transactionBadgeVariant(type: string) {
   if (type === 'STOCK_OUT') return 'orange';
   if (type === 'RETURN' || type === 'TRANSFER_IN') return 'blue';
@@ -118,6 +126,7 @@ export default function GoodsReceiptPage() {
   const isSA = session?.user?.isSuperAdmin ?? false;
   const canView = isSA || perms.includes('transaction.stock_in');
   const canDelete = isSA || perms.includes('transaction.stock_in');
+  const canViewTransfers = canViewWarehouseTransfer(perms, isSA);
   const canPayBills = isSA || perms.includes('accounting.manage') || perms.includes('settings.manage');
 
   const [filterType, setFilterType] = useState<'day' | 'month' | 'all'>('month');
@@ -270,6 +279,23 @@ export default function GoodsReceiptPage() {
       e.preventDefault();
       e.stopPropagation();
 
+      if (entry.isWarehouseTransfer) {
+        const href = receiptHref(entry, canViewTransfers);
+        const transferNumber = canViewTransfers ? entry.warehouseTransfer?.transferNumber : undefined;
+        openContextMenu(
+          e.clientX,
+          e.clientY,
+          [
+            {
+              label: transferNumber ? `Open transfer ${transferNumber}` : 'View receipt',
+              action: () => router.push(href),
+            },
+          ],
+          href,
+        );
+        return;
+      }
+
       const options: ContextMenuOption[] = [
         {
           label: 'Review adjustment impact',
@@ -380,7 +406,7 @@ export default function GoodsReceiptPage() {
         receiptEditHref(entry.receiptNumber),
       );
     },
-    [canDelete, canPayBills, openContextMenu, router]
+    [canDelete, canPayBills, canViewTransfers, openContextMenu, router]
   );
 
   const handleDelete = async () => {
@@ -482,7 +508,9 @@ export default function GoodsReceiptPage() {
         sortable: true,
         render: (entry) => (
           <div className="min-w-[180px]">
-            <div className="font-medium text-slate-900 dark:text-white">{entry.supplier || '-'}</div>
+            <div className="font-medium text-slate-900 dark:text-white">
+              {entry.supplier || (entry.isWarehouseTransfer ? 'Warehouse transfer' : '-')}
+            </div>
             <div className="mt-1 text-xs text-slate-500 dark:text-slate-500">
               {entry.itemsCount} item{entry.itemsCount === 1 ? '' : 's'}
             </div>
@@ -702,8 +730,8 @@ export default function GoodsReceiptPage() {
           enableColumnDisplayOptions
           preferenceKey="stock-goods-receipt-table"
           onRowContextMenu={handleContextMenu}
-          onRowDoubleClick={(entry) => router.push(receiptEditHref(entry.receiptNumber))}
-          onRowClick={(entry) => router.push(receiptEditHref(entry.receiptNumber))}
+          onRowDoubleClick={(entry) => router.push(receiptHref(entry, canViewTransfers))}
+          onRowClick={(entry) => router.push(receiptHref(entry, canViewTransfers))}
           serverPagination={{
             page,
             pageSize,

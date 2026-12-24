@@ -15,6 +15,7 @@ export async function GET(req: Request, context: RouteContext) {
       id,
       url.searchParams.get('from') ?? '',
       url.searchParams.get('to') ?? '',
+      ctx.canOpenInvoices,
     ));
   } catch (error) {
     return accountingErrorResponse(error);

@@ -3,8 +3,11 @@ import { Prisma, type AccountNormalSide, type FinancialStatementSection } from '
 import { prisma } from '@/lib/db/prisma';
 import { loadAccountPathName, loadAccountPathNames } from '@/lib/accounting/accountPath';
 import { filsToDecimalString, isContraType, isCostOfGoodsStructureKey, isPostingTypeKey, isProtectedAccountKey, parseMoney, sharedPostingParentProblem } from '@/lib/accounting/rules';
-import { prepareJournalLines, type JournalLineInput } from '@/lib/accounting/posting';
-import { journalEditBlockReason } from '@/lib/accounting/journalEditability';
+import { memoText } from '@/lib/accounting/ledgerMemo';
+import { loadLedgerMemos } from '@/lib/accounting/loadLedgerMemos';
+import { journalLineName, linkJournalParties } from '@/lib/accounting/journalParty';
+import { prepareJournalLines, type JournalLineInput, type PreparedJournalLine } from '@/lib/accounting/posting';
+import { journalEditBlockReason, journalReverseBlockReason } from '@/lib/accounting/journalEditability';
 import { nextSerialFromHighest, normalizeDocumentSerialSettings } from '@/lib/sales/documentSerialSettings';
 import { highestIssuedJournalNumber } from '@/lib/sales/nextDocumentSerial';
 
@@ -342,24 +345,29 @@ function decimalFils(value: Prisma.Decimal | null | undefined) {
   return (value ?? new Prisma.Decimal(0)).mul(100).toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP).toNumber();
 }
 
-/** Saved journal lines for one account, in the QuickReport column shape. */
-export async function accountQuickReport(companyId: string, accountId: string, from: string, to: string) {
+/** Saved journal lines for one account and the accounts under it, in the QuickReport column shape. */
+export async function accountQuickReport(companyId: string, accountId: string, from: string, to: string, canOpenInvoices = false) {
   const account = await prisma.ledgerAccount.findFirst({
     where: { id: accountId, companyId },
-    include: { accountType: { select: { name: true, increaseSide: true } } },
+    include: { accountType: { select: { name: true, increaseSide: true, systemKey: true } } },
   });
   if (!account) throw new AccountingError('Account not found.', 404);
   const start = parseEntryDate(from);
   const end = parseEntryDate(to);
   if (end < start) throw new AccountingError('The end date is before the start date.');
-  const paths = await loadAccountPathNames(prisma, companyId);
+  const [paths, descendantIds] = await Promise.all([
+    loadAccountPathNames(prisma, companyId),
+    collectDescendantIds(prisma, companyId, accountId),
+  ]);
   const lines = await prisma.journalLine.findMany({
     where: {
       companyId,
-      accountId,
+      accountId: { in: [accountId, ...descendantIds] },
       journalEntry: { status: 'SAVED', entryDate: { gte: start, lte: end } },
     },
     include: {
+      customer: { select: { name: true } },
+      supplier: { select: { name: true } },
       journalEntry: {
         include: {
           lines: { include: { account: { select: { id: true, name: true } } } },
@@ -368,13 +376,21 @@ export async function accountQuickReport(companyId: string, accountId: string, f
     },
     orderBy: [{ journalEntry: { entryDate: 'asc' } }, { journalEntry: { entryNumber: 'asc' } }, { sortOrder: 'asc' }],
   });
+  const memos = await loadLedgerMemos(prisma, {
+    companyId,
+    entries: [...new Map(lines.map((line) => [line.journalEntryId, line.journalEntry])).values()],
+    paths,
+    canOpenInvoices,
+  });
   const rows = lines.map((line) => {
+    const described = memos.get(line.journalEntryId);
+    const memoParts = described?.memo(line.materialId) ?? (line.memo ? [{ text: line.memo }] : []);
     const debitFils = decimalFils(line.debit);
     const creditFils = decimalFils(line.credit);
     const amountFils = account.accountType.increaseSide === 'CREDIT' ? creditFils - debitFils : debitFils - creditFils;
     const others = [...new Set(
       line.journalEntry.lines
-        .filter((other) => other.accountId !== accountId)
+        .filter((other) => other.accountId !== line.accountId)
         .map((other) => paths.get(other.accountId) ?? other.account.name)
         .filter(Boolean),
     )];
@@ -383,15 +399,22 @@ export async function accountQuickReport(companyId: string, accountId: string, f
       type: 'Journal',
       date: line.journalEntry.entryDate.toISOString().slice(0, 10),
       num: line.journalEntry.entryNumber,
-      name: line.partyName ?? '',
-      memo: line.memo ?? '',
+      account: paths.get(line.accountId) ?? '',
+      // A document's customer or supplier shows by the name they have now, as in the memo.
+      name: described?.party ?? journalLineName(line),
+      memo: memoText(memoParts),
+      memoParts,
       split: others.length === 0 ? '' : others.length === 1 ? others[0] : '-SPLIT-',
+      debitFils,
+      creditFils,
       amountFils,
     };
   });
   return {
     accountName: paths.get(account.id) ?? account.name,
     typeName: account.accountType.name,
+    isCash: account.accountType.systemKey === 'bank',
+    hasSubaccounts: descendantIds.length > 0,
     from,
     to,
     rows,
@@ -639,8 +662,8 @@ async function assertPostableAccounts(tx: Tx, companyId: string, accountIds: str
   }
 }
 
-function lineCreateData(companyId: string, journalEntryId: string, lines: ReturnType<typeof prepareJournalLines> & { ok: true }) {
-  return lines.lines.map((line, index) => ({
+function lineCreateData(companyId: string, journalEntryId: string, lines: PreparedJournalLine[]) {
+  return lines.map((line, index) => ({
     id: randomUUID(),
     companyId,
     journalEntryId,
@@ -650,6 +673,8 @@ function lineCreateData(companyId: string, journalEntryId: string, lines: Return
     credit: filsToDecimalString(line.creditFils),
     memo: line.memo,
     partyName: line.partyName,
+    customerId: line.customerId,
+    supplierId: line.supplierId,
     vatItem: line.vatItem,
     billable: line.billable,
     jobLabel: line.jobLabel,
@@ -658,7 +683,14 @@ function lineCreateData(companyId: string, journalEntryId: string, lines: Return
 }
 
 const entryInclude = {
-  lines: { orderBy: { sortOrder: 'asc' as const }, include: { account: { select: { id: true, name: true } } } },
+  lines: {
+    orderBy: { sortOrder: 'asc' as const },
+    include: {
+      account: { select: { id: true, name: true } },
+      customer: { select: { name: true } },
+      supplier: { select: { name: true } },
+    },
+  },
   attachments: { orderBy: { createdAt: 'asc' as const } },
 };
 
@@ -702,6 +734,8 @@ export async function listJournals(companyId: string, query: string) {
   const or: Prisma.JournalEntryWhereInput[] = [
     { lines: { some: { memo: { contains: q, mode: 'insensitive' } } } },
     { lines: { some: { partyName: { contains: q, mode: 'insensitive' } } } },
+    { lines: { some: { customer: { name: { contains: q, mode: 'insensitive' } } } } },
+    { lines: { some: { supplier: { name: { contains: q, mode: 'insensitive' } } } } },
     { lines: { some: { jobLabel: { contains: q, mode: 'insensitive' } } } },
     { lines: { some: { accountId: { in: accountIds } } } },
   ];
@@ -790,7 +824,7 @@ export async function insertSavedJournalTx(
       createdById: input.userId,
     },
   });
-  await tx.journalLine.createMany({ data: lineCreateData(input.companyId, id, prepared) });
+  await tx.journalLine.createMany({ data: lineCreateData(input.companyId, id, prepared.lines) });
   return id;
 }
 
@@ -873,6 +907,8 @@ export async function insertSavedReversalTx(
         credit: line.debit,
         memo: line.memo,
         partyName: line.partyName,
+        customerId: line.customerId,
+        supplierId: line.supplierId,
         vatItem: line.vatItem,
         billable: line.billable,
         jobLabel: line.jobLabel,
@@ -927,7 +963,8 @@ export async function recordJournal(input: {
         createdById: input.userId,
       },
     });
-    await tx.journalLine.createMany({ data: lineCreateData(input.companyId, id, prepared) });
+    const linked = await linkJournalParties(tx, input.companyId, prepared.lines);
+    await tx.journalLine.createMany({ data: lineCreateData(input.companyId, id, linked) });
     return tx.journalEntry.findUniqueOrThrow({ where: { id }, include: entryInclude });
   });
 }
@@ -960,8 +997,9 @@ export async function saveJournal(input: {
     const blocked = journalEditBlockReason(entry);
     if (blocked) throw new AccountingError(blocked, 409);
     await assertPostableAccounts(tx, input.companyId, prepared.lines.map((line) => line.accountId));
+    const linked = await linkJournalParties(tx, input.companyId, prepared.lines);
     await tx.journalLine.deleteMany({ where: { journalEntryId: entry.id } });
-    await tx.journalLine.createMany({ data: lineCreateData(input.companyId, entry.id, prepared) });
+    await tx.journalLine.createMany({ data: lineCreateData(input.companyId, entry.id, linked) });
     const saved = await tx.journalEntry.update({
       where: { id: entry.id },
       data: {
@@ -978,9 +1016,8 @@ export async function saveJournal(input: {
         where: { id: entry.reversedFromId, companyId: input.companyId },
       });
       if (!original) throw new AccountingError('The original entry was not found.', 404);
-      if (original.reversedById && original.reversedById !== entry.id) {
-        throw new AccountingError('That entry has already been reversed.');
-      }
+      const reverseBlocked = original.reversedById === entry.id ? null : journalReverseBlockReason(original);
+      if (reverseBlocked) throw new AccountingError(reverseBlocked, 409);
       await tx.journalEntry.update({
         where: { id: original.id },
         data: { reversedById: entry.id },
@@ -1006,8 +1043,9 @@ export async function updateDraftLines(input: {
   if (!prepared.ok) throw new AccountingError(prepared.error);
   return prisma.$transaction(async (tx) => {
     await assertPostableAccounts(tx, input.companyId, prepared.lines.map((line) => line.accountId));
+    const linked = await linkJournalParties(tx, input.companyId, prepared.lines);
     await tx.journalLine.deleteMany({ where: { journalEntryId: entry.id } });
-    await tx.journalLine.createMany({ data: lineCreateData(input.companyId, entry.id, prepared) });
+    await tx.journalLine.createMany({ data: lineCreateData(input.companyId, entry.id, linked) });
     return tx.journalEntry.update({
       where: { id: entry.id },
       data: input.entryDate ? { entryDate: parseEntryDate(input.entryDate) } : {},
@@ -1037,9 +1075,8 @@ async function cloneLinesAsDraft(input: {
   });
   if (!source) throw new AccountingError('Journal entry not found.', 404);
   if (source.status !== 'SAVED') throw new AccountingError('Save the entry before copying or reversing it.');
-  if (input.reverse && source.reversedById) {
-    throw new AccountingError('That entry has already been reversed.');
-  }
+  const reverseBlocked = input.reverse ? journalReverseBlockReason(source) : null;
+  if (reverseBlocked) throw new AccountingError(reverseBlocked, 409);
   if (input.reverse) {
     const pending = await prisma.journalEntry.findFirst({
       where: { companyId: input.companyId, reversedFromId: source.id, status: 'DRAFT' },
@@ -1072,6 +1109,8 @@ async function cloneLinesAsDraft(input: {
           credit: input.reverse ? line.debit : line.credit,
           memo: line.memo,
           partyName: line.partyName,
+          customerId: line.customerId,
+          supplierId: line.supplierId,
           vatItem: line.vatItem,
           billable: line.billable,
           jobLabel: line.jobLabel,
@@ -1104,6 +1143,8 @@ export async function memoriseJournal(companyId: string, id: string, lines?: Jou
         credit: line.credit ?? '',
         memo: line.memo ?? null,
         partyName: line.partyName ?? null,
+        customerId: line.customerId ?? null,
+        supplierId: line.supplierId ?? null,
         vatItem: line.vatItem ?? null,
         billable: Boolean(line.billable),
         jobLabel: line.jobLabel ?? null,
@@ -1114,6 +1155,8 @@ export async function memoriseJournal(companyId: string, id: string, lines?: Jou
         credit: line.credit.toString(),
         memo: line.memo,
         partyName: line.partyName,
+        customerId: line.customerId,
+        supplierId: line.supplierId,
         vatItem: line.vatItem,
         billable: line.billable,
         jobLabel: line.jobLabel,
@@ -1158,7 +1201,8 @@ export async function draftFromTemplate(companyId: string, userId: string | null
     const prepared = prepareJournalLines(lines as JournalLineInput[]);
     if (prepared.ok) {
       await assertPostableAccounts(tx, companyId, prepared.lines.map((line) => line.accountId));
-      await tx.journalLine.createMany({ data: lineCreateData(companyId, created.id, prepared) });
+      const linked = await linkJournalParties(tx, companyId, prepared.lines);
+      await tx.journalLine.createMany({ data: lineCreateData(companyId, created.id, linked) });
     }
     return tx.journalEntry.findUniqueOrThrow({ where: { id: created.id }, include: entryInclude });
   });

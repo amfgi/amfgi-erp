@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 
-import { filsToAmount, openPayableFils, stockBatchMatchesSupplier } from '@/lib/suppliers/supplierHistoryRules';
+import { filsToAmount, stockBatchMatchesSupplier } from '@/lib/suppliers/supplierHistoryRules';
+import { loadSupplierPayable } from '@/lib/suppliers/supplierLedger';
 import { parseReceiptCancellationMetadata } from '@/lib/utils/receiptCancellation';
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -27,6 +28,7 @@ export async function loadSupplierSummary(
       where: { companyId, supplierId, voidedAt: null },
       select: {
         receiptNumber: true,
+        payableAccountId: true,
         total: true,
         payments: { select: { amount: true, voidedAt: true } },
       },
@@ -56,10 +58,14 @@ export async function loadSupplierSummary(
   const openBills = bills.filter((bill) => !cancelledReceipts.has(bill.receiptNumber));
   const receiptCount = receiptGroups.filter((group) => group.receiptNumber && group.receiptNumber.trim()).length;
 
+  const payable = await loadSupplierPayable(db, { companyId, supplierId, openBills });
+
   return {
     fileCount,
     lpoCount,
     receiptCount,
-    openPayable: filsToAmount(openPayableFils(openBills)),
+    openPayable: filsToAmount(payable.payableFils),
+    unpaidBills: filsToAmount(payable.unpaidBillsFils),
+    otherEntries: filsToAmount(payable.otherEntriesFils),
   };
 }

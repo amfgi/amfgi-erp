@@ -1,23 +1,31 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useDeferredValue, useEffect, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
-import { buttonVariants } from '@/components/ui/shadcn/button';
+import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
 import DataTable from '@/components/ui/DataTable';
 import type { Column } from '@/components/ui/DataTable';
+import SearchSelect from '@/components/ui/SearchSelect';
+import { DateField } from '@/components/ui/DateField';
+import { canTransferWarehouse } from '@/lib/permissions/stockModuleAccess';
 import { DEFAULT_LIST_PAGE_SIZE } from '@/lib/pagination/serverList';
 import { cn } from '@/lib/utils';
-import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
+import { formatDate } from '@/lib/utils/formatters';
 import {
+  useGetWarehousesQuery,
   useGetWarehouseTransferLedgerPageQuery,
   WAREHOUSE_TRANSFER_PAGE_SIZE_OPTIONS,
 } from '@/store/hooks';
 import type { WarehouseTransferLedgerItem } from '@/store/api/endpoints/transactions';
+
+const DATE_INPUT =
+  'w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground shadow-sm focus:outline-none focus:ring-2 focus:ring-ring';
 
 function formatQty(value: number) {
   return new Intl.NumberFormat('en-US', {
@@ -26,26 +34,39 @@ function formatQty(value: number) {
   }).format(value);
 }
 
-function formatDate(value: string | Date) {
-  return formatCalendarDate(value);
-}
-
 export default function WarehouseTransfersPage() {
   const { data: session, status } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
   const canView = isSA || perms.includes('stock.warehouse_transfer.view');
+  const canTransfer = canTransferWarehouse(perms, isSA);
+  const router = useRouter();
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_LIST_PAGE_SIZE);
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearch = useDeferredValue(searchQuery);
+  const [sourceWarehouseId, setSourceWarehouseId] = useState('');
+  const [destinationWarehouseId, setDestinationWarehouseId] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const hasFilters = Boolean(searchQuery || sourceWarehouseId || destinationWarehouseId || from || to);
+
+  const activeCompanyId = session?.user?.activeCompanyId ?? '';
+  const { data: warehouses = [] } = useGetWarehousesQuery(activeCompanyId || undefined, {
+    skip: !canView || !activeCompanyId,
+  });
+  const warehouseItems = warehouses.map((warehouse) => ({ id: warehouse.id, label: warehouse.name }));
 
   const { data: transfersPage, isFetching, isLoading, isUninitialized, isError } = useGetWarehouseTransferLedgerPageQuery(
     {
       limit: pageSize,
       offset: (page - 1) * pageSize,
       search: deferredSearch,
+      sourceWarehouseId,
+      destinationWarehouseId,
+      from,
+      to,
     },
     {
       skip: !canView,
@@ -65,51 +86,68 @@ export default function WarehouseTransfersPage() {
 
   useEffect(() => {
     setPage(1);
-  }, [deferredSearch, pageSize]);
+  }, [deferredSearch, sourceWarehouseId, destinationWarehouseId, from, to, pageSize]);
 
   const columns: Column<WarehouseTransferLedgerItem>[] = [
     {
-      key: 'materialName',
-      header: 'Material',
-      sortable: true,
+      key: 'transferNumber',
+      header: 'Transfer',
       render: (row) => (
-        <div className="min-w-[200px]">
-          <div className="font-medium text-foreground">{row.materialName}</div>
-          <p className="mt-1 text-xs text-muted-foreground">{row.unit}</p>
-        </div>
-      ),
-    },
-    {
-      key: 'sourceWarehouseName',
-      header: 'From',
-      sortable: true,
-      render: (row) => <span className="text-sm text-foreground">{row.sourceWarehouseName ?? '—'}</span>,
-    },
-    {
-      key: 'destinationWarehouseName',
-      header: 'To',
-      sortable: true,
-      render: (row) => <span className="text-sm text-foreground">{row.destinationWarehouseName ?? '—'}</span>,
-    },
-    {
-      key: 'quantity',
-      header: 'Qty',
-      sortable: true,
-      render: (row) => (
-        <span className="font-mono text-sm text-foreground">{formatQty(row.quantity)}</span>
+        <Link
+          href={`/stock/warehouse-transfers/${row.id}`}
+          className="whitespace-nowrap font-mono text-sm font-semibold text-foreground hover:underline"
+          onClick={(event) => event.stopPropagation()}
+        >
+          {row.transferNumber}
+        </Link>
       ),
     },
     {
       key: 'date',
       header: 'Date',
-      sortable: true,
-      render: (row) => <span className="text-sm text-foreground">{formatDate(row.date)}</span>,
+      render: (row) => <span className="whitespace-nowrap text-sm text-foreground">{formatDate(row.date)}</span>,
+    },
+    {
+      key: 'sourceWarehouseName',
+      header: 'From',
+      render: (row) => <span className="text-sm text-foreground">{row.sourceWarehouseName}</span>,
+    },
+    {
+      key: 'destinationWarehouseName',
+      header: 'To',
+      render: (row) => <span className="text-sm text-foreground">{row.destinationWarehouseName}</span>,
+    },
+    {
+      key: 'materials',
+      header: 'Materials',
+      render: (row) => (
+        <div className="min-w-[220px] space-y-0.5 text-sm">
+          {row.materials.map((material, index) => (
+            <div key={index} className="flex justify-between gap-4">
+              <span className="text-foreground">{material.name}</span>
+              <span className="whitespace-nowrap tabular-nums text-muted-foreground">
+                {formatQty(material.quantity)} {material.unit}
+              </span>
+            </div>
+          ))}
+          {row.itemsCount > row.materials.length ? (
+            <div className="text-xs text-muted-foreground">+{row.itemsCount - row.materials.length} more</div>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      key: 'createdByName',
+      header: 'Done by',
+      render: (row) => <span className="text-sm text-foreground">{row.createdByName ?? '—'}</span>,
     },
     {
       key: 'notes',
       header: 'Notes',
       render: (row) => (
-        <span className="max-w-[280px] truncate text-sm text-muted-foreground">{row.notes || '—'}</span>
+        <div className="max-w-[240px] truncate text-sm text-muted-foreground" title={row.notes ?? undefined}>
+          {row.notes || '—'}
+        </div>
       ),
     },
   ];
@@ -138,12 +176,14 @@ export default function WarehouseTransfersPage() {
             layers move from source to destination.
           </p>
         </div>
-        <Link
-          href="/stock/warehouse-transfers/new"
-          className={cn(buttonVariants({ size: 'sm' }), 'shrink-0')}
-        >
-          New warehouse transfer
-        </Link>
+        {canTransfer ? (
+          <Link
+            href="/stock/warehouse-transfers/new"
+            className={cn(buttonVariants({ size: 'sm' }), 'shrink-0')}
+          >
+            New warehouse transfer
+          </Link>
+        ) : null}
       </header>
 
       <Card>
@@ -154,23 +194,68 @@ export default function WarehouseTransfersPage() {
       </Card>
 
       <section className="rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
-        <div className="mb-3 max-w-md">
-          <label htmlFor="wh-transfer-search" className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            Search
-          </label>
-          <Input
-            id="wh-transfer-search"
-            className="mt-1.5"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Material, warehouse, notes…"
+        <div className="mb-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          <div>
+            <label htmlFor="wh-transfer-search" className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              Search
+            </label>
+            <Input
+              id="wh-transfer-search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Number, material, warehouse, notes…"
+            />
+          </div>
+          <SearchSelect
+            label="From warehouse"
+            value={sourceWarehouseId}
+            onChange={setSourceWarehouseId}
+            placeholder="All warehouses"
+            items={warehouseItems}
+            openOnFocus
+            browseAllOnOpen
           />
+          <SearchSelect
+            label="To warehouse"
+            value={destinationWarehouseId}
+            onChange={setDestinationWarehouseId}
+            placeholder="All warehouses"
+            items={warehouseItems}
+            openOnFocus
+            browseAllOnOpen
+          />
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">From date</span>
+            <DateField value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} className={DATE_INPUT} />
+          </label>
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">To date</span>
+            <DateField value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} className={DATE_INPUT} />
+          </label>
         </div>
+        {hasFilters ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="mb-3"
+            onClick={() => {
+              setSearchQuery('');
+              setSourceWarehouseId('');
+              setDestinationWarehouseId('');
+              setFrom('');
+              setTo('');
+            }}
+          >
+            Clear filters
+          </Button>
+        ) : null}
 
         <DataTable
           columns={columns}
           data={transfers}
           loading={transfersAwaiting}
+          onRowClick={(row) => router.push(`/stock/warehouse-transfers/${row.id}`)}
           emptyText="No warehouse transfers found."
           serverPagination={{
             page,

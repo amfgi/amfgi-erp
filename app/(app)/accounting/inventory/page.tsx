@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
 
+import BalanceAmount from '@/components/accounting/BalanceAmount';
 import { DateField } from '@/components/ui/DateField';
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
@@ -120,7 +121,7 @@ export default function InventoryCheckPage() {
                   <tr className="border-t border-border font-medium">
                     <td className="px-3 py-2" colSpan={2}>Total</td>
                     <td className="px-3 py-2 text-right tabular-nums">{formatMoney(check.stockFils)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatMoney(check.ledgerFils)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums"><BalanceAmount align fils={check.ledgerFils} /></td>
                     <Difference fils={check.differenceFils} quiet={!outOfLine} />
                   </tr>
                 </>
@@ -222,11 +223,11 @@ export default function InventoryCheckPage() {
   );
 }
 
-/** A difference that is only rounding is not marked as a problem. */
+/** The side to post to bring the ledger to the stock value. A difference that is only rounding is not marked as a problem. */
 function Difference({ fils, quiet }: { fils: number; quiet: boolean }) {
   return (
     <td className={`px-3 py-2 text-right tabular-nums ${quiet ? 'text-muted-foreground' : 'text-destructive'}`}>
-      {formatMoney(fils)}
+      <BalanceAmount align fils={fils} />
     </td>
   );
 }
@@ -237,7 +238,7 @@ function AccountRow({ row }: { row: InventoryAccountRow }) {
       <td className="px-3 py-2">{row.name}</td>
       <td className="px-3 py-2 text-right tabular-nums">{row.materialCount}</td>
       <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.stockFils)}</td>
-      <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.ledgerFils)}</td>
+      <td className="px-3 py-2 text-right tabular-nums"><BalanceAmount align fils={row.ledgerFils} /></td>
       <Difference fils={row.differenceFils} quiet={row.differenceFils === 0 || row.roundingOnly} />
     </tr>
   );

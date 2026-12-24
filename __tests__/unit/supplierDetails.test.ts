@@ -183,6 +183,7 @@ describe('supplier files and delete', () => {
       orderCount: 0,
       billCount: 0,
       ledgerCount: 1,
+      journalLineCount: 0,
       deliveryNoteCount: 0,
     });
     expect(linked.canHardDelete).toBe(false);
@@ -196,6 +197,7 @@ describe('supplier files and delete', () => {
       orderCount: 0,
       billCount: 0,
       ledgerCount: 0,
+      journalLineCount: 0,
       deliveryNoteCount: 0,
     });
     expect(clear.canHardDelete).toBe(true);

@@ -1,3 +1,5 @@
+import { readQuotationCompanyInfo } from '@/lib/sales/quotationCompanyInfo';
+import { sheetLetterheadUrl } from '@/lib/utils/companyLetterhead';
 import { Prisma } from '@prisma/client';
 
 import { prisma } from '@/lib/db/prisma';
@@ -244,11 +246,31 @@ function activeReceived(slices: LpoReceivedSlice[] | undefined) {
   return (slices ?? []).some((slice) => !slice.cancelled && slice.quantity > 0);
 }
 
+/** Company details for the LPO sheet, with the letterhead and TRN saved in company settings. */
+export function lpoCompany(company: {
+  id: string;
+  name: string;
+  address: string | null;
+  phone: string | null;
+  email: string | null;
+  letterheadUrl: string | null;
+  operationalSettings: unknown;
+}) {
+  return {
+    name: company.name,
+    address: company.address,
+    phone: company.phone,
+    email: company.email,
+    letterheadUrl: sheetLetterheadUrl(company),
+    trn: readQuotationCompanyInfo(company.operationalSettings)?.trn ?? null,
+  };
+}
+
 const detailInclude = {
   supplier: {
     select: { id: true, name: true, address: true, city: true, country: true, contactPerson: true, phone: true, email: true, trnNumber: true },
   },
-  company: { select: { name: true, address: true, phone: true, email: true, letterheadUrl: true } },
+  company: { select: { id: true, name: true, address: true, phone: true, email: true, letterheadUrl: true, operationalSettings: true } },
   lines: {
     orderBy: { lineNo: 'asc' as const },
     include: {
@@ -310,7 +332,7 @@ function present(
     status: summary.filled ? 'processed' as const : 'unprocessed' as const,
     partReceived: !summary.filled && summary.lines.some((line) => line.receivedQty > 0),
     editable: !receivedAgainstOrder,
-    company: record.company,
+    company: lpoCompany(record.company),
     lines: record.lines.map((line) => {
       const balance = balanceByMaterial.get(line.materialId);
       return {
@@ -431,6 +453,8 @@ export async function createLocalPurchaseOrder(companyId: string, rawInput: LpoW
   if (!supplier) throw new LpoError('Supplier is required');
   const lpoNumber = cleanText(input.lpoNumber) ?? (await assignNextLpoNumber(companyId));
   await assertNumberFree(companyId, lpoNumber);
+  // Read before the transaction: the live server has one database connection, and the transaction holds it.
+  const taxAmount = await storedTaxAmount(companyId, Boolean(input.includeTax), lines);
   const created = await prisma.$transaction(async (tx) => {
     const header = await tx.localPurchaseOrder.create({
       data: {
@@ -441,7 +465,7 @@ export async function createLocalPurchaseOrder(companyId: string, rawInput: LpoW
         expectedDate: cleanText(input.expectedDate) ? parseDay(input.expectedDate as string, 'Expected date') : null,
         notes: cleanText(input.notes),
         includeTax: Boolean(input.includeTax),
-        taxAmount: await storedTaxAmount(companyId, Boolean(input.includeTax), lines),
+        taxAmount,
         ...(document ? { document: document as unknown as Prisma.InputJsonValue } : {}),
       },
     });
@@ -468,6 +492,8 @@ export async function updateLocalPurchaseOrder(companyId: string, id: string, ra
   const lpoNumber = cleanText(input.lpoNumber);
   if (!lpoNumber) throw new LpoError('LPO number is required');
   await assertNumberFree(companyId, lpoNumber, id);
+  // Read before the transaction: the live server has one database connection, and the transaction holds it.
+  const taxAmount = await storedTaxAmount(companyId, Boolean(input.includeTax), lines);
   await prisma.$transaction(async (tx) => {
     await tx.localPurchaseOrder.update({
       where: { id },
@@ -479,7 +505,7 @@ export async function updateLocalPurchaseOrder(companyId: string, id: string, ra
         // The sheet keeps its own notes in sections; the old notes field stays as it was.
         ...(document ? { document: document as unknown as Prisma.InputJsonValue } : { notes: cleanText(input.notes) }),
         includeTax: Boolean(input.includeTax),
-        taxAmount: await storedTaxAmount(companyId, Boolean(input.includeTax), lines),
+        taxAmount,
       },
     });
     await tx.localPurchaseOrderLine.deleteMany({ where: { localPurchaseOrderId: id, companyId } });

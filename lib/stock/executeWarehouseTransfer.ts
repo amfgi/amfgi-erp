@@ -1,6 +1,6 @@
 import { calculateFIFOConsumption } from '@/lib/utils/fifoConsumption';
 import { buildTransactionActorFields, type AuditActorUser } from '@/lib/utils/auditActor';
-import { decimalToNumberOrZero } from '@/lib/utils/decimal';
+import { decimalToNumberOrZero, roundStockQty } from '@/lib/utils/decimal';
 import { resolveQuantityToBase } from '@/lib/utils/materialUomDb';
 import { createBatchData } from '@/lib/utils/stockBatchManagement';
 import {
@@ -8,6 +8,9 @@ import {
   createTransactionBatchRecords,
   type TransactionBatchLinkInput,
 } from '@/lib/utils/transactionBatchLinks';
+import { dubaiToday } from '@/lib/stock/asOfStock';
+import { lowestStockSince, type LowestStock } from '@/lib/stock/lowestStockSince';
+import { formatDate } from '@/lib/utils/formatters';
 import { applyMaterialWarehouseDelta, resolveEffectiveWarehouse } from '@/lib/warehouses/stockWarehouses';
 import {
   WAREHOUSE_TRANSFER_REFERENCE_TYPE,
@@ -37,6 +40,8 @@ export interface WarehouseTransferBatchInput {
   date?: Date;
   transferGroupId?: string;
   link?: WarehouseTransferLinkOptions;
+  /** Stock moved by the system itself. It gets no transfer number and stays out of the transfer list. */
+  internal?: boolean;
   /** Per-line link overrides (same order as `lines`). */
   lineLinks?: WarehouseTransferLinkOptions[];
 }
@@ -51,9 +56,18 @@ export interface WarehouseTransferLineResult {
 
 export interface WarehouseTransferBatchResult {
   transferGroupId: string;
+  /** Set for a transfer somebody made; delivery note and internal movements have none. */
+  transferNumber: number | null;
   sourceWarehouse: string;
   destinationWarehouse: string;
   lines: WarehouseTransferLineResult[];
+}
+
+/** Next number in the company. The lock makes a second transfer wait, so two never take the same number. */
+async function nextWarehouseTransferNumber(tx: Tx, companyId: string): Promise<number> {
+  await tx.$queryRaw`SELECT "id" FROM "Company" WHERE "id" = ${companyId} FOR NO KEY UPDATE`;
+  const last = await tx.warehouseTransfer.aggregate({ where: { companyId }, _max: { number: true } });
+  return (last._max.number ?? 0) + 1;
 }
 
 export async function executeWarehouseTransferBatch(
@@ -81,6 +95,34 @@ export async function executeWarehouseTransferBatch(
     warehouseId: destinationWarehouseId,
   });
 
+  const isDocument = !input.internal && !input.link && !input.lineLinks;
+  const document = isDocument
+    ? await tx.warehouseTransfer.create({
+        data: {
+          id: transferGroupId,
+          companyId,
+          number: await nextWarehouseTransferNumber(tx, companyId),
+          date: txDate,
+          sourceWarehouseId: sourceWarehouse.warehouseId,
+          destinationWarehouseId: destinationWarehouse.warehouseId,
+          sourceWarehouseName: sourceWarehouse.warehouseName,
+          destinationWarehouseName: destinationWarehouse.warehouseName,
+          notes: notes || null,
+          createdById: actorFields.performedByUserId ?? null,
+          createdByName: actorFields.performedByName ?? null,
+        },
+      })
+    : null;
+
+  const lowestSince = isDocument
+    ? await lowestStockSince(tx, {
+        companyId,
+        warehouseId: sourceWarehouse.warehouseId,
+        materialIds: lines.map((line) => line.materialId),
+        day: dubaiToday(txDate),
+      })
+    : new Map<string, LowestStock>();
+
   const lineResults: WarehouseTransferLineResult[] = [];
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
@@ -90,7 +132,19 @@ export async function executeWarehouseTransferBatch(
     if (!material) throw new Error('Material not found');
     if (material.companyId !== companyId) throw new Error('Material does not belong to active company');
 
-    const qtyBase = await resolveQuantityToBase(tx, line.materialId, line.quantity, line.quantityUomId);
+    const qtyBase = roundStockQty(
+      await resolveQuantityToBase(tx, line.materialId, line.quantity, line.quantityUomId),
+    );
+    if (qtyBase <= 0) {
+      throw new Error(`The quantity of ${material.name} is too small. The smallest is 0.001 ${material.unit}.`);
+    }
+
+    const enteredUom = line.quantityUomId
+      ? await tx.materialUom.findFirst({
+          where: { id: line.quantityUomId, materialId: line.materialId },
+          select: { unit: { select: { name: true } } },
+        })
+      : null;
 
     const sourceRow = await tx.materialWarehouseStock.findUnique({
       where: {
@@ -108,7 +162,14 @@ export async function executeWarehouseTransferBatch(
       );
     }
 
-    const sourceBatches = await tx.stockBatch.findMany({
+    const lowest = lowestSince.get(line.materialId);
+    if (!material.allowNegativeConsumption && lowest && lowest.quantity < qtyBase) {
+      throw new Error(
+        `${sourceWarehouse.warehouseName} had only ${Math.max(0, lowest.quantity)} ${material.unit} of ${material.name} on ${formatDate(lowest.day)}. Choose a later date, or correct the date of the goods receipt first.`,
+      );
+    }
+
+    let sourceBatches = await tx.stockBatch.findMany({
       where: {
         companyId,
         materialId: line.materialId,
@@ -117,6 +178,28 @@ export async function executeWarehouseTransferBatch(
       },
       orderBy: [{ receivedDate: 'asc' }, { createdAt: 'asc' }],
     });
+
+    // Stock from before layers were kept gets one opening layer, the same as on dispatch.
+    if (sourceBatches.length === 0 && availableAtSource > 0) {
+      const unitCost = decimalToNumberOrZero(material.unitCost);
+      sourceBatches = [
+        await tx.stockBatch.create({
+          data: {
+            companyId,
+            materialId: line.materialId,
+            warehouseId: sourceWarehouse.warehouseId,
+            batchNumber: `OPENING-${line.materialId}-${Date.now()}`,
+            quantityReceived: availableAtSource,
+            quantityAvailable: availableAtSource,
+            unitCost,
+            totalCost: availableAtSource * unitCost,
+            receivedDate: new Date('2020-01-01'),
+            supplier: 'Opening Balance',
+            notes: 'Auto-created opening balance for pre-FIFO warehouse stock',
+          },
+        }),
+      ];
+    }
 
     const availableFromBatches = sourceBatches.reduce(
       (sum, batch) => sum + decimalToNumberOrZero(batch.quantityAvailable),
@@ -160,6 +243,7 @@ export async function executeWarehouseTransferBatch(
       destinationWarehouseId: destinationWarehouse.warehouseId,
       destinationWarehouseName: destinationWarehouse.warehouseName,
       ...(lineLink?.deliveryNoteLineId ? { deliveryNoteLineId: lineLink.deliveryNoteLineId } : {}),
+      ...(enteredUom ? { displayQuantity: line.quantity, displayUnit: enteredUom.unit.name } : {}),
     };
 
     const transferOutTxn = await tx.transaction.create({
@@ -175,6 +259,7 @@ export async function executeWarehouseTransferBatch(
         referenceType,
         referenceId: lineLink?.deliveryNoteLineId ?? null,
         deliveryNoteId: lineLink?.deliveryNoteId ?? null,
+        warehouseTransferId: document?.id ?? null,
         isDeliveryNote: lineLink?.isDeliveryNote ?? false,
         ...actorFields,
         totalCost,
@@ -213,6 +298,7 @@ export async function executeWarehouseTransferBatch(
         referenceType,
         referenceId: lineLink?.deliveryNoteLineId ?? null,
         deliveryNoteId: lineLink?.deliveryNoteId ?? null,
+        warehouseTransferId: document?.id ?? null,
         isDeliveryNote: lineLink?.isDeliveryNote ?? false,
         ...actorFields,
         totalCost,
@@ -237,7 +323,7 @@ export async function executeWarehouseTransferBatch(
             notes: notes
               ? `Warehouse transfer from ${sourceWarehouse.warehouseName}: ${notes}`
               : `Warehouse transfer from ${sourceWarehouse.warehouseName}`,
-            meta: transferMeta,
+            meta: { ...transferMeta, sourceBatchId: String(batchUsed.batchId) },
           }),
         },
       });
@@ -267,6 +353,7 @@ export async function executeWarehouseTransferBatch(
 
   return {
     transferGroupId,
+    transferNumber: document?.number ?? null,
     sourceWarehouse: sourceWarehouse.warehouseName,
     destinationWarehouse: destinationWarehouse.warehouseName,
     lines: lineResults,

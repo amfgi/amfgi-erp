@@ -13,6 +13,7 @@ import { Badge } from '@/components/ui/shadcn/badge';
 import { Button } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
+import { balanceText } from '@/lib/accounting/ledgerColumns';
 import { selectionFromPaymentAccountMemory } from '@/lib/accounting/paymentAccountMemory';
 import type { PaymentAccountOption } from '@/lib/accounting/paymentAccountOptions';
 import { paymentMethodLabel, readPaymentMethod, type PaymentMethod } from '@/lib/accounting/paymentMethod';
@@ -20,6 +21,7 @@ import { filsToDecimalString, formatMoney } from '@/lib/accounting/rules';
 import { EARLIER_OR_TODAY_MESSAGE, documentDateProblem } from '@/lib/documents/documentDateLimit';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
 import { formatDate } from '@/lib/utils/formatters';
+import type { SupplierPayable } from '@/lib/suppliers/supplierLedger';
 import { cn } from '@/lib/utils';
 
 import { DateField } from '@/components/ui/DateField';
@@ -57,6 +59,7 @@ type Preview = {
   paidFils: number;
   openFils: number;
   cancelled: boolean;
+  supplierPayable: SupplierPayable | null;
   payments: PaymentRow[];
 };
 
@@ -246,6 +249,7 @@ export default function PayBillPage() {
           method,
           date: paymentDate,
           amount,
+          openBefore: filsToDecimalString(preview.openFils),
           cashAccountId: method === 'CASH' ? cashAccountId : undefined,
           bankAccountId: method === 'CASH' ? undefined : bankAccountId,
           chequeNumber: method === 'CHEQUE' ? chequeNumber : undefined,
@@ -389,7 +393,11 @@ export default function PayBillPage() {
                       <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.totalFils)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.paidFils)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.openFils)}</td>
-                      <td className="px-3 py-2">{row.openFils <= 0 ? 'Paid' : row.paidFils > 0 ? 'Part paid' : 'Unpaid'}</td>
+                      <td className="px-3 py-2">
+                        {row.openFils <= 0 ? 'Paid' : row.paidFils > 0 ? (
+                          <span className="inline-flex whitespace-nowrap rounded-full bg-sky-600 px-2 py-0.5 text-xs font-semibold text-white">Part paid</span>
+                        ) : 'Unpaid'}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -436,6 +444,11 @@ export default function PayBillPage() {
                 </div>
               ))}
             </div>
+            {preview.supplierPayable && preview.supplierPayable.otherEntriesFils !== 0 ? (
+              <p className="text-sm text-muted-foreground">
+                {`This supplier also has ${balanceText(-preview.supplierPayable.otherEntriesFils)} of manual journal entries. With them, ${preview.supplierPayable.payableFils < 0 ? 'the supplier is paid ahead by' : 'the total owed is'} ${formatMoney(Math.abs(preview.supplierPayable.payableFils))}. They are not taken off any one bill.`}
+              </p>
+            ) : null}
             {preview.cancelled ? <p className="text-sm text-muted-foreground">This receipt is cancelled.</p> : null}
             {preview.openFils > 0 && !preview.cancelled ? (
               <div className="flex flex-col gap-3 rounded-lg border border-border p-3">

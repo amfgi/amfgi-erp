@@ -1,5 +1,7 @@
 import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
+import { sourceBatchIdFromMeta } from '@/lib/stock/movedStockCost';
+import { transferIdFromMeta, warehouseTransferRefs } from '@/lib/stock/warehouseTransferDocument';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 
@@ -69,7 +71,26 @@ export async function GET() {
       orderBy: [{ receivedDate: 'desc' }, { createdAt: 'desc' }],
     });
 
+    const batchById = new Map(batches.map((batch) => [batch.id, batch]));
+    /** Moved stock keeps the supplier and receipt it was bought with. */
+    const boughtAs = (batch: (typeof batches)[number]) => {
+      let origin = batch;
+      const seen = new Set([batch.id]);
+      for (;;) {
+        const source = batchById.get(sourceBatchIdFromMeta(origin.meta) ?? '');
+        if (!source || seen.has(source.id)) return origin;
+        seen.add(source.id);
+        origin = source;
+      }
+    };
+    const transfers = await warehouseTransferRefs(
+      prisma,
+      companyId,
+      batches.map((batch) => transferIdFromMeta(batch.meta)).filter((id): id is string => id !== null),
+    );
+
     const rows = batches.map((batch) => {
+      const origin = boughtAs(batch);
       let issuedQuantity = 0;
       let issuedCost = 0;
       let returnedQuantity = 0;
@@ -123,9 +144,10 @@ export async function GET() {
       return {
         batchId: batch.id,
         batchNumber: batch.batchNumber,
-        receiptNumber: batch.receiptNumber,
-        supplierId: batch.supplierRef?.id ?? batch.supplierId ?? null,
-        supplierName: batch.supplierRef?.name ?? batch.supplier ?? 'Unassigned supplier',
+        receiptNumber: origin.receiptNumber,
+        warehouseTransfer: transfers.get(transferIdFromMeta(batch.meta) ?? '') ?? null,
+        supplierId: origin.supplierRef?.id ?? origin.supplierId ?? null,
+        supplierName: origin.supplierRef?.name ?? origin.supplier ?? 'Unassigned supplier',
         materialId: batch.materialId,
         materialName: batch.material?.name ?? 'Unknown material',
         unit: batch.material?.unit ?? '-',

@@ -67,10 +67,10 @@ export default function ChequesPage() {
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async (nextType: ChequeFilter) => {
-    const res = await fetch(`/api/accounting/cheques?type=${nextType}`, { cache: 'no-store' });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      toast.error(json.error ?? 'Could not load cheques');
+    const res = await fetch(`/api/accounting/cheques?type=${nextType}`, { cache: 'no-store' }).catch(() => null);
+    const json = await res?.json().catch(() => ({}));
+    if (!res?.ok) {
+      toast.error(json?.error ?? 'Could not load cheques');
       return null;
     }
     const list: ChequeList = {
@@ -168,10 +168,10 @@ export default function ChequesPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast.error(json.error ?? 'Could not update the cheque');
+      }).catch(() => null);
+      const json = await res?.json().catch(() => ({}));
+      if (!res?.ok) {
+        toast.error(json?.error ?? 'Could not update the cheque');
         return;
       }
       toast.success(done);
@@ -322,16 +322,19 @@ export default function ChequesPage() {
                   {outcome === 'CLEAR' ? 'Cashed on' : 'Bounced on'}
                   <DateField className="mt-1 w-44" min={earliestDate} max={dubaiToday()} value={eventDate} onChange={(event) => setEventDate(event.target.value)} />
                 </label>
-                <label className="block text-muted-foreground">Result
-                  <select
-                    className="mt-1 flex h-9 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground"
-                    value={outcome}
-                    onChange={(event) => setOutcome(event.target.value === 'BOUNCE' ? 'BOUNCE' : 'CLEAR')}
-                  >
-                    <option value="CLEAR">Clear</option>
-                    <option value="BOUNCE">Bounce</option>
-                  </select>
-                </label>
+                <fieldset>
+                  <legend className="text-muted-foreground">Result</legend>
+                  <div className="mt-1 flex h-9 items-center gap-6 text-foreground">
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <input type="radio" name="cheque-outcome" checked={outcome === 'CLEAR'} onChange={() => setOutcome('CLEAR')} />
+                      Clear
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <input type="radio" name="cheque-outcome" checked={outcome === 'BOUNCE'} onChange={() => setOutcome('BOUNCE')} />
+                      Bounce
+                    </label>
+                  </div>
+                </fieldset>
                 {needsBank ? (
                   <div className="text-muted-foreground">
                     {selected.type === 'RECEIVABLE' ? 'Deposited to' : 'Paid from'}

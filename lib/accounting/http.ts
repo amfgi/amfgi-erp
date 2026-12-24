@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db/prisma';
 import { canManageAccounting } from '@/lib/accounting/access';
 import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
 import { AccountingError } from '@/lib/accounting/service';
+import { salesAccess } from '@/lib/sales/access';
 import { errorResponse } from '@/lib/utils/apiResponse';
 
 export async function requireAccountingCompany() {
@@ -11,7 +12,7 @@ export async function requireAccountingCompany() {
   if (!canManageAccounting(session.user)) return { error: errorResponse('Forbidden', 403) };
   if (!session.user.activeCompanyId) return { error: errorResponse('No active company selected', 400) };
   await ensureAccountingDefaults(prisma, session.user.activeCompanyId);
-  return { companyId: session.user.activeCompanyId, userId: session.user.id ?? null };
+  return { companyId: session.user.activeCompanyId, userId: session.user.id ?? null, canOpenInvoices: salesAccess(session.user).purchaseOrdersView };
 }
 
 export function accountingErrorResponse(error: unknown) {

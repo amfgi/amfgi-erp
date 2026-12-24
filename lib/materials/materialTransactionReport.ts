@@ -63,6 +63,7 @@ type ReportTransaction = {
   parentTransactionId: string | null;
   referenceType: string | null;
   referenceId?: string | null;
+  warehouseTransferId?: string | null;
   sourceModule: string;
   counterpartCompany: string | null;
   jobId: string | null;
@@ -149,7 +150,8 @@ export function materialTransactionKindLabel(txn: ReportTransaction) {
   }
   if (txn.type === 'RETURN') return 'Return';
   if (txn.type === 'STOCK_OUT') return stockOutKind(txn).kindLabel;
-  if (txn.type === 'TRANSFER_IN' || txn.type === 'TRANSFER_OUT') return 'Transfer';
+  if (txn.type === 'TRANSFER_IN') return 'Transfer in';
+  if (txn.type === 'TRANSFER_OUT') return 'Transfer out';
   if (txn.type === 'ADJUSTMENT') return 'Adjustment';
   if (txn.type === 'REVERSAL') return 'Reversal';
   return txn.type;
@@ -218,6 +220,10 @@ export function materialTransactionHref(
   }
 
   if (txn.type === 'TRANSFER_IN' || txn.type === 'TRANSFER_OUT') {
+    if (txn.warehouseTransferId) return `/stock/warehouse-transfers/${txn.warehouseTransferId}`;
+    if (txn.deliveryNoteId) {
+      return `/stock/dispatch/delivery-note?deliveryNoteId=${encodeURIComponent(txn.deliveryNoteId)}`;
+    }
     return '/stock/warehouse-transfers';
   }
 
@@ -243,7 +249,7 @@ function otherEntryKind(txn: ReportTransaction): {
   kindLabel: string;
 } {
   if (txn.type === 'TRANSFER_IN' || txn.type === 'TRANSFER_OUT') {
-    return { kind: 'transfer', kindLabel: 'Transfer' };
+    return { kind: 'transfer', kindLabel: txn.type === 'TRANSFER_IN' ? 'Transfer in' : 'Transfer out' };
   }
   if (txn.type === 'ADJUSTMENT') {
     return { kind: 'adjustment', kindLabel: 'Adjustment' };
@@ -635,6 +641,7 @@ export const materialTransactionReportSelect = {
   parentTransactionId: true,
   referenceType: true,
   referenceId: true,
+  warehouseTransferId: true,
   sourceModule: true,
   counterpartCompany: true,
   jobId: true,

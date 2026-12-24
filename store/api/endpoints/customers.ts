@@ -71,6 +71,10 @@ export interface Customer {
   trnNumber?: string | null;
   trnExpiry?: string | Date | null;
   receivableLedger?: CustomerReceivableLink;
+  /** Only on the paged list. */
+  jobStats?: { totalJobs: number; activeJobs: number; variations: number; matchedJobs: number };
+  /** Only on the paged list. Null when this user may not see money. */
+  openReceivable?: number | null;
   contactsJson?: unknown;
   createdAt?: string | Date;
   updatedAt?: string | Date;
@@ -116,6 +120,12 @@ export const customersApi = appApi.injectEndpoints({
     getCustomersForExport: builder.query<Customer[], void>({
       query: () => '/customers',
       transformResponse: (r: { data: Customer[] }) => r.data,
+    }),
+
+    getCustomerById: builder.query<Customer, string>({
+      query: (id) => `/customers/${id}`,
+      transformResponse: (r: { data: Customer }) => r.data,
+      providesTags: (result, error, id) => [{ type: 'Customer', id }],
     }),
 
     getReceivableLedgers: builder.query<ReceivableLedgerOption[], string | void>({
@@ -202,6 +212,7 @@ export const customersApi = appApi.injectEndpoints({
 export const {
   useGetReceivableLedgersQuery,
   useGetCustomersQuery,
+  useGetCustomerByIdQuery,
   useGetCustomersPageQuery,
   useLazyGetCustomersForExportQuery,
   useGetCustomersForExportQuery,

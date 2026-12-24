@@ -14,6 +14,10 @@ import {
 import { upsertStockExceptionApproval } from '@/lib/utils/stockExceptionApproval';
 import { createTransactionBatchRecords } from '@/lib/utils/transactionBatchLinks';
 import { applyMaterialWarehouseDelta, resolveEffectiveWarehouse } from '@/lib/warehouses/stockWarehouses';
+import {
+  isWarehouseTransferReceiptNumber,
+  WAREHOUSE_TRANSFER_RECEIPT_LOCKED,
+} from '@/lib/stock/warehouseTransferConstants';
 import { z } from 'zod';
 
 const RECEIPT_ADJUST_TOLERANCE = 0.0005;
@@ -44,6 +48,9 @@ export async function POST(
 
   if (!receiptNumber) {
     return errorResponse('Receipt number is required', 400);
+  }
+  if (isWarehouseTransferReceiptNumber(receiptNumber)) {
+    return errorResponse(WAREHOUSE_TRANSFER_RECEIPT_LOCKED, 409);
   }
 
   try {

@@ -279,6 +279,7 @@ function MaterialEditor({
   const [ids, setIds] = useState(material?.ids ?? '');
   const [reorderLevel, setReorderLevel] = useState(material?.reorderLevel?.toString() ?? '');
   const [unitCost, setUnitCost] = useState(material?.unitCost?.toString() ?? '');
+  const [salePrice, setSalePrice] = useState(material?.salePrice?.toString() ?? '');
   const [netWeight, setNetWeight] = useState(material?.netWeight?.toString() ?? '');
   const [grossWeight, setGrossWeight] = useState(material?.grossWeight?.toString() ?? '');
   const [dimension, setDimension] = useState(material?.dimension ?? '');
@@ -319,6 +320,7 @@ function MaterialEditor({
     setIds(material.ids ?? '');
     setReorderLevel(material.reorderLevel?.toString() ?? '');
     setUnitCost(material.unitCost?.toString() ?? '');
+    setSalePrice(material.salePrice?.toString() ?? '');
     setNetWeight(material.netWeight?.toString() ?? '');
     setGrossWeight(material.grossWeight?.toString() ?? '');
     setDimension(material.dimension ?? '');
@@ -526,6 +528,11 @@ function MaterialEditor({
       return;
     }
 
+    if (salePrice.trim() && !(Number(salePrice) >= 0)) {
+      toast.error('Sale price cannot be negative');
+      return;
+    }
+
     if (isStockAssembly && (!assemblyOutputQuantity.trim() || Number(assemblyOutputQuantity) <= 0)) {
       toast.error('Assembly output quantity must be greater than zero');
       return;
@@ -593,6 +600,7 @@ function MaterialEditor({
         grossWeight: grossWeight ? parseFloat(grossWeight) : isCreateMode ? undefined : null,
         dimension: dimension.trim() || (isCreateMode ? undefined : null),
         unitCost: useAssemblyDynamicCost ? calculatedAssemblyUnitCost : unitCost ? parseFloat(unitCost) : undefined,
+        salePrice: salePrice ? parseFloat(salePrice) : isCreateMode ? undefined : null,
         assemblyOutputQuantity: parseFloat(assemblyOutputQuantity) || 1,
         assemblyOverheadPercent: parseFloat(assemblyOverheadPercent) || 0,
         assemblyUseDynamicCost: isStockAssembly ? assemblyUseDynamicCost : true,
@@ -619,6 +627,7 @@ function MaterialEditor({
         if (description) changes.description = { from: null, to: description };
         const createdReorderLevel = parseReorderLevelInput(reorderLevel);
         if (createdReorderLevel !== null) changes.reorderLevel = { from: null, to: createdReorderLevel };
+        if (salePrice) changes.salePrice = { from: null, to: salePrice };
         if (netWeight) changes.netWeight = { from: null, to: netWeight };
         if (grossWeight) changes.grossWeight = { from: null, to: grossWeight };
         if (dimension.trim()) changes.dimension = { from: null, to: dimension.trim() };
@@ -703,6 +712,12 @@ function MaterialEditor({
         changes.reorderLevel = {
           from: previousReorderLevel,
           to: nextReorderLevel,
+        };
+      }
+      if (salePrice !== (material.salePrice?.toString() ?? '')) {
+        changes.salePrice = {
+          from: material.salePrice ?? null,
+          to: salePrice ? parseFloat(salePrice) : null,
         };
       }
       if (netWeight !== (material.netWeight?.toString() ?? '')) {
@@ -1138,6 +1153,20 @@ function MaterialEditor({
                   onChange={(e) => setUnitCost(e.target.value)}
                   className={inputClassName()}
                   disabled={useAssemblyDynamicCost}
+                />
+              </FieldShell>
+
+              <FieldShell
+                label={`Sale price (${currencyCode})`}
+                hint="Per base unit, before VAT. Fills the unit price on proformas and invoices."
+              >
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={salePrice}
+                  onChange={(e) => setSalePrice(e.target.value)}
+                  className={inputClassName()}
                 />
               </FieldShell>
 
@@ -1751,6 +1780,10 @@ function MaterialEditor({
                     resolvedUnitCostValue > 0 || unitCost || material?.unitCost !== undefined
                       ? `${currencyCode} ${resolvedUnitCostValue.toFixed(4)}`
                       : '-',
+                },
+                {
+                  label: 'Sale price',
+                  value: Number(salePrice) > 0 ? `${currencyCode} ${Number(salePrice).toFixed(2)}` : '-',
                 },
                 { label: 'Warehouse', value: warehouse || material?.warehouse || '-' },
               ].map((item) => (

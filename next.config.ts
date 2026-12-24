@@ -14,8 +14,12 @@ const nextConfig: NextConfig = {
 	serverExternalPackages: ['@prisma/client', '@prisma/adapter-pg', 'pg'],
 	// Use Turbopack configuration (Next.js 16 default)
 	turbopack: {},
-	// Low-RAM Docker builds (Coolify VPS): single worker during static generation.
-	...(skipNextTypecheck ? { experimental: { cpus: 1 } } : {}),
+	experimental: {
+		// Low-RAM Docker builds (Coolify VPS): single worker during static generation.
+		...(skipNextTypecheck ? { cpus: 1 } : {}),
+		// proxy.ts cuts a request at 10 MB by default, which breaks uploads that allow 20 MB a file.
+		proxyClientMaxBodySize: '100mb',
+	},
 	// Google profile / Drive-hosted uploads (user avatar, signature, print assets)
 	images: {
 		minimumCacheTTL: 60 * 60 * 24 * 30,

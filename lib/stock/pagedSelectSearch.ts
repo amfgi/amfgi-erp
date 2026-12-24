@@ -69,8 +69,9 @@ export function toSupplierSelectItem(supplier: Supplier): SupplierSelectItem {
 /**
  * Server-paged material search backed by RTK Query (`getMaterialsPage` / `getMaterialById`).
  * Uses RTK cache (`preferCacheValue`) plus in-flight dedupe for identical concurrent calls.
+ * With searchBy 'product' it looks in IDs, item name, external item name and description, in that order.
  */
-export function usePagedMaterialSearch() {
+export function usePagedMaterialSearch(searchBy?: 'product') {
   const store = useStore<RootState>();
   const [fetchMaterialsPage] = useLazyGetMaterialsPageQuery();
   const [fetchMaterialById] = useLazyGetMaterialByIdQuery();
@@ -88,15 +89,15 @@ export function usePagedMaterialSearch() {
       const normalized = normalizeSearchQuery(query);
       if (!normalized) return [];
 
-      return dedupeRequest(`materials-page:${normalized}`, async () => {
+      return dedupeRequest(`materials-page:${searchBy ?? ''}:${normalized}`, async () => {
         const { items } = await fetchMaterialsPage(
-          { limit: PAGED_SELECT_LIMIT, offset: 0, search: normalized },
+          { limit: PAGED_SELECT_LIMIT, offset: 0, search: normalized, ...(searchBy ? { searchBy } : {}) },
           true
         ).unwrap();
         return items.filter((material) => material.isActive).map(toMaterialSelectItem);
       });
     },
-    [fetchMaterialsPage]
+    [fetchMaterialsPage, searchBy]
   );
 
   const resolveById = useCallback(

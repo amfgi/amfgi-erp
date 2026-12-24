@@ -216,6 +216,8 @@ export default function CustomerJobFormPage() {
   const jobId = searchParams.get('id');
   const parentJobId = searchParams.get('parentJobId');
   const initialCustomerId = searchParams.get('customerId');
+  // Opened from a customer page, saving goes back to that customer's jobs.
+  const doneHref = initialCustomerId ? `/customers/${encodeURIComponent(initialCustomerId)}?tab=jobs` : '/customers/jobs';
   const currentJob = useMemo(() => (jobId ? (jobs as JobRecord[]).find((job) => job.id === jobId) ?? null : null), [jobId, jobs]);
   const parentJob = useMemo(() => (parentJobId ? (jobs as JobRecord[]).find((job) => job.id === parentJobId) ?? null : null), [parentJobId, jobs]);
   const customerNameById = useMemo(() => new Map((customers as Customer[]).map((customer) => [customer.id, customer.name])), [customers]);
@@ -369,7 +371,7 @@ export default function CustomerJobFormPage() {
       if (mode === 'edit' && currentJob) {
         await updateJob({ id: currentJob.id, data: buildPayload() }).unwrap();
         toast.success('Job updated');
-        router.push('/customers/jobs');
+        router.push(doneHref);
         return;
       }
 
@@ -400,7 +402,7 @@ export default function CustomerJobFormPage() {
         ...(isProvisional ? { isProvisional: true } : {}),
       }).unwrap();
       toast.success('Job created');
-      router.push('/customers/jobs');
+      router.push(doneHref);
     } catch (error) {
       toast.error(extractApiErrorMessage(error, 'Failed to save job'));
     }
@@ -691,7 +693,7 @@ export default function CustomerJobFormPage() {
                 <DateField value={form.lpoDate} onChange={(event) => updateField('lpoDate', event.target.value)} className={INPUT_CLASS} />
               </label>
               <label className={LABEL_CLASS}>
-                LPO value
+                LPO value (incl. VAT)
                 <input type="number" step="0.01" value={form.lpoValue} onChange={(event) => updateField('lpoValue', event.target.value)} className={INPUT_CLASS} />
               </label>
             </div>

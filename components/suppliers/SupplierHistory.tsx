@@ -48,7 +48,7 @@ function displayStatus(row: HistoryRow): string {
 function statusVariant(status: string): BadgeVariant {
   if (['Paid', 'Cleared', 'Received', 'Processed'].includes(status)) return 'green';
   if (status === 'Unprocessed') return 'yellow';
-  if (status === 'Partly delivered') return 'blue';
+  if (['Partly delivered', 'Part paid'].includes(status)) return 'blue';
   if (['Open', 'Pending', 'On transit', 'Partially received'].includes(status)) return 'yellow';
   if (['Cancelled', 'Bounced', 'Unpaid'].includes(status)) return 'red';
   if (status === 'Ordered') return 'blue';

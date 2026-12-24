@@ -1,5 +1,5 @@
 import type { PaymentMethod } from '@/lib/accounting/paymentMethod';
-import { filsToDecimalString } from '@/lib/accounting/rules';
+import { filsToDecimalString, parseMoney, type MoneyParse } from '@/lib/accounting/rules';
 import { receiptJournalLines } from '@/lib/sales/invoicePosting';
 import type { JournalLineInput } from '@/lib/accounting/posting';
 
@@ -58,6 +58,55 @@ export function batchReplay(storedIds: string[] | null, requestedIds: string[]):
   throw new BatchPaymentError('This payment was already used for different documents.');
 }
 
+/** What is paid on one document of a batch: the amount, and the open balance the user saw when typing it. */
+export type BatchShare = { amount: string; open: string };
+export type BatchShares = Record<string, BatchShare>;
+
+/** The same money entered twice, or a screen left open while someone else paid, is refused instead of counted again. */
+export function assertOpenUnchanged(seenOpen: string | null | undefined, openFils: number, label: string) {
+  if (seenOpen == null) return;
+  const seen = parseMoney(seenOpen);
+  if (!seen.ok || seen.fils !== openFils) {
+    throw new BatchPaymentError(`The open balance of ${label} has changed. Refresh the page and check it again.`, 409);
+  }
+}
+
+/** A payment has one amount, so a minus is refused without the debit and credit wording of the journal. */
+export function parsePaymentAmount(raw: string): MoneyParse {
+  if (raw.trim().startsWith('-')) return { ok: false, error: 'The amount cannot be negative.' };
+  return parseMoney(raw);
+}
+
+/** The part of the open balance paid now. No amount means the whole open balance. */
+export function shareFils(raw: string | null | undefined, openFils: number, label: string): number {
+  if (raw == null) return openFils;
+  const parsed = parsePaymentAmount(raw);
+  if (!parsed.ok) throw new BatchPaymentError(`${label}: ${parsed.error}`);
+  if (parsed.fils <= 0) throw new BatchPaymentError(`${label}: enter an amount greater than zero.`);
+  if (parsed.fils > openFils) throw new BatchPaymentError(`${label}: the amount is higher than the open balance.`);
+  return parsed.fils;
+}
+
+/** The share typed for one document. When amounts were sent at all, a document without one is refused, never read as "in full". */
+export function shareOf(shares: BatchShares | null | undefined, id: string, label: string): BatchShare | null {
+  if (!shares) return null;
+  const share = Object.prototype.hasOwnProperty.call(shares, id) ? shares[id] : undefined;
+  if (!share) throw new BatchPaymentError(`${label}: enter an amount.`);
+  return share;
+}
+
+/** A retry of a saved payment must carry the amounts that were saved. */
+export function assertSameShares(stored: Array<{ id: string; fils: number }>, shares: BatchShares | null | undefined) {
+  for (const row of stored) {
+    const amount = shares?.[row.id]?.amount;
+    if (amount == null) continue;
+    const parsed = parseMoney(amount);
+    if (!parsed.ok || parsed.fils !== row.fils) {
+      throw new BatchPaymentError('This payment was already saved with different amounts. Refresh the page.', 409);
+    }
+  }
+}
+
 export function sumFils(amounts: number[]): number {
   return amounts.reduce((sum, amount) => sum + amount, 0);
 }
@@ -77,14 +126,14 @@ export function supplierDocumentSteps(hasBill: boolean): Array<'bill' | 'payment
 }
 
 export function customerSliceJournal(input: {
-  openFils: number;
+  amountFils: number;
   paymentAccountId: string;
   receivableAccountId: string;
   memo: string;
   partyName: string;
 }): JournalLineInput[] {
   return receiptJournalLines({
-    totalFils: input.openFils,
+    totalFils: input.amountFils,
     paymentAccountId: input.paymentAccountId,
     receivableAccountId: input.receivableAccountId,
     memo: input.memo,
@@ -93,13 +142,13 @@ export function customerSliceJournal(input: {
 }
 
 export function supplierSliceJournal(input: {
-  openFils: number;
+  amountFils: number;
   payableAccountId: string;
   creditAccountId: string;
   memo: string;
   partyName: string | null;
 }): JournalLineInput[] {
-  const amount = filsToDecimalString(input.openFils);
+  const amount = filsToDecimalString(input.amountFils);
   return [
     { accountId: input.payableAccountId, debit: amount, credit: '', memo: input.memo, partyName: input.partyName },
     { accountId: input.creditAccountId, debit: '', credit: amount, memo: input.memo, partyName: input.partyName },

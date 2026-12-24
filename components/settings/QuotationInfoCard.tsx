@@ -48,7 +48,7 @@ export function QuotationInfoCard({
       const json = await res.json().catch(() => null);
       if (!res.ok) throw new Error(json?.error || 'Failed to save');
       setIsSaved(true);
-      dispatch(appApi.util.invalidateTags(['SalesQuery']));
+      dispatch(appApi.util.invalidateTags(['SalesQuery', 'LocalPurchaseOrder']));
       toast.success('Quotation details saved');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to save');
@@ -62,8 +62,8 @@ export function QuotationInfoCard({
       <CardHeader>
         <CardTitle className="text-lg">Quotation details</CardTitle>
         <CardDescription>
-          New quotations of this company start with these. Quotations already saved keep what they have. A field left empty
-          stays empty on the quotation.
+          New quotations of this company start with these. New proformas, invoices, and local purchase orders use the TRN.
+          Documents already saved keep what they have. A field left empty stays empty on the document.
         </CardDescription>
       </CardHeader>
       <CardContent>

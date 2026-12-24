@@ -153,6 +153,7 @@ export {
 export {
   useGetReceivableLedgersQuery,
   useGetCustomersQuery,
+  useGetCustomerByIdQuery,
   useGetCustomersPageQuery,
   useLazyGetCustomersForExportQuery,
   useGetCustomersForExportQuery,
@@ -266,6 +267,8 @@ export {
   useWarehouseTransferStockMutation,
   useGetWarehouseTransferLedgerQuery,
   useGetWarehouseTransferLedgerPageQuery,
+  useGetWarehouseTransferQuery,
+  useDeleteWarehouseTransferMutation,
   WAREHOUSE_TRANSFER_PAGE_SIZE_OPTIONS,
   useGetDispatchEntryQuery,
   useGetDispatchEntryRevisionsQuery,

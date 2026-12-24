@@ -17,6 +17,7 @@ import {
   transitStatusLabel,
   type SupplierHistoryType,
 } from '@/lib/suppliers/supplierHistoryRules';
+import { loadSupplierLedgerScope } from '@/lib/suppliers/supplierLedger';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -112,9 +113,24 @@ export function presentHistoryRow(raw: RawHistory, lpoStates?: Map<string, LpoRe
       reference,
       detail: raw.detail?.trim() || 'Bill',
       amount: num(raw.amount),
-      status: 'Unpaid',
+      status: num(raw.paid) > 0 ? 'Part paid' : 'Unpaid',
       href: payHref(reference),
       payHref: payHref(reference),
+    };
+  }
+  if (type === 'journal') {
+    // A credit raises what is owed to the supplier, a debit lowers it.
+    const amount = num(raw.amount);
+    return {
+      type,
+      id: raw.id,
+      occurredOn: raw.occurred_on,
+      reference: `Journal ${reference}`,
+      detail: raw.detail?.trim() || 'Manual journal entry',
+      amount: Math.abs(amount),
+      status: amount < 0 ? 'Manual debit' : 'Manual credit',
+      href: `/accounting/journal?id=${encodeURIComponent(raw.id.split(':')[0])}`,
+      payHref: null,
     };
   }
   if (type === 'payment') {
@@ -336,7 +352,20 @@ export async function loadSupplierHistory(
         NULL::text AS transit_status
       FROM "SupplierPayment" p
       JOIN "SupplierBill" sb ON sb.id = p."billId"
-      LEFT JOIN "SupplierCheque" ch ON ch."paymentId" = p.id
+      LEFT JOIN LATERAL (
+        -- One cheque can pay several bills. It is saved on one of their payments and shared by the batch.
+        SELECT cheque."chequeNumber", cheque.status
+        FROM "SupplierCheque" cheque
+        JOIN "SupplierPayment" owner ON owner.id = cheque."paymentId"
+        WHERE cheque."companyId" = p."companyId"
+          AND p.method::text = 'CHEQUE'
+          AND (
+            cheque."paymentId" = p.id
+            OR (p."batchKey" IS NOT NULL AND owner."batchKey" = p."batchKey")
+          )
+        ORDER BY (cheque."paymentId" = p.id) DESC
+        LIMIT 1
+      ) ch ON TRUE
       WHERE sb."companyId" = ${companyId}
         AND sb."supplierId" = ${supplierId}
         AND (${fromYmd}::date IS NULL OR p."paymentDate" >= ${fromYmd}::date)
@@ -363,7 +392,7 @@ export async function loadSupplierHistory(
         0::int AS live_count,
         0::int AS void_count,
         NULL::numeric AS live_total,
-        NULL::numeric AS paid,
+        COALESCE(pay.paid, 0) AS paid,
         NULL::numeric AS cost_total,
         sb.total - COALESCE(pay.paid, 0) AS amount,
         NULL::text AS cheque_status,
@@ -387,6 +416,50 @@ export async function loadSupplierHistory(
           OR COALESCE(sb."supplierInvoiceNumber", '') ILIKE '%' || ${search} || '%'
         )
     `);
+  }
+
+  if (types.has('journal')) {
+    const scope = await loadSupplierLedgerScope(db, { companyId, supplierId });
+    const theirs: Prisma.Sql[] = [];
+    if (scope.ownIds.length > 0) theirs.push(Prisma.sql`line."accountId" IN (${Prisma.join(scope.ownIds)})`);
+    if (scope.sharedIds.length > 0) {
+      theirs.push(Prisma.sql`(line."accountId" IN (${Prisma.join(scope.sharedIds)}) AND (line."supplierId" = ${supplierId} OR (line."supplierId" IS NULL AND line."accountId" IN (SELECT id FROM "LedgerAccount" WHERE "supplierId" = ${supplierId}))))`);
+    }
+    // A key with a colon was posted by a bill, payment or cheque, which this list already shows.
+    if (theirs.length > 0) {
+      parts.push(Prisma.sql`
+        SELECT
+          'journal' AS type,
+          entry.id || ':' || line.id AS id,
+          to_char(entry."entryDate", 'YYYY-MM-DD') AS occurred_on,
+          entry."entryDate"::timestamp AT TIME ZONE 'UTC' AS sort_at,
+          entry."entryNumber"::text AS reference,
+          COALESCE(line.memo, '') AS detail,
+          FALSE AS cancelled,
+          0::int AS live_count,
+          0::int AS void_count,
+          NULL::numeric AS live_total,
+          NULL::numeric AS paid,
+          NULL::numeric AS cost_total,
+          line.credit - line.debit AS amount,
+          NULL::text AS cheque_status,
+          FALSE AS payment_void,
+          NULL::text AS transit_status
+        FROM "JournalLine" line
+        JOIN "JournalEntry" entry ON entry.id = line."journalEntryId"
+        WHERE line."companyId" = ${companyId}
+          AND entry.status = 'SAVED'::"JournalEntryStatus"
+          AND position(':' in COALESCE(entry."idempotencyKey", '')) = 0
+          AND (${Prisma.join(theirs, ' OR ')})
+          AND (${fromYmd}::date IS NULL OR entry."entryDate" >= ${fromYmd}::date)
+          AND (${toYmd}::date IS NULL OR entry."entryDate" <= ${toYmd}::date)
+          AND (
+            ${search}::text IS NULL
+            OR ('Journal ' || entry."entryNumber"::text) ILIKE '%' || ${search} || '%'
+            OR COALESCE(line.memo, '') ILIKE '%' || ${search} || '%'
+          )
+      `);
+    }
   }
 
   if (SUPPLIER_HISTORY_SHOW_SUBCONTRACT && types.has('subcontract')) {

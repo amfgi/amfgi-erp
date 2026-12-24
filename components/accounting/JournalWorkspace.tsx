@@ -26,10 +26,12 @@ import { Select } from '@/components/ui/shadcn/select';
 import { formatMoney, filsToDecimalString, parseMoney } from '@/lib/accounting/rules';
 import { prepareJournalLines, type JournalLineInput } from '@/lib/accounting/posting';
 import { accountPathNames } from '@/lib/accounting/accountPath';
-import { journalEditBlockReason, systemJournalSource } from '@/lib/accounting/journalEditability';
+import { journalLineName } from '@/lib/accounting/journalParty';
+import { journalEditBlockReason, journalReverseBlockReason, systemJournalSource } from '@/lib/accounting/journalEditability';
 
 import { DateField } from '@/components/ui/DateField';
 type AccountOption = { id: string; name: string; parentId: string | null; isActive: boolean };
+type PartyOption = { id: string; name: string; isActive: boolean };
 type Attachment = { id: string; fileName: string };
 type JournalLine = {
   accountId: string;
@@ -37,6 +39,8 @@ type JournalLine = {
   credit: string;
   memo: string;
   partyName: string;
+  customerId: string | null;
+  supplierId: string | null;
   vatItem: string;
   billable: boolean;
   jobLabel: string;
@@ -49,7 +53,7 @@ type JournalEntry = {
   idempotencyKey: string | null;
   reversedFromId: string | null;
   reversedById: string | null;
-  lines: Array<JournalLine & { account?: { name: string } }>;
+  lines: Array<JournalLine & { account?: { name: string }; customer?: { name: string } | null; supplier?: { name: string } | null }>;
   attachments: Attachment[];
 };
 type TemplateRow = { id: string; name: string };
@@ -72,7 +76,7 @@ const CELL = 'h-7 rounded-none border-0 bg-transparent px-1.5 py-0 text-xs shado
 const PICKER_CLASS = '!h-7 !rounded-none !border-0 !bg-transparent !px-1.5 !py-0 !text-xs !text-foreground !shadow-none focus:!bg-background/80 focus:!ring-1 focus:!ring-ring';
 
 function emptyLine(): JournalLine {
-  return { accountId: '', debit: '', credit: '', memo: '', partyName: '', vatItem: '', billable: false, jobLabel: '' };
+  return { accountId: '', debit: '', credit: '', memo: '', partyName: '', customerId: null, supplierId: null, vatItem: '', billable: false, jobLabel: '' };
 }
 
 function padLines(lines: JournalLine[]): JournalLine[] {
@@ -101,8 +105,15 @@ function formHasWork(lines: JournalLine[]): boolean {
 function journalSnapshot(date: string, rows: JournalLine[]): string {
   return JSON.stringify({
     date,
-    lines: rows.map((line) => [line.accountId, line.debit, line.credit, line.memo, line.partyName, line.vatItem, line.billable, line.jobLabel]),
+    lines: rows.map((line) => [line.accountId, line.debit, line.credit, line.memo, line.partyName, line.customerId, line.supplierId, line.vatItem, line.billable, line.jobLabel]),
   });
+}
+
+/** One key for whoever a line names. A typed name that is no customer or supplier is a key of its own. */
+function partyKey(line: JournalLine): string {
+  if (line.customerId) return `customer:${line.customerId}`;
+  if (line.supplierId) return `supplier:${line.supplierId}`;
+  return line.partyName ? `text:${line.partyName}` : '';
 }
 
 type PendingLeave = { kind: 'list' } | { kind: 'new' } | { kind: 'open'; id: string } | { kind: 'clear' };
@@ -146,6 +157,7 @@ export default function JournalWorkspace() {
   const [journalRows, setJournalRows] = useState<JournalEntry[]>([]);
   const [journalListReady, setJournalListReady] = useState(false);
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
+  const [parties, setParties] = useState<{ customers: PartyOption[]; suppliers: PartyOption[] }>({ customers: [], suppliers: [] });
   const [entry, setEntry] = useState<JournalEntry | null>(null);
   const [nextNumber, setNextNumber] = useState<number | null>(null);
   const [lines, setLines] = useState<JournalLine[]>(padLines([]));
@@ -184,6 +196,12 @@ export default function JournalWorkspace() {
     if (res.ok) setAccounts((json.data as AccountOption[]) ?? []);
   }, []);
 
+  const loadParties = useCallback(async () => {
+    const res = await fetch('/api/accounting/parties', { cache: 'no-store' });
+    const json = await readJson(res);
+    if (res.ok) setParties(json.data as { customers: PartyOption[]; suppliers: PartyOption[] });
+  }, []);
+
   const applyEntry = useCallback((next: JournalEntry) => {
     const date = dateInputValue(next.entryDate);
     const nextLines = padLines(next.lines.map((line) => ({
@@ -191,7 +209,9 @@ export default function JournalWorkspace() {
       debit: moneyInput(Number(line.debit) || 0),
       credit: moneyInput(Number(line.credit) || 0),
       memo: line.memo ?? '',
-      partyName: line.partyName ?? '',
+      partyName: journalLineName(line),
+      customerId: line.customerId ?? null,
+      supplierId: line.supplierId ?? null,
       vatItem: line.vatItem ?? '',
       billable: Boolean(line.billable),
       jobLabel: line.jobLabel ?? '',
@@ -241,10 +261,12 @@ export default function JournalWorkspace() {
         keepDraft.current = false;
         setScreen('entry');
         void loadAccounts();
+        void loadParties();
         return;
       }
       setScreen('entry');
       void loadAccounts();
+      void loadParties();
       void showBlank();
       return;
     }
@@ -267,6 +289,7 @@ export default function JournalWorkspace() {
         setShowFind(false);
         setScreen('entry');
         void loadAccounts();
+        void loadParties();
       })();
       return () => {
         cancelled = true;
@@ -288,7 +311,7 @@ export default function JournalWorkspace() {
     setShowFind(false);
     setScreen('list');
     void loadJournalList();
-  }, [applyEntry, loadAccounts, loadJournalList, router, showBlank, viewKey]);
+  }, [applyEntry, loadAccounts, loadParties, loadJournalList, router, showBlank, viewKey]);
 
   const childIds = useMemo(() => new Set(accounts.map((row) => row.parentId).filter(Boolean)), [accounts]);
   const accountPaths = useMemo(() => accountPathNames(accounts), [accounts]);
@@ -303,9 +326,24 @@ export default function JournalWorkspace() {
     [accountPaths, accounts, childIds, lines],
   );
 
+  const partyItems = useMemo(
+    () => {
+      const used = new Set(lines.map(partyKey));
+      return [
+        ...parties.customers.map((row) => ({ id: `customer:${row.id}`, label: row.name, searchText: 'Customer', isActive: row.isActive })),
+        ...parties.suppliers.map((row) => ({ id: `supplier:${row.id}`, label: row.name, searchText: 'Supplier', isActive: row.isActive })),
+        ...[...used].filter((key) => key.startsWith('text:')).map((key) => ({ id: key, label: key.slice(5), searchText: 'Typed name', isActive: true })),
+      ]
+        .filter((item) => item.isActive || used.has(item.id))
+        .sort((left, right) => left.label.localeCompare(right.label));
+    },
+    [lines, parties],
+  );
+
   const prepared = prepareJournalLines(lines);
   const lockReason = entry ? journalEditBlockReason(entry) : null;
   const locked = lockReason !== null;
+  const reverseBlocked = entry ? journalReverseBlockReason(entry) : null;
   const started = formHasWork(lines);
   const debitTotal = lines.reduce((sum, line) => {
     const parsed = parseMoney(line.debit);
@@ -327,6 +365,25 @@ export default function JournalWorkspace() {
       if (last.accountId || last.debit || last.credit) next.push(emptyLine());
       return next;
     });
+  }
+
+  function pickParty(index: number, key: string) {
+    const [kind, ...rest] = key.split(':');
+    const id = rest.join(':');
+    updateLine(index, {
+      partyName: partyItems.find((item) => item.id === key)?.label ?? '',
+      customerId: kind === 'customer' ? id : null,
+      supplierId: kind === 'supplier' ? id : null,
+    });
+  }
+
+  /** Keeps a typed name. It is linked here when only one customer or supplier has it. */
+  function typeParty(index: number, typed: string) {
+    const name = typed.trim();
+    if (name === lines[index].partyName) return;
+    const same = partyItems.filter((item) => !item.id.startsWith('text:') && item.label.toLowerCase() === name.toLowerCase());
+    if (same.length === 1) pickParty(index, same[0].id);
+    else updateLine(index, { partyName: name, customerId: null, supplierId: null });
   }
 
   function resizeStart(key: ColumnKey, event: ReactMouseEvent) {
@@ -589,7 +646,7 @@ export default function JournalWorkspace() {
     { label: 'Delete', hint: 'Discard this draft. A saved entry must be reversed.', icon: Trash2, onClick: () => void removeDraft() },
     { label: 'Create a copy', hint: 'Copy the lines into a new unsaved entry dated today.', icon: Copy, onClick: () => void runAction(`/api/accounting/journals/${entry?.id}/copy`, 'Copy created. Save it to post.') },
     { label: 'Memorise', hint: 'Keep these lines as a template. Nothing is posted.', icon: Bookmark, onClick: () => void runAction(`/api/accounting/journals/${entry?.id}/memorise`, 'Entry memorised', { lines }).then(loadTemplates) },
-    { label: 'Reverse', hint: 'Create the opposite entry. The original stays.', icon: RotateCcw, onClick: () => void runAction(`/api/accounting/journals/${entry?.id}/reverse`, 'Reverse draft created. Save it to post.') },
+    { label: 'Reverse', hint: reverseBlocked ?? 'Create the opposite entry. The original stays.', icon: RotateCcw, disabled: reverseBlocked !== null, onClick: () => void runAction(`/api/accounting/journals/${entry?.id}/reverse`, 'Reverse draft created. Save it to post.') },
     { label: 'Print', hint: 'Print this journal entry.', icon: Printer, onClick: printEntry },
     { label: 'Attach file', hint: 'Store the file name on this entry. The file is not uploaded.', icon: Paperclip, onClick: () => fileRef.current?.click() },
   ];
@@ -802,7 +859,21 @@ export default function JournalWorkspace() {
                   <td className="border border-border/70 p-0"><Input disabled={locked} className={`${CELL} text-right tabular-nums`} value={line.debit} onChange={(event) => updateLine(index, { debit: event.target.value })} /></td>
                   <td className="border border-border/70 p-0"><Input disabled={locked} className={`${CELL} text-right tabular-nums`} value={line.credit} onChange={(event) => updateLine(index, { credit: event.target.value })} /></td>
                   <td className="border border-border/70 p-0"><Input disabled={locked} className={CELL} value={line.memo} onChange={(event) => updateLine(index, { memo: event.target.value })} /></td>
-                  <td className="border border-border/70 p-0"><Input disabled={locked} className={CELL} value={line.partyName} onChange={(event) => updateLine(index, { partyName: event.target.value })} /></td>
+                  <td className="border border-border/70 p-0">
+                    <SearchSelect
+                      items={partyItems}
+                      value={partyKey(line)}
+                      onChange={(key) => pickParty(index, key)}
+                      onBlurInputValue={(typed) => typeParty(index, typed)}
+                      openOnFocus
+                      browseAllOnOpen
+                      minCharactersToSearch={0}
+                      placeholder=""
+                      disabled={locked}
+                      dropdownInPortal
+                      inputProps={{ className: PICKER_CLASS }}
+                    />
+                  </td>
                   <td className="border border-border/70 p-0">
                     <Select disabled={locked} className={CELL} value={line.vatItem} onChange={(event) => updateLine(index, { vatItem: event.target.value })}>
                       {VAT_ITEMS.map((item) => <option key={item || 'none'} value={item}>{item || ''}</option>)}

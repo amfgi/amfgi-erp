@@ -3,8 +3,11 @@ import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 
 export const SUPPLIER_HISTORY_PAGE_SIZE = 50;
 
-/** `unpaid` is a bill with money still owed; it is listed with payments. */
-export const SUPPLIER_HISTORY_TYPES = ['lpo', 'receipt', 'payment', 'unpaid', 'subcontract'] as const;
+/**
+ * `unpaid` is a bill with money still owed and `journal` is a manual journal entry on the supplier's ledger.
+ * Both are listed with payments.
+ */
+export const SUPPLIER_HISTORY_TYPES = ['lpo', 'receipt', 'payment', 'unpaid', 'journal', 'subcontract'] as const;
 
 export type SupplierHistoryType = (typeof SUPPLIER_HISTORY_TYPES)[number];
 
@@ -37,7 +40,7 @@ export function parseHistoryFilter(value: string | null | undefined): SupplierHi
 /** Row types that a history filter shows. */
 export function historyFilterTypes(filter: SupplierHistoryFilter | null): ReadonlySet<SupplierHistoryType> {
   if (filter === 'purchase') return new Set(['lpo', 'receipt']);
-  if (filter === 'payment') return new Set(['payment', 'unpaid']);
+  if (filter === 'payment') return new Set(['payment', 'unpaid', 'journal']);
   if (filter) return new Set([filter]);
   return new Set(SUPPLIER_HISTORY_TYPES.filter((item) => item !== 'subcontract' || SUPPLIER_HISTORY_SHOW_SUBCONTRACT));
 }

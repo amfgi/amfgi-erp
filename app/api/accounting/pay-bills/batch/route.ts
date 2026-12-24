@@ -7,6 +7,7 @@ import { z } from 'zod';
 
 const BatchSchema = z.object({
   receiptNumbers: z.array(z.string().min(1)).min(2),
+  shares: z.record(z.string(), z.object({ amount: z.string(), open: z.string() })).optional(),
   batchKey: z.string().min(1),
   method: z.enum(PAYMENT_METHODS),
   date: z.string().min(1),
@@ -26,6 +27,7 @@ export async function POST(req: Request) {
       companyId: ctx.companyId,
       userId: ctx.userId,
       receiptNumbers: parsed.data.receiptNumbers,
+      shares: parsed.data.shares,
       batchKey: parsed.data.batchKey,
       method: parsed.data.method,
       paymentDate: parsed.data.date,

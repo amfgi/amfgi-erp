@@ -1119,6 +1119,27 @@ export default function ReceiveStockPage() {
     return <ReceiptReadOnlyView entry={receiptEntry} showCancelled={receiptEntry.status === 'cancelled'} />;
   }
 
+  if (isEditMode && receiptEntry?.isWarehouseTransfer) {
+    return (
+      <div className="flex w-full min-w-0 flex-col gap-5">
+        <Alert>
+          <AlertDescription>
+            This stock came from a warehouse transfer, so it cannot be changed as a receipt.
+          </AlertDescription>
+        </Alert>
+        {receiptEntry.warehouseTransfer ? (
+          <Link
+            href={`/stock/warehouse-transfers/${receiptEntry.warehouseTransfer.id}`}
+            className={cn(buttonVariants({ size: 'sm' }), 'w-fit')}
+          >
+            Open transfer {receiptEntry.warehouseTransfer.transferNumber}
+          </Link>
+        ) : null}
+        <ReceiptReadOnlyView entry={receiptEntry} showCancelled={receiptEntry.status === 'cancelled'} />
+      </div>
+    );
+  }
+
   if (isEditMode && receiptEntry?.status === 'cancelled') {
     return <ReceiptReadOnlyView entry={receiptEntry} showCancelled />;
   }

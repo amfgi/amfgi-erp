@@ -11,6 +11,9 @@ import {
   type WarehouseTransferLineInput,
 } from '@/lib/stock/executeWarehouseTransfer';
 import { canTransferWarehouse } from '@/lib/permissions/stockModuleAccess';
+import { documentDateProblem, EARLIER_OR_TODAY_MESSAGE } from '@/lib/documents/documentDateLimit';
+import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
+import { warehouseTransferNumber } from '@/lib/stock/warehouseTransferConstants';
 import { z } from 'zod';
 
 const LineSchema = z.object({
@@ -57,6 +60,12 @@ export async function POST(req: Request) {
   }
 
   const companyId = session.user.activeCompanyId;
+  const enteredDate = batchParsed.success ? batchParsed.data.date : singleParsed?.data?.date;
+  if (enteredDate && Number.isNaN(new Date(enteredDate).getTime())) {
+    return errorResponse('Enter a valid date', 422);
+  }
+  const dateProblem = documentDateProblem(enteredDate, dubaiTodayYmd(), EARLIER_OR_TODAY_MESSAGE);
+  if (dateProblem) return errorResponse(dateProblem, 422);
 
   let sourceWarehouseId: string;
   let destinationWarehouseId: string;
@@ -110,6 +119,8 @@ export async function POST(req: Request) {
       }),
     );
 
+    const transferNumber = result.transferNumber == null ? null : warehouseTransferNumber(result.transferNumber);
+
     publishLiveUpdate({
       companyId,
       channel: 'stock',
@@ -128,6 +139,7 @@ export async function POST(req: Request) {
           transferOutId: line.transferOutId,
           transferInId: line.transferInId,
           transferGroupId: result.transferGroupId,
+          transferNumber,
         },
         201,
       );
@@ -136,6 +148,7 @@ export async function POST(req: Request) {
     return successResponse(
       {
         transferGroupId: result.transferGroupId,
+        transferNumber,
         sourceWarehouse: result.sourceWarehouse,
         destinationWarehouse: result.destinationWarehouse,
         lineCount: result.lines.length,

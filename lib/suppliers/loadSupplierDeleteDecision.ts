@@ -7,7 +7,7 @@ export async function loadSupplierDeleteDecision(
   input: { companyId: string; supplierId: string; supplierName: string; source: string },
 ): Promise<SupplierDeleteDecision> {
   const { companyId, supplierId, supplierName } = input;
-  const [batchCount, orderCount, billCount, ledgerCount, deliveryNoteCount] = await Promise.all([
+  const [batchCount, orderCount, billCount, ledgerCount, journalLineCount, deliveryNoteCount] = await Promise.all([
     db.stockBatch.count({
       where: {
         companyId,
@@ -17,6 +17,7 @@ export async function loadSupplierDeleteDecision(
     db.localPurchaseOrder.count({ where: { companyId, supplierId } }),
     db.supplierBill.count({ where: { companyId, supplierId } }),
     db.ledgerAccount.count({ where: { companyId, supplierId } }),
+    db.journalLine.count({ where: { companyId, supplierId } }),
     db.deliveryNote.count({ where: { companyId, supplierId } }),
   ]);
 
@@ -26,6 +27,7 @@ export async function loadSupplierDeleteDecision(
     orderCount,
     billCount,
     ledgerCount,
+    journalLineCount,
     deliveryNoteCount,
   });
 }

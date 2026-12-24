@@ -66,6 +66,15 @@ export function companyLetterheadSrc(companyId: string, operationalSettings: unk
   return `/api/companies/${encodeURIComponent(companyId)}/letterhead?v=${encodeURIComponent(letterhead.driveFileId)}`;
 }
 
+/** Letterhead for a sheet: the uploaded one, else the older `Company.letterheadUrl`. */
+export function sheetLetterheadUrl(company: {
+  id: string;
+  letterheadUrl: string | null;
+  operationalSettings: unknown;
+}): string | null {
+  return companyLetterheadSrc(company.id, company.operationalSettings) ?? company.letterheadUrl;
+}
+
 export function checkLetterheadSize(width: number, height: number): { error?: string; warning?: string } {
   const expected = LETTERHEAD_PAGE_MM.width / LETTERHEAD_PAGE_MM.height;
   if (!width || !height || Math.abs(width / height / expected - 1) > RATIO_TOLERANCE) {

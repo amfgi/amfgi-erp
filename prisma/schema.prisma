@@ -51,7 +51,9 @@ model Company {
   suppliers                Supplier[]
   supplierContacts         SupplierContact[]
   supplierFiles            SupplierFile[]
+  customerFiles            CustomerFile[]
   transactions             Transaction[]
+  warehouseTransfers       WarehouseTransfer[]
   units                    Unit[]
   materialUoms             MaterialUom[]
   activeForUsers           User[]                      @relation("UserActiveCompany")
@@ -567,6 +569,8 @@ model Material {
   currentStock             Decimal                  @default(0) @db.Decimal(18, 3)
   reorderLevel             Decimal?                 @db.Decimal(18, 3)
   unitCost                 Decimal?                 @db.Decimal(18, 4)
+  /// Selling price per base unit, before VAT. Fills the unit price on proformas and invoices.
+  salePrice                Decimal?                 @db.Decimal(18, 2)
   netWeight                Decimal?                 @db.Decimal(18, 3)
   grossWeight              Decimal?                 @db.Decimal(18, 3)
   dimension                String?
@@ -717,6 +721,7 @@ model Transaction {
   meta                Json?
   businessDocumentId  String?
   deliveryNoteId      String?
+  warehouseTransferId String?
   company             Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
   job                 Job?               @relation(fields: [companyId, jobId], references: [companyId, id], onDelete: Restrict)
   material            Material           @relation(fields: [companyId, materialId], references: [companyId, id])
@@ -730,6 +735,7 @@ model Transaction {
   factoryProductionLines FactoryProductionLine[]
   businessDocument    BusinessDocument?  @relation(fields: [companyId, businessDocumentId], references: [companyId, id], onDelete: SetNull)
   deliveryNote        DeliveryNote?      @relation(fields: [deliveryNoteId], references: [id], onDelete: SetNull)
+  warehouseTransfer   WarehouseTransfer? @relation(fields: [warehouseTransferId], references: [id], onDelete: SetNull)
 
   @@unique([companyId, id])
   @@index([companyId, date])
@@ -742,6 +748,7 @@ model Transaction {
   @@index([companyId, referenceType, referenceId])
   @@index([companyId, businessDocumentId])
   @@index([deliveryNoteId])
+  @@index([warehouseTransferId])
   @@index([jobId], map: "Transaction_jobId_fkey")
   @@index([materialId], map: "Transaction_materialId_fkey")
 }
@@ -759,6 +766,37 @@ model TransactionBatch {
 
   @@index([transactionId])
   @@index([batchId])
+}
+
+/// One same-company warehouse transfer. Its TRANSFER_OUT and TRANSFER_IN rows share `warehouseTransferId`.
+model WarehouseTransfer {
+  id                       String        @id @default(cuid())
+  companyId                String
+  /// Shown as WT-0001. A deleted transfer keeps its number, so a printed number is never used twice.
+  number                   Int
+  date                     DateTime
+  sourceWarehouseId        String?
+  destinationWarehouseId   String?
+  /// Names on the day of the transfer, for a warehouse that no longer exists.
+  sourceWarehouseName      String
+  destinationWarehouseName String
+  notes                    String?       @db.Text
+  createdById              String?
+  createdByName            String?
+  createdAt                DateTime      @default(now())
+  updatedAt                DateTime      @updatedAt
+  deletedAt                DateTime?
+  deletedById              String?
+  deletedByName            String?
+  company                  Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  sourceWarehouse          Warehouse?    @relation("WarehouseTransferSource", fields: [sourceWarehouseId], references: [id], onDelete: SetNull)
+  destinationWarehouse     Warehouse?    @relation("WarehouseTransferDestination", fields: [destinationWarehouseId], references: [id], onDelete: SetNull)
+  transactions             Transaction[]
+
+  @@unique([companyId, number])
+  @@index([companyId, date])
+  @@index([sourceWarehouseId])
+  @@index([destinationWarehouseId])
 }
 
 /// One printed delivery note; dispatch STOCK_OUT or subcontract transfer lines share `deliveryNoteId`.
@@ -1157,6 +1195,8 @@ model Customer {
   salesInvoices         SalesInvoice[]
   salesSectionData      SalesSectionData[]
   receivableLedgers     LedgerAccount[]
+  journalLines          JournalLine[]
+  files                 CustomerFile[]
   receivableAccount     LedgerAccount?    @relation("CustomerReceivableAccount", fields: [receivableAccountId], references: [id], onDelete: Restrict)
 
   @@unique([companyId, id])
@@ -1730,6 +1770,7 @@ model Supplier {
   deliveryNotes         DeliveryNote[]
   localPurchaseOrders   LocalPurchaseOrder[]
   payableLedgers        LedgerAccount[]
+  journalLines          JournalLine[]
   payableAccount        LedgerAccount?    @relation("SupplierPayableAccount", fields: [payableAccountId], references: [id], onDelete: Restrict)
   supplierBills         SupplierBill[]
   files                 SupplierFile[]
@@ -1760,6 +1801,25 @@ model SupplierContact {
 
   @@index([companyId, supplierId, sortOrder])
   @@index([companyId, externalContactId])
+}
+
+model CustomerFile {
+  id          String   @id @default(cuid())
+  companyId   String
+  customerId  String
+  folder      String
+  fileName    String
+  extension   String
+  mimeType    String
+  sizeBytes   Int
+  mediaUrl    String
+  driveFileId String
+  createdAt   DateTime @default(now())
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Cascade)
+
+  @@index([companyId, customerId, folder, createdAt])
 }
 
 model SupplierFile {
@@ -1834,6 +1894,8 @@ model Warehouse {
   subcontractLineSources   DeliveryNoteMaterialLine[] @relation("SubcontractLineSourceWarehouse")
   subcontractLineTargets   DeliveryNoteMaterialLine[] @relation("SubcontractLineTargetWarehouse")
   localPurchaseOrderLines  LocalPurchaseOrderLine[]
+  transferSources          WarehouseTransfer[] @relation("WarehouseTransferSource")
+  transferDestinations     WarehouseTransfer[] @relation("WarehouseTransferDestination")
 
   @@unique([companyId, id])
   @@unique([companyId, name])
@@ -3279,6 +3341,9 @@ model JournalLine {
   credit         Decimal @default(0) @db.Decimal(18, 2)
   memo           String?
   partyName      String?
+  /// The customer or supplier this line is about. Balances use these, never partyName.
+  customerId     String?
+  supplierId     String?
   vatItem        String?
   billable       Boolean @default(false)
   jobLabel       String?
@@ -3289,8 +3354,12 @@ model JournalLine {
   journalEntry JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
   account      LedgerAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
   material     Material?    @relation(fields: [materialId], references: [id], onDelete: SetNull)
+  customer     Customer?    @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict)
+  supplier     Supplier?    @relation(fields: [companyId, supplierId], references: [companyId, id], onDelete: Restrict)
 
   @@index([companyId, accountId])
+  @@index([companyId, customerId])
+  @@index([companyId, supplierId])
   @@index([journalEntryId, sortOrder])
   @@index([materialId])
 }
@@ -3476,36 +3545,51 @@ model SalesInvoiceReceipt {
   journalEntry JournalEntry   @relation("SalesInvoiceReceiptJournal", fields: [journalEntryId], references: [id], onDelete: Restrict)
   voidJournal  JournalEntry?  @relation("SalesInvoiceReceiptVoid", fields: [voidJournalEntryId], references: [id], onDelete: Restrict)
   cheque       CustomerCheque?
-  deposits     PettyCashDeposit[]
+  depositItems PettyCashDepositItem[]
 
   @@index([companyId, invoiceId])
   @@index([companyId, batchKey])
   @@index([voidJournalEntryId])
 }
 
-/// Petty cash from one invoice receipt taken to a bank. A partial unique index in the migration
-/// allows one deposit per receipt that is not cancelled.
+/// Petty cash from one or several invoice receipts taken to a bank in one go. `amount` is what reached the bank:
+/// the receipts plus `adjustment`, the petty cash added (or held back, when negative) to round it.
 model PettyCashDeposit {
   id                   String    @id @default(cuid())
   companyId            String
-  receiptId            String
   cashAccountId        String
   bankAccountId        String
   journalEntryId       String    @unique
   depositDate          DateTime  @db.Date
   amount               Decimal   @db.Decimal(18, 2)
+  adjustment           Decimal   @default(0) @db.Decimal(18, 2)
   cancelledAt          DateTime?
   cancelJournalEntryId String?
   createdAt            DateTime  @default(now())
 
   company       Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  receipt       SalesInvoiceReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+  items         PettyCashDepositItem[]
   cashAccount   LedgerAccount       @relation("PettyCashDepositFrom", fields: [cashAccountId], references: [id], onDelete: Restrict)
   bankAccount   LedgerAccount       @relation("PettyCashDepositTo", fields: [bankAccountId], references: [id], onDelete: Restrict)
   journalEntry  JournalEntry        @relation("PettyCashDepositJournal", fields: [journalEntryId], references: [id], onDelete: Restrict)
   cancelJournal JournalEntry?       @relation("PettyCashDepositCancelJournal", fields: [cancelJournalEntryId], references: [id], onDelete: Restrict)
 
   @@index([companyId, createdAt])
-  @@index([receiptId])
   @@index([cancelJournalEntryId])
+}
+
+/// One invoice receipt inside a deposit. A partial unique index in the migration allows a receipt
+/// in one deposit that is not cancelled, so `cancelledAt` follows the deposit.
+model PettyCashDepositItem {
+  id          String    @id @default(cuid())
+  depositId   String
+  receiptId   String
+  amount      Decimal   @db.Decimal(18, 2)
+  cancelledAt DateTime?
+
+  deposit PettyCashDeposit    @relation(fields: [depositId], references: [id], onDelete: Cascade)
+  receipt SalesInvoiceReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+
+  @@unique([depositId, receiptId])
+  @@index([receiptId])
 }

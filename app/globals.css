@@ -943,6 +943,11 @@ html.quotation-editing .quotation-section button.quotation-section-grip {
     display: none !important;
   }
 
+  /* The Product column is only for use in the system. */
+  .sheet-system-only {
+    display: none !important;
+  }
+
   .quotation-section,
   .quotation-section-hot,
   .quotation-section.quotation-section-hot::after {

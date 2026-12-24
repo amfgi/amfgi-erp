@@ -11,6 +11,8 @@ export type MaterialsListParams = {
   limit: number;
   offset: number;
   search?: string;
+  /** 'product' looks in IDs, item name, external item name and description, best field first. */
+  searchBy?: 'product';
   sortBy?: string;
   sortDir?: 'asc' | 'desc';
   stock?: 'low';
@@ -59,6 +61,7 @@ export interface Material {
   currentStock: number;
   reorderLevel?: number | null;
   unitCost?: number;
+  salePrice?: number | null;
   netWeight?: number | null;
   grossWeight?: number | null;
   dimension?: string | null;
@@ -165,11 +168,12 @@ export const materialsApi = appApi.injectEndpoints({
     }),
 
     getMaterialsPage: builder.query<MaterialsListResponse, MaterialsListParams>({
-      query: ({ limit, offset, search, sortBy, sortDir, stock }) => {
+      query: ({ limit, offset, search, searchBy, sortBy, sortDir, stock }) => {
         const params = new URLSearchParams();
         params.set('limit', String(limit));
         params.set('offset', String(offset));
         if (search?.trim()) params.set('search', search.trim());
+        if (searchBy) params.set('searchBy', searchBy);
         if (sortBy?.trim()) params.set('sortBy', sortBy.trim());
         if (sortDir) params.set('sortDir', sortDir);
         if (stock === 'low') params.set('stock', 'low');

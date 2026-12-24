@@ -2,6 +2,7 @@ import { prisma } from '@/lib/db/prisma';
 import { accountingErrorResponse, requireAccountingCompany } from '@/lib/accounting/http';
 import { paySupplierBill, previewReceiptBill } from '@/lib/accounting/supplierPayables';
 import { PAYMENT_METHODS } from '@/lib/accounting/paymentMethod';
+import { loadSupplierPayable } from '@/lib/suppliers/supplierLedger';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
 import { z } from 'zod';
 
@@ -9,6 +10,7 @@ const PaySchema = z.object({
   method: z.enum(PAYMENT_METHODS),
   date: z.string().min(1),
   amount: z.string().min(1),
+  openBefore: z.string().optional(),
   cashAccountId: z.string().optional(),
   bankAccountId: z.string().optional(),
   chequeNumber: z.string().optional(),
@@ -25,7 +27,13 @@ export async function GET(
   try {
     const preview = await previewReceiptBill(prisma, ctx.companyId, decodeURIComponent(receiptNumber));
     if (!preview) return errorResponse('Receipt not found', 404);
-    return successResponse(preview);
+    const supplierPayable = preview.supplierId
+      ? await loadSupplierPayable(prisma, {
+          companyId: ctx.companyId,
+          supplierId: preview.supplierId,
+        })
+      : null;
+    return successResponse({ ...preview, supplierPayable });
   } catch (error) {
     return accountingErrorResponse(error);
   }
@@ -48,6 +56,7 @@ export async function POST(
       method: parsed.data.method,
       paymentDate: parsed.data.date,
       amount: parsed.data.amount,
+      openBefore: parsed.data.openBefore,
       cashAccountId: parsed.data.cashAccountId,
       bankAccountId: parsed.data.bankAccountId,
       chequeNumber: parsed.data.method === 'CHEQUE' ? parsed.data.chequeNumber : undefined,

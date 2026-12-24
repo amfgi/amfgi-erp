@@ -238,10 +238,15 @@ export default function InvoicesPage({ scope }: { scope: InvoiceListScope }) {
                       <div className="text-xs text-muted-foreground">{row.invoiceDate.slice(0, 10)}</div>
                     </td>
                     <td className="px-3 py-2">{row.customer.name}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{row.status === 'ISSUED' ? formatMoney(row.openFils) : ''}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">
+                      {row.status === 'ISSUED' ? formatMoney(row.openFils) : ''}
+                      {row.listStatus === 'Part paid' ? (
+                        <div className="text-xs text-muted-foreground">{`Paid ${formatMoney(row.paidFils)}`}</div>
+                      ) : null}
+                    </td>
                     <td className="px-3 py-2">
-                      {row.listStatus === 'Invoiced' || row.listStatus === 'Draft' ? (
-                        <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold text-white ${row.listStatus === 'Invoiced' ? 'bg-emerald-600' : 'bg-amber-500'}`}>
+                      {row.listStatus === 'Invoiced' || row.listStatus === 'Draft' || row.listStatus === 'Part paid' ? (
+                        <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold text-white ${row.listStatus === 'Invoiced' ? 'bg-emerald-600' : row.listStatus === 'Part paid' ? 'whitespace-nowrap bg-sky-600' : 'bg-amber-500'}`}>
                           {row.listStatus}
                         </span>
                       ) : row.listStatus}

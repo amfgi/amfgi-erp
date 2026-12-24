@@ -1,6 +1,6 @@
 import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
-import { assignNextLpoNumber, LpoError } from '@/lib/stock/localPurchaseOrderService';
+import { assignNextLpoNumber, lpoCompany, LpoError } from '@/lib/stock/localPurchaseOrderService';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
 
 function canReceive(user: { isSuperAdmin?: boolean; permissions?: string[] }) {
@@ -16,11 +16,13 @@ export async function GET() {
     const lpoNumber = await assignNextLpoNumber(session.user.activeCompanyId);
     const company = await prisma.company.findUnique({
       where: { id: session.user.activeCompanyId },
-      select: { name: true, address: true, phone: true, email: true, letterheadUrl: true },
+      select: { id: true, name: true, address: true, phone: true, email: true, letterheadUrl: true, operationalSettings: true },
     });
     return successResponse({
       lpoNumber,
-      company: company ?? { name: '', address: null, phone: null, email: null, letterheadUrl: null },
+      company: company
+        ? lpoCompany(company)
+        : { name: '', address: null, phone: null, email: null, letterheadUrl: null, trn: null },
     });
   } catch (error) {
     if (error instanceof LpoError) return errorResponse(error.message, error.status);

@@ -61,7 +61,7 @@ export const CHART_GROUPS = [
 ] as const;
 
 export const CHART_TYPES = [
-  { key: 'bank', name: 'Cash and cash equivalents', groupKey: 'asset', increaseSide: 'DEBIT', sortOrder: 10 },
+  { key: 'bank', name: 'Bank', groupKey: 'asset', increaseSide: 'DEBIT', sortOrder: 10 },
   { key: 'current_assets', name: 'Current assets', groupKey: 'asset', increaseSide: 'DEBIT', sortOrder: 20 },
   { key: 'accounts_receivable', name: 'Accounts Receivable', groupKey: 'asset', increaseSide: 'DEBIT', sortOrder: 30 },
   { key: 'fixed_asset', name: 'Fixed assets', groupKey: 'asset', increaseSide: 'DEBIT', sortOrder: 40 },
@@ -77,7 +77,7 @@ export const CHART_TYPES = [
 ] as const;
 
 export const CHART_ACCOUNTS = [
-  { key: 'bank', name: 'Cash and cash equivalents', typeKey: 'bank', protected: true },
+  { key: 'bank', name: 'BANK', typeKey: 'bank', protected: true },
   { key: 'allowance_for_bad_debt', name: 'Allowance for bad debt', typeKey: 'current_assets', protected: false },
   { key: 'available_for_sale_assets_short_term', name: 'Available for sale assets (short-term)', typeKey: 'current_assets', protected: false },
   { key: 'inventory', name: 'Inventory', typeKey: 'current_assets', protected: true },
@@ -165,6 +165,9 @@ export const CHART_ACCOUNTS = [
   { key: 'unrealised_loss_on_securities', name: 'Unrealised loss on securities, net of tax', typeKey: 'other_income', protected: false },
 ] as const;
 
+/** Added under BANK when a company gets its first chart. An existing chart keeps its own petty cash. */
+export const CHART_PETTY_CASH = { key: 'petty_cash', name: 'Petty Cash', typeKey: 'bank', parentKey: 'bank' } as const;
+
 export type ChartGroupKey = (typeof CHART_GROUPS)[number]['key'];
 export type ChartTypeKey = (typeof CHART_TYPES)[number]['key'];
 export type ChartAccountKey = (typeof CHART_ACCOUNTS)[number]['key'];
@@ -178,7 +181,7 @@ const LEGACY_GROUP_NAMES: Partial<Record<ChartGroupKey, readonly string[]>> = {
 };
 
 const LEGACY_TYPE_NAMES: Partial<Record<ChartTypeKey, readonly string[]>> = {
-  bank: ['Bank'],
+  bank: ['Cash and cash equivalents'],
   accounts_payable: ['Accounts Payable'],
   other_current_liability: ['Other Current Liability'],
   cost_of_goods_sold: ['Cost of Goods Sold'],
@@ -191,7 +194,7 @@ const LEGACY_TYPE_NAMES: Partial<Record<ChartTypeKey, readonly string[]>> = {
 };
 
 const LEGACY_ACCOUNT_NAMES: Partial<Record<ChartAccountKey, readonly string[]>> = {
-  bank: ['Bank'],
+  bank: ['Cash and cash equivalents'],
   accounts_payable: ['Accounts Payable'],
   sales: ['Sales'],
   cost_of_goods_sold: ['Cost of Goods Sold'],
@@ -356,7 +359,8 @@ export type SeedAction =
   | { kind: 'attach-type'; id: string; systemKey: ChartTypeKey }
   | { kind: 'insert-type'; systemKey: ChartTypeKey; name: string; groupKey: ChartGroupKey; increaseSide: AccountNormalSide; sortOrder: number }
   | { kind: 'attach-account'; id: string; systemKey: ChartAccountKey }
-  | { kind: 'insert-account'; systemKey: ChartAccountKey; name: string; typeKey: ChartTypeKey };
+  | { kind: 'insert-account'; systemKey: ChartAccountKey; name: string; typeKey: ChartTypeKey }
+  | { kind: 'insert-petty-cash'; systemKey: 'petty_cash'; name: string; typeKey: ChartTypeKey; parentKey: ChartAccountKey };
 
 function sameName(left: string, right: string): boolean {
   return left.trim().toLowerCase() === right.trim().toLowerCase();
@@ -500,6 +504,16 @@ export function planChartSeed(input: {
     const rootNameTaken = input.accounts.some((row) => !row.parentId && matchesLabel(row.name, labels));
     if (rootNameTaken) continue;
     actions.push({ kind: 'insert-account', systemKey: account.key, name: account.name, typeKey: account.typeKey });
+  }
+
+  if (input.scope === 'all' && input.accounts.length === 0) {
+    actions.push({
+      kind: 'insert-petty-cash',
+      systemKey: CHART_PETTY_CASH.key,
+      name: CHART_PETTY_CASH.name,
+      typeKey: CHART_PETTY_CASH.typeKey,
+      parentKey: CHART_PETTY_CASH.parentKey,
+    });
   }
 
   return actions;

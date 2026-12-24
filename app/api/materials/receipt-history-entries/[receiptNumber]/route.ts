@@ -15,10 +15,11 @@ import {
 } from '@/lib/utils/receiptHeaderMetadata';
 import { parseReceiptLineMetadata } from '@/lib/utils/receiptLineMetadata';
 import { reverseReceiptPriceLogUpdates } from '@/lib/utils/receiptPriceLogs';
+import { transferIdFromMeta, warehouseTransferRefs } from '@/lib/stock/warehouseTransferDocument';
 import {
-  deleteWarehouseTransferReceipt,
   isWarehouseTransferReceiptNumber,
-} from '@/lib/stock/deleteWarehouseTransferReceipt';
+  WAREHOUSE_TRANSFER_RECEIPT_LOCKED,
+} from '@/lib/stock/warehouseTransferConstants';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
 import { applyMaterialWarehouseDelta } from '@/lib/warehouses/stockWarehouses';
 
@@ -107,6 +108,9 @@ export async function GET(
 
     const totalValue = batches.reduce((sum, b) => sum + decimalToNumberOrZero(b.totalCost), 0);
     const billAmount = resolveReceiptBillAmount(headerMetadata, totalValue);
+    const isWarehouseTransfer = isWarehouseTransferReceiptNumber(receiptNumber);
+    const transferId = isWarehouseTransfer ? transferIdFromMeta(firstBatch.meta) : null;
+    const transferRefs = await warehouseTransferRefs(prisma, companyId, transferId ? [transferId] : []);
 
     return successResponse({
       _id: receiptNumber,
@@ -127,6 +131,8 @@ export async function GET(
       adjustmentReason: adjustmentMetadata.adjustmentReason,
       itemsCount: batches.length,
       totalValue,
+      isWarehouseTransfer,
+      warehouseTransfer: (transferId && transferRefs.get(transferId)) || null,
       materials,
     });
   } catch (err: unknown) {
@@ -151,6 +157,9 @@ export async function DELETE(
 
   if (!receiptNumber) {
     return errorResponse('Receipt number is required', 400);
+  }
+  if (isWarehouseTransferReceiptNumber(receiptNumber)) {
+    return errorResponse(WAREHOUSE_TRANSFER_RECEIPT_LOCKED, 409);
   }
 
   try {
@@ -189,30 +198,6 @@ export async function DELETE(
         `Receipt cannot be deleted because ${material?.name ?? 'one or more materials'} has already been consumed (${consumedQuantity.toFixed(3)} used from batch ${blockedBatch.batchNumber || receiptNumber}). Post an adjustment or cancellation instead.`,
         409
       );
-    }
-
-    if (isWarehouseTransferReceiptNumber(receiptNumber)) {
-      await prisma.$transaction(async (tx) => {
-        await assertReceiptPrepaidNotUsedLater(tx, companyId, receiptNumber);
-        await voidReceiptVendorBill(tx, {
-          companyId,
-          userId: session.user.id ?? null,
-          receiptNumber,
-        });
-        await deleteWarehouseTransferReceipt(tx, {
-          companyId,
-          receiptNumber,
-          batchIds: batches.map((batch) => batch.id),
-          sessionUser: session.user,
-        });
-      });
-      publishLiveUpdate({
-        companyId,
-        channel: 'stock',
-        entity: 'receipt',
-        action: 'deleted',
-      });
-      return successResponse({ deleted: true });
     }
 
     const materialIds = Array.from(new Set(batches.map((b) => b.materialId)));

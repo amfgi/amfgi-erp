@@ -12,6 +12,9 @@ import {
   receivableLinksForCustomers,
   type ReceivableChoice,
 } from '@/lib/customers/customerReceivable';
+import { carryCustomerRename, customerNameProblem } from '@/lib/customers/customerName';
+import { loadCustomerDeleteDecision } from '@/lib/customers/loadCustomerDeleteDecision';
+import { deleteFromDrive } from '@/lib/utils/googleDrive';
 import { z } from 'zod';
 
 const receivableLedgerSchema = z.union([
@@ -21,7 +24,7 @@ const receivableLedgerSchema = z.union([
 
 const UpdateSchema = z
   .object({
-    name: z.string().min(1).max(100).optional(),
+    name: z.string().trim().min(1, 'Enter the customer name.').max(100, 'The customer name can be at most 100 characters.').optional(),
     contactPerson: z.string().max(100).optional(),
     phone: z.string().max(30).optional(),
     email: z.union([z.string().email(), z.literal('')]).optional(),
@@ -91,6 +94,12 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
       where: { id, companyId },
     });
     if (!existing) return errorResponse('Customer not found', 404);
+    // Checked only on a change of name, so an older record that shares a name can still be edited.
+    const renamed = d.name !== undefined && d.name !== existing.name.trim();
+    if (d.name !== undefined && d.name.toLowerCase() !== existing.name.trim().toLowerCase()) {
+      const nameProblem = await customerNameProblem(prisma, { companyId, name: d.name, exceptCustomerId: id });
+      if (nameProblem) return errorResponse(nameProblem, 409);
+    }
 
     const updated = await prisma.$transaction(async (tx) => {
       await ensureAccountingDefaults(tx, companyId);
@@ -98,6 +107,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
         where: { id },
         data: updateData,
       });
+      if (renamed) await carryCustomerRename(tx, { companyId, customerId: id, from: existing.name, to: customer.name });
       if (Object.prototype.hasOwnProperty.call(body, 'contacts')) {
         await syncCustomerContacts(tx, {
           companyId,
@@ -166,14 +176,9 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
       );
     }
 
-    const jobCount = await prisma.job.count({
-      where: {
-        customerId: id,
-        companyId: session.user.activeCompanyId,
-      },
-    });
+    const decision = await loadCustomerDeleteDecision(prisma, { companyId, customerId: customer.id, source: customer.source });
 
-    if (jobCount > 0) {
+    if (!decision.canHardDelete) {
       await prisma.customer.update({
         where: { id },
         data: { isActive: false },
@@ -187,18 +192,29 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
       return successResponse({
         deleted: true,
         permanent: false,
-        message: `Customer has ${jobCount} job(s); marked inactive instead of deleting.`,
+        message: decision.message,
       });
     }
 
+    const driveFiles = await prisma.customerFile.findMany({
+      where: { companyId, customerId: id },
+      select: { driveFileId: true },
+    });
     await prisma.customer.delete({ where: { id } });
+    for (const file of driveFiles) {
+      try {
+        await deleteFromDrive(file.driveFileId, companyId, { missingOk: true });
+      } catch (error) {
+        console.error('Failed to remove customer file from Drive after delete', error);
+      }
+    }
     publishLiveUpdate({
       companyId,
       channel: 'customers',
       entity: 'customer',
       action: 'deleted',
     });
-    return successResponse({ deleted: true, permanent: true });
+    return successResponse({ deleted: true, permanent: true, message: decision.message });
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : 'Failed to delete customer';
     if (errorMsg.includes('not found')) {

@@ -21,7 +21,7 @@ function stockRows(document: ProformaDocument, hasJob: boolean) {
     return [{
       id: row.id,
       materialId,
-      name: richLines(row.description)[0] ?? '',
+      name: richLines(row.description)[0] || row.product || '',
       quantity: money.quantity,
       percent: money.percent,
       unit: hasColumn(document, 'unit') ? row.unit : '',
