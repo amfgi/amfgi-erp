@@ -1,7 +1,21 @@
+import type { Prisma } from '@prisma/client';
+import { z } from 'zod';
+
 import { auth } from '@/auth';
-import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
+import { prisma } from '@/lib/db/prisma';
+import { publishLiveUpdate } from '@/lib/live-updates/server';
 import {
+  materialAssetMimeType,
+  materialDriveFileId,
+  materialDriveFolderIds,
+  withoutMaterialFile,
+} from '@/lib/materials/materialFiles';
+import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
+import { readCompanyGoogleDriveFolderRegistry } from '@/lib/utils/companyPrintTemplates';
+import {
+  deleteFromDrive,
   explainGoogleDriveError,
+  getDriveFileParents,
   uploadToDrive,
 } from '@/lib/utils/googleDrive';
 import { getEffectiveGoogleDriveRootFolderId } from '@/lib/utils/globalSettings';
@@ -57,7 +71,8 @@ export async function POST(req: Request) {
       normalizedAssetType === 'feature-image' || normalizedAssetType === 'photo-gallery'
         ? IMAGE_MIMES
         : FILE_MIMES;
-    if (!allowedMimes.includes(file.type)) {
+    const mimeType = materialAssetMimeType(file.type, file.name);
+    if (!allowedMimes.includes(mimeType)) {
       return errorResponse('File type is not allowed', 400);
     }
 
@@ -77,7 +92,7 @@ export async function POST(req: Request) {
     const { viewerUrl } = await uploadToDrive(
       Buffer.from(await file.arrayBuffer()),
       uploadName,
-      file.type || 'application/octet-stream',
+      mimeType,
       {
         companyId,
         rootFolderId,
@@ -113,11 +128,88 @@ export async function POST(req: Request) {
     return successResponse({
       url: viewerUrl,
       fileName: sanitizeFileName(file.name, uploadName),
-      mimeType: file.type || 'application/octet-stream',
+      mimeType: mimeType,
       assetType: normalizedAssetType,
     });
   } catch (error: unknown) {
     const message = explainGoogleDriveError(error);
     return errorResponse(message, 500);
   }
+}
+
+const DeleteSchema = z.object({
+  materialId: z.string().min(1),
+  url: z.string().url(),
+});
+
+/** Takes a file off the material and deletes it from Drive. */
+export async function DELETE(req: Request) {
+  const session = await auth();
+  if (!session?.user) return errorResponse('Unauthorized', 401);
+  const companyId = session.user.activeCompanyId;
+  if (!companyId) return errorResponse('No active company selected', 400);
+  const perms = (session.user.permissions ?? []) as string[];
+  if (!session.user.isSuperAdmin && !perms.includes('material.edit')) return errorResponse('Forbidden', 403);
+
+  const parsed = DeleteSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return errorResponse(parsed.error.issues[0]?.message ?? 'Validation error', 422);
+  const { materialId, url } = parsed.data;
+
+  const material = await prisma.material.findFirst({
+    where: { id: materialId, companyId },
+    select: { company: { select: { printTemplates: true } } },
+  });
+  if (!material) return errorResponse('Material not found', 404);
+
+  const driveId = materialDriveFileId(url);
+  if (driveId) {
+    const usedElsewhere = await prisma.material.findFirst({
+      where: {
+        id: { not: materialId },
+        OR: [
+          { imageUrl: url },
+          { photoGallery: { array_contains: [{ url }] } },
+          { documentFiles: { array_contains: [{ url }] } },
+        ],
+      },
+      select: { id: true },
+    });
+    if (!usedElsewhere) {
+      try {
+        // A link can be typed in by hand, so only a file in this material's own folders is deleted.
+        const parents = await getDriveFileParents(driveId, companyId);
+        const folders = materialDriveFolderIds(
+          readCompanyGoogleDriveFolderRegistry(material.company.printTemplates),
+          materialId,
+        );
+        if (parents?.some((parent) => folders.includes(parent))) {
+          await deleteFromDrive(driveId, companyId, { missingOk: true });
+        }
+      } catch (error) {
+        return errorResponse(explainGoogleDriveError(error), 500);
+      }
+    }
+  }
+
+  const removed = await prisma.$transaction(async (tx) => {
+    const current = await tx.material.findUniqueOrThrow({
+      where: { id: materialId },
+      select: { imageUrl: true, photoGallery: true, documentFiles: true },
+    });
+    const photos = withoutMaterialFile(current.photoGallery, url);
+    const documents = withoutMaterialFile(current.documentFiles, url);
+    if (current.imageUrl !== url && !photos && !documents) return false;
+    await tx.material.update({
+      where: { id: materialId },
+      data: {
+        ...(current.imageUrl === url ? { imageUrl: null } : {}),
+        ...(photos ? { photoGallery: photos as Prisma.InputJsonValue } : {}),
+        ...(documents ? { documentFiles: documents as Prisma.InputJsonValue } : {}),
+      },
+    });
+    return true;
+  });
+  if (removed) publishLiveUpdate({ companyId, channel: 'stock', entity: 'material', action: 'updated' });
+
+  return successResponse({ deleted: true });
 }

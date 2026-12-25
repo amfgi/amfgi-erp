@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { ChevronRight } from 'lucide-react';
@@ -22,7 +22,10 @@ function visibleCrumbs(crumbs: BreadcrumbCrumb[], narrow: boolean): VisibleCrumb
 export default function AppBreadcrumb() {
   const pathname = usePathname() || '/';
   const searchParams = useSearchParams();
-  const override = useBreadcrumbOverride();
+  const label = useBreadcrumbOverride();
+  // The page can set its name before this part has hydrated, and the first render must match the server's.
+  const hydrated = useSyncExternalStore(() => () => {}, () => true, () => false);
+  const override = hydrated ? label : null;
   const [narrow, setNarrow] = useState(false);
   const searchKey = searchParams?.toString() ?? '';
 

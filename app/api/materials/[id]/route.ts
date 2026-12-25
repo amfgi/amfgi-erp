@@ -18,15 +18,15 @@ import { z }                 from 'zod';
 
 const UpdateSchema = z.object({
   name:                z.string().min(1).max(100).optional(),
-  description:         z.string().max(500).optional(),
+  description:         z.string().max(500).nullable().optional(),
   unit:                z.string().min(1).max(20).optional(),
-  category:            z.string().min(1).max(100).optional(),
+  category:            z.string().min(1).max(100).nullable().optional(),
   categoryId:          z.string().min(1).max(100).optional(),
-  warehouse:           z.string().min(1).max(100).optional(),
+  warehouse:           z.string().min(1).max(100).nullable().optional(),
   warehouseId:         z.string().min(1).max(100).optional(),
   stockType:           z.string().min(1).max(50).optional(),
   allowNegativeConsumption: z.boolean().optional(),
-  externalItemName:    z.string().min(1).max(100).optional(),
+  externalItemName:    z.string().min(1).max(100).nullable().optional(),
   ids:                 z.string().max(2000).nullable().optional(),
   unitCost:            z.number().finite().min(0).optional(),
   salePrice:           z.number().finite().min(0).nullable().optional(),
@@ -38,7 +38,7 @@ const UpdateSchema = z.object({
   assemblyOverheadPercent: z.number().finite().min(0).optional(),
   assemblyUseDynamicCost: z.boolean().optional(),
   isActive: z.boolean().optional(),
-  imageUrl: z.string().url().optional(),
+  imageUrl: z.string().url().nullable().optional(),
   attachmentUrl: z.string().url().optional(),
   attachmentName: z.string().min(1).max(255).optional(),
   attachmentMimeType: z.string().min(1).max(150).optional(),
@@ -107,6 +107,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
         select: {
           warehouseId: true,
           currentStock: true,
+          warehouse: { select: { name: true } },
         },
       },
     },
@@ -129,7 +130,10 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     ...rest,
     ...ledger,
     materialUoms: serializeMaterialUoms(materialUoms as MaterialUomWithUnit[]),
-    materialWarehouseStocks,
+    materialWarehouseStocks: materialWarehouseStocks.map(({ warehouse, ...row }) => ({
+      ...row,
+      warehouseName: warehouse.name,
+    })),
   });
 }
 

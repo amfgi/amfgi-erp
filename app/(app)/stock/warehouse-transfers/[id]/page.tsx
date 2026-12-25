@@ -4,37 +4,23 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useSession } from 'next-auth/react';
-import { Download, Printer, Trash2 } from 'lucide-react';
+import { Download, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-import { LPO_PAGE_SELECTOR, waitForLpoPrintRoot } from '@/components/stock/LpoPdfHost';
-import { formatTransferQuantity, WarehouseTransferPdfHost } from '@/components/stock/WarehouseTransferSheet';
+import { useWarehouseTransferPdf } from '@/components/stock/useWarehouseTransferPdf';
+import WarehouseTransferFiles from '@/components/stock/WarehouseTransferFiles';
+import { formatTransferQuantity } from '@/components/stock/WarehouseTransferSheet';
 import Modal from '@/components/ui/Modal';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { canTransferWarehouse } from '@/lib/permissions/stockModuleAccess';
-import { openWarehouseTransferPrint } from '@/lib/print/openWarehouseTransferPrint';
-import { quotationPdfBlob } from '@/lib/sales/downloadQuotationPdf';
 import { cn } from '@/lib/utils';
 import { formatDate, formatDateTime } from '@/lib/utils/formatters';
 import { useDeleteWarehouseTransferMutation, useGetWarehouseTransferQuery } from '@/store/hooks';
 
-const PDF_ROOT_ID = 'warehouse-transfer-pdf-root';
-
 function errorText(error: unknown, fallback: string) {
   const message = (error as { data?: { error?: unknown } } | undefined)?.data?.error;
   return typeof message === 'string' ? message : fallback;
-}
-
-function saveFile(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = name;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 function Field({ label, value }: { label: string; value: string }) {
@@ -50,7 +36,7 @@ export default function WarehouseTransferPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const { data: session } = useSession();
-  const canDelete = canTransferWarehouse(
+  const canChange = canTransferWarehouse(
     (session?.user?.permissions ?? []) as string[],
     session?.user?.isSuperAdmin ?? false,
   );
@@ -58,20 +44,7 @@ export default function WarehouseTransferPage() {
   const { data: transfer, isLoading, error } = useGetWarehouseTransferQuery(id, { refetchOnMountOrArgChange: 30 });
   const [deleteTransfer, { isLoading: deleting }] = useDeleteWarehouseTransferMutation();
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [makingPdf, setMakingPdf] = useState(false);
-
-  const downloadPdf = async () => {
-    if (!transfer || makingPdf) return;
-    setMakingPdf(true);
-    try {
-      const root = await waitForLpoPrintRoot(PDF_ROOT_ID);
-      saveFile(await quotationPdfBlob(root, LPO_PAGE_SELECTOR), `${transfer.transferNumber}.pdf`);
-    } catch (pdfError) {
-      toast.error(pdfError instanceof Error ? pdfError.message : 'Could not download the PDF');
-    } finally {
-      setMakingPdf(false);
-    }
-  };
+  const { downloadPdf, downloadingId, pdfHost } = useWarehouseTransferPdf();
 
   const confirmAndDelete = async () => {
     if (!transfer) return;
@@ -120,19 +93,11 @@ export default function WarehouseTransferPage() {
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => openWarehouseTransferPrint(transfer.id, { onError: (message) => toast.error(message) })}
-          >
-            <Printer className="size-4" />
-            Print
-          </Button>
-          <Button type="button" size="sm" variant="outline" disabled={makingPdf} onClick={() => void downloadPdf()}>
+          <Button type="button" size="sm" disabled={downloadingId !== null} onClick={() => void downloadPdf(transfer.id)}>
             <Download className="size-4" />
-            {makingPdf ? 'Preparing…' : 'Download PDF'}
+            {downloadingId ? 'Preparing…' : 'Download PDF'}
           </Button>
-          {canDelete ? (
+          {canChange ? (
             <Button type="button" size="sm" variant="destructive" disabled={deleting} onClick={() => setConfirmDelete(true)}>
               <Trash2 className="size-4" />
               Delete
@@ -187,6 +152,8 @@ export default function WarehouseTransferPage() {
         </div>
       ) : null}
 
+      <WarehouseTransferFiles transferId={transfer.id} canEdit={canChange} />
+
       <Modal
         isOpen={confirmDelete}
         onClose={() => setConfirmDelete(false)}
@@ -208,7 +175,7 @@ export default function WarehouseTransferPage() {
           {transfer.sourceWarehouseName}. The number {transfer.transferNumber} is not used again.
         </p>
       </Modal>
-      <WarehouseTransferPdfHost transfer={makingPdf ? transfer : null} rootId={PDF_ROOT_ID} />
+      {pdfHost}
     </div>
   );
 }

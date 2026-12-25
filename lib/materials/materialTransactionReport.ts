@@ -32,6 +32,10 @@ export type MaterialTransactionReportRow = {
   value: number;
   href: string | null;
   notePreview: string | null;
+  /** Which way the stock went. Null when the entry it undid was deleted too, so nothing is left to count. */
+  direction: 'in' | 'out' | null;
+  /** What a reversal did to a receipt, such as "Receipt GR-1 cancelled". */
+  receiptNote: string | null;
 };
 
 export const MATERIAL_TRANSACTION_REPORT_TYPE_OPTIONS: Array<{
@@ -77,6 +81,7 @@ type ReportTransaction = {
   material: { unit: string; unitCost: unknown } | null;
   batchesUsed: Array<{
     batch: {
+      id?: string;
       receiptNumber: string | null;
       supplier: string | null;
       supplierRef: { name: string } | null;
@@ -124,6 +129,9 @@ function notePreview(notes: string | null | undefined) {
 
 function transactionValue(txn: ReportTransaction) {
   const quantity = Math.abs(decimalToNumberOrZero(txn.quantity));
+  // A minus adjustment saves its cost as a minus, which would otherwise count as no cost.
+  const adjusted = txn.type === 'ADJUSTMENT' ? Math.abs(decimalToNumberOrZero(txn.totalCost)) : 0;
+  if (adjusted > 0) return adjusted;
   return resolveTransactionNetLineCost(txn, quantity);
 }
 
@@ -257,6 +265,18 @@ function otherEntryKind(txn: ReportTransaction): {
   return { kind: 'reversal', kindLabel: 'Reversal' };
 }
 
+function entryDirection(txn: ReportTransaction, quantity: number): 'in' | 'out' | null {
+  if (txn.type === 'REVERSAL') return /^Reversal of (STOCK_OUT|RETURN)\b/.test(txn.notes ?? '') ? null : 'out';
+  const leaves = txn.type === 'STOCK_OUT' || txn.type === 'TRANSFER_OUT';
+  return leaves === (quantity < 0) ? 'in' : 'out';
+}
+
+function reversedReceiptNote(txn: ReportTransaction) {
+  if (txn.type !== 'REVERSAL') return null;
+  const match = txn.notes?.match(/^Receipt (cancellation|adjustment) for (.+?) - batch /);
+  return match ? `Receipt ${match[2]} ${match[1] === 'cancellation' ? 'cancelled' : 'adjusted'}` : null;
+}
+
 function stockOutGroupKey(txn: ReportTransaction) {
   if (txn.referenceType === 'sales_invoice' && txn.referenceId) return `invoice:${txn.referenceId}`;
   if (txn.deliveryNoteId) return `dn:${txn.deliveryNoteId}`;
@@ -271,8 +291,15 @@ export type PurchaseReceiptMeta = {
 
 export type PurchaseReceiptLookup = Map<string, PurchaseReceiptMeta>;
 
+/** What this material's lines on a receipt came to, from the stock batches. */
+export type PurchaseValueLookup = Map<string, { quantity: number; value: number }>;
+
 type MaterialTransactionReportOptions = {
   purchaseReceiptByNumber?: PurchaseReceiptLookup;
+  /** Receipts save no cost on the transaction, so without this a purchase is valued at today's unit cost. */
+  purchaseValueByReceipt?: PurchaseValueLookup;
+  /** Batches already listed as opening stock; their stock-in entry is left out. */
+  openingBatchIds?: ReadonlySet<string>;
 };
 
 export function parseReceiptNumberFromTransaction(
@@ -332,6 +359,8 @@ export function buildOpeningStockReportRows(
       value: decimalToNumberOrZero(batch.totalCost),
       href: `/stock/materials/${material.id}`,
       notePreview: notePreview(batch.notes),
+      direction: 'in' as const,
+      receiptNote: null,
     }))
     .sort((a, b) => b.sortDate.localeCompare(a.sortDate));
 }
@@ -451,6 +480,21 @@ export async function loadPurchaseReceiptLookup(
   return lookup;
 }
 
+export function buildPurchaseValueLookup(
+  batches: Array<{ receiptNumber: string | null; quantityReceived: unknown; totalCost: unknown }>,
+): PurchaseValueLookup {
+  const lookup: PurchaseValueLookup = new Map();
+  for (const batch of batches) {
+    if (!batch.receiptNumber) continue;
+    const current = lookup.get(batch.receiptNumber) ?? { quantity: 0, value: 0 };
+    lookup.set(batch.receiptNumber, {
+      quantity: current.quantity + decimalToNumberOrZero(batch.quantityReceived),
+      value: current.value + decimalToNumberOrZero(batch.totalCost),
+    });
+  }
+  return lookup;
+}
+
 function stockInGroupKey(txn: ReportTransaction) {
   const receiptNumber = parseReceiptNumberFromTransaction(txn);
   if (receiptNumber) return `receipt:${receiptNumber}`;
@@ -552,6 +596,8 @@ export function buildMaterialTransactionReportRows(
     }
 
     if (txn.type === 'STOCK_IN') {
+      const openingBatchIds = options?.openingBatchIds;
+      if (openingBatchIds && txn.batchesUsed.some((row) => row.batch?.id && openingBatchIds.has(row.batch.id))) continue;
       const { kind, kindLabel } = stockInKind(txn);
       const quantity = decimalToNumberOrZero(txn.quantity);
       upsertEntry(grouped, stockInGroupKey(txn), txn, {
@@ -575,6 +621,12 @@ export function buildMaterialTransactionReportRows(
     }, options);
   }
 
+  for (const [key, entry] of grouped) {
+    if (entry.kind !== 'purchase' || !key.startsWith('receipt:')) continue;
+    const received = options?.purchaseValueByReceipt?.get(key.slice('receipt:'.length));
+    if (received && Math.abs(received.quantity - entry.quantity) <= 0.0005) entry.value = received.value;
+  }
+
   return [...grouped.values()]
     .map((entry) => ({
       id: entry.id,
@@ -589,6 +641,8 @@ export function buildMaterialTransactionReportRows(
       value: entry.value,
       href: entry.href,
       notePreview: entry.notePreview,
+      direction: entryDirection(entry.anchorTxn, entry.quantity),
+      receiptNote: reversedReceiptNote(entry.anchorTxn),
     }))
     .sort((a, b) => b.sortDate.localeCompare(a.sortDate) || a.kindLabel.localeCompare(b.kindLabel));
 }
@@ -610,6 +664,8 @@ export function mapMaterialTransactionReportRow(txn: ReportTransaction): Materia
       value: transactionValue(txn),
       href: materialTransactionHref(txn),
       notePreview: notePreview(txn.notes),
+      direction: entryDirection(txn, decimalToNumberOrZero(txn.quantity)),
+      receiptNote: reversedReceiptNote(txn),
     }
   );
 }
@@ -664,6 +720,7 @@ export const materialTransactionReportSelect = {
     select: {
       batch: {
         select: {
+          id: true,
           receiptNumber: true,
           supplier: true,
           supplierRef: { select: { name: true } },

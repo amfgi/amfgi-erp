@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/shadcn/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/shadcn/tooltip';
 import { useDeleteLocalPurchaseOrderMutation, type LocalPurchaseOrderDetail } from '@/store/hooks';
 
-function IconButton({
+export function IconButton({
   label,
   onClick,
   children,

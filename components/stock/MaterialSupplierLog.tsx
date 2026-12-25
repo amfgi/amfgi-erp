@@ -64,8 +64,8 @@ export function MaterialSupplierLog({
   const selected = suppliers.find((supplier, index) => supplierKey(supplier, index) === openKey) ?? null;
 
   return (
-    <div className="mt-6 border-t border-border pt-6">
-      <h3 className="mb-3 text-sm font-medium text-foreground">Supplier&apos;s Log</h3>
+    <div>
+      <h2 className="mb-2 text-sm font-semibold text-foreground">Suppliers</h2>
 
       {isLoading ? (
         <p className="text-sm text-muted-foreground">Loading supplier receipts…</p>
@@ -74,8 +74,8 @@ export function MaterialSupplierLog({
       ) : suppliers.length === 0 ? (
         <p className="text-sm text-muted-foreground">No supplier receipts yet.</p>
       ) : (
-        <div className="space-y-3">
-          <div className="hidden px-3 text-xs text-muted-foreground sm:grid sm:grid-cols-[minmax(0,1.4fr)_8rem_8rem_11rem] sm:gap-3">
+        <div>
+          <div className="hidden pb-1 text-xs text-muted-foreground sm:grid sm:grid-cols-[minmax(0,1.4fr)_8rem_8rem_11rem] sm:gap-3">
             <span>Supplier</span>
             <span>Date</span>
             <span>Quantity</span>
@@ -86,7 +86,7 @@ export function MaterialSupplierLog({
               key={supplierKey(supplier, index)}
               type="button"
               onClick={() => setOpenKey(supplierKey(supplier, index))}
-              className="grid w-full gap-1 rounded-xl border border-border bg-muted/40 p-3 text-left transition-colors hover:bg-muted sm:grid-cols-[minmax(0,1.4fr)_8rem_8rem_11rem] sm:items-center sm:gap-3 dark:border-border dark:bg-muted/30"
+              className="grid w-full gap-1 border-t border-(--border-soft) py-2.5 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:grid-cols-[minmax(0,1.4fr)_8rem_8rem_11rem] sm:items-center sm:gap-3"
             >
               <span className="text-sm font-medium text-foreground">{supplier.supplierName}</span>
               <span className="text-xs text-muted-foreground sm:text-sm">{formatSupplyDate(supplier.lastSuppliedAt)}</span>

@@ -116,15 +116,20 @@ export function WarehouseTransferSheet({ transfer }: { transfer: WarehouseTransf
       );
     }
     return (
-      <div className="grid grid-cols-2 items-end gap-16 px-[4mm] pt-4 text-[10pt]">
-        <div className="text-center">
-          <div className="flex min-h-[12mm] items-end justify-center pb-0.5">{transfer.createdByName}</div>
-          <div className="border-t border-black pt-0.5">Prepared By</div>
-        </div>
-        <div className="text-center">
-          <div className="h-[12mm]" />
-          <div className="border-t border-black pt-0.5">Received By</div>
-        </div>
+      <div className="grid grid-cols-3 gap-x-8 px-[4mm] pt-4 text-center text-[10pt]">
+        <div className="flex min-h-[14mm] items-end justify-center pb-0.5">{transfer.createdByName}</div>
+        <div />
+        <div />
+        <div className="border-t border-black pt-0.5">Prepared By</div>
+        {[
+          ['Dispatched By', transfer.sourceWarehouseName],
+          ['Received By', transfer.destinationWarehouseName],
+        ].map(([label, warehouse]) => (
+          <div key={label} className="border-t border-black pt-0.5">
+            <div>{label}</div>
+            <div className="wrap-break-word font-bold">{warehouse}</div>
+          </div>
+        ))}
       </div>
     );
   }

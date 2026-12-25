@@ -4,7 +4,11 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useDeferredValue, useEffect, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { Download, Eye } from 'lucide-react';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
+import { IconButton } from '@/components/stock/LpoRowActions';
+import { useWarehouseTransferPdf } from '@/components/stock/useWarehouseTransferPdf';
+import { TooltipProvider } from '@/components/ui/shadcn/tooltip';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
@@ -41,6 +45,7 @@ export default function WarehouseTransfersPage() {
   const canView = isSA || perms.includes('stock.warehouse_transfer.view');
   const canTransfer = canTransferWarehouse(perms, isSA);
   const router = useRouter();
+  const { downloadPdf, downloadingId, pdfHost } = useWarehouseTransferPdf();
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_LIST_PAGE_SIZE);
@@ -145,8 +150,23 @@ export default function WarehouseTransfersPage() {
       key: 'notes',
       header: 'Notes',
       render: (row) => (
-        <div className="max-w-[240px] truncate text-sm text-muted-foreground" title={row.notes ?? undefined}>
+        <div className="max-w-[120px] 2xl:max-w-[240px] truncate text-sm text-muted-foreground" title={row.notes ?? undefined}>
           {row.notes || '—'}
+        </div>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      className: 'sticky right-0 bg-white dark:bg-slate-900',
+      render: (row) => (
+        <div className="flex">
+          <IconButton label="View" onClick={() => router.push(`/stock/warehouse-transfers/${row.id}`)}>
+            <Eye className="size-4" />
+          </IconButton>
+          <IconButton label="Download PDF" disabled={downloadingId !== null} onClick={() => void downloadPdf(row.id)}>
+            <Download className={cn('size-4', downloadingId === row.id && 'animate-pulse')} />
+          </IconButton>
         </div>
       ),
     },
@@ -251,24 +271,27 @@ export default function WarehouseTransfersPage() {
           </Button>
         ) : null}
 
-        <DataTable
-          columns={columns}
-          data={transfers}
-          loading={transfersAwaiting}
-          onRowClick={(row) => router.push(`/stock/warehouse-transfers/${row.id}`)}
-          emptyText="No warehouse transfers found."
-          serverPagination={{
-            page,
-            pageSize,
-            total: totalTransfers,
-            pageSizeOptions: WAREHOUSE_TRANSFER_PAGE_SIZE_OPTIONS,
-            onPageChange: setPage,
-            onPageSizeChange: (size) => {
-              setPageSize(size);
-              setPage(1);
-            },
-          }}
-        />
+        <TooltipProvider delayDuration={300}>
+          <DataTable
+            columns={columns}
+            data={transfers}
+            loading={transfersAwaiting}
+            onRowClick={(row) => router.push(`/stock/warehouse-transfers/${row.id}`)}
+            emptyText="No warehouse transfers found."
+            serverPagination={{
+              page,
+              pageSize,
+              total: totalTransfers,
+              pageSizeOptions: WAREHOUSE_TRANSFER_PAGE_SIZE_OPTIONS,
+              onPageChange: setPage,
+              onPageSizeChange: (size) => {
+                setPageSize(size);
+                setPage(1);
+              },
+            }}
+          />
+        </TooltipProvider>
+        {pdfHost}
       </section>
     </div>
   );

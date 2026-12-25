@@ -42,9 +42,3 @@ export function buildDispatchNotePrintUrl(
   if (options?.embed) sp.set('embed', '1');
   return `/print/dispatch-note?${sp.toString()}`;
 }
-
-export function buildWarehouseTransferPrintUrl(transferId: string, options?: { embed?: boolean }): string {
-  const sp = new URLSearchParams({ id: transferId });
-  if (options?.embed) sp.set('embed', '1');
-  return `/print/warehouse-transfer?${sp.toString()}`;
-}

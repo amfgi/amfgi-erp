@@ -54,6 +54,7 @@ model Company {
   customerFiles            CustomerFile[]
   transactions             Transaction[]
   warehouseTransfers       WarehouseTransfer[]
+  warehouseTransferFiles   WarehouseTransferFile[]
   units                    Unit[]
   materialUoms             MaterialUom[]
   activeForUsers           User[]                      @relation("UserActiveCompany")
@@ -792,11 +793,31 @@ model WarehouseTransfer {
   sourceWarehouse          Warehouse?    @relation("WarehouseTransferSource", fields: [sourceWarehouseId], references: [id], onDelete: SetNull)
   destinationWarehouse     Warehouse?    @relation("WarehouseTransferDestination", fields: [destinationWarehouseId], references: [id], onDelete: SetNull)
   transactions             Transaction[]
+  files                    WarehouseTransferFile[]
 
   @@unique([companyId, number])
   @@index([companyId, date])
   @@index([sourceWarehouseId])
   @@index([destinationWarehouseId])
+}
+
+/// Signed copies of a warehouse transfer, kept in Google Drive.
+model WarehouseTransferFile {
+  id          String   @id @default(cuid())
+  companyId   String
+  transferId  String
+  fileName    String
+  extension   String
+  mimeType    String
+  sizeBytes   Int
+  mediaUrl    String
+  driveFileId String
+  createdAt   DateTime @default(now())
+
+  company  Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  transfer WarehouseTransfer @relation(fields: [transferId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, transferId, createdAt])
 }
 
 /// One printed delivery note; dispatch STOCK_OUT or subcontract transfer lines share `deliveryNoteId`.

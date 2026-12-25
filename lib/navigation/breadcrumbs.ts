@@ -25,6 +25,7 @@ const ROUTES: RouteDef[] = [
   { pattern: '/stock/materials/dispatch-history', label: 'Dispatch history', parent: '/stock/materials' },
   { pattern: '/stock/materials/new', label: 'New', parent: '/stock/materials' },
   { pattern: '/stock/materials/:id', label: 'Material', parent: '/stock/materials' },
+  { pattern: '/stock/materials/:id/edit', label: 'Material', parent: '/stock/materials' },
   { pattern: '/stock/master-data', label: 'Master data', parent: '/stock' },
   { pattern: '/stock/local-purchase-orders', label: 'Local purchase order', parent: '/stock' },
   { pattern: '/stock/local-purchase-orders/form', label: 'New', parent: '/stock/local-purchase-orders' },

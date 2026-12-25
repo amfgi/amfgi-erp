@@ -36,6 +36,8 @@ export interface MaterialUomDto {
 export interface MaterialWarehouseStockDto {
   warehouseId: string;
   currentStock: number;
+  /** Only on a single material. */
+  warehouseName?: string;
 }
 
 export interface Material {
@@ -127,6 +129,13 @@ export interface MaterialLedgerChoice {
   label: string;
   systemKey: string | null;
 }
+
+type ClearableMaterialField = 'description' | 'category' | 'warehouse' | 'externalItemName' | 'imageUrl';
+
+/** null clears the field; leaving it out keeps what is saved. */
+export type MaterialUpdateInput = Partial<Omit<Material, ClearableMaterialField>> & {
+  [Field in ClearableMaterialField]?: string | null;
+};
 
 interface CrossCompanyMaterial {
   id: string;
@@ -227,7 +236,7 @@ export const materialsApi = appApi.injectEndpoints({
       invalidatesTags: [{ type: 'Material', id: 'LIST' }],
     }),
 
-    updateMaterial: builder.mutation<Material, { id: string; data: Partial<Material> }>({
+    updateMaterial: builder.mutation<Material, { id: string; data: MaterialUpdateInput }>({
       query: ({ id, data }) => ({
         url: `/materials/${id}`,
         method: 'PUT',
@@ -236,6 +245,20 @@ export const materialsApi = appApi.injectEndpoints({
       transformResponse: (r: { data: Material }) => normalizeMaterial(r.data),
       invalidatesTags: (result, error, { id }) => [
         { type: 'Material', id },
+        { type: 'Material', id: 'LIST' },
+        { type: 'PriceLog', id },
+      ],
+    }),
+
+    deleteMaterialFile: builder.mutation<{ deleted: boolean }, { materialId: string; url: string }>({
+      query: (body) => ({
+        url: '/upload/material-asset',
+        method: 'DELETE',
+        body,
+      }),
+      transformResponse: (r: { data: { deleted: boolean } }) => r.data,
+      invalidatesTags: (result, error, { materialId }) => [
+        { type: 'Material', id: materialId },
         { type: 'Material', id: 'LIST' },
       ],
     }),
@@ -430,6 +453,8 @@ export const materialsApi = appApi.injectEndpoints({
           value: number;
           href: string | null;
           notePreview: string | null;
+          direction: 'in' | 'out' | null;
+          receiptNote: string | null;
         }>;
       },
       { materialId: string; from?: string; to?: string }
@@ -465,6 +490,8 @@ export const materialsApi = appApi.injectEndpoints({
             value: number;
             href: string | null;
             notePreview: string | null;
+            direction: 'in' | 'out' | null;
+            receiptNote: string | null;
           }>;
         };
       }) => r.data,
@@ -485,6 +512,7 @@ export const {
   useLazyGetMaterialByIdQuery,
   useCreateMaterialMutation,
   useUpdateMaterialMutation,
+  useDeleteMaterialFileMutation,
   useDeleteMaterialMutation,
   useDeactivateMaterialMutation,
   useGetCrossCompanyMaterialsQuery,
@@ -494,6 +522,8 @@ export const {
   useCreateMaterialUomMutation,
   useDeleteMaterialUomMutation,
   useGetMaterialAssemblyQuery,
+  useLazyGetMaterialAssemblyQuery,
   useUpsertMaterialAssemblyMutation,
+  useGetMaterialTransactionReportQuery,
   useLazyGetMaterialTransactionReportQuery,
 } = materialsApi;

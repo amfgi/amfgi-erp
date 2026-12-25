@@ -673,6 +673,7 @@ export const {
   useGetWarehouseTransferLedgerQuery,
   useGetWarehouseTransferLedgerPageQuery,
   useGetWarehouseTransferQuery,
+  useLazyGetWarehouseTransferQuery,
   useDeleteWarehouseTransferMutation,
   useGetDispatchEntryQuery,
   useGetDispatchEntryRevisionsQuery,

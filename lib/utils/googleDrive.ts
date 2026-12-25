@@ -406,6 +406,18 @@ function driveFileIsGone(error: unknown): boolean {
   return message.toLowerCase().includes('file not found');
 }
 
+/** The folders a file is in, or null when the file is gone. */
+export async function getDriveFileParents(driveId: string, companyId: string): Promise<string[] | null> {
+  try {
+    const drive = await getDriveClientForCompany(companyId);
+    const res = await drive.files.get({ fileId: driveId, fields: 'id, parents', supportsAllDrives: true });
+    return res.data.parents ?? [];
+  } catch (error) {
+    if (driveFileIsGone(error)) return null;
+    throw new Error(explainGoogleDriveError(error));
+  }
+}
+
 export async function deleteFromDrive(
   driveId: string,
   companyId: string,

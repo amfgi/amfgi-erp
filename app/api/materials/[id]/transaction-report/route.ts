@@ -4,6 +4,8 @@ import {
   buildMaterialTransactionReportQuery,
   buildMaterialTransactionReportRows,
   buildOpeningStockReportRows,
+  buildPurchaseValueLookup,
+  isOpeningStockBatch,
   loadOpeningStockBatches,
   loadPurchaseReceiptLookup,
   mergeMaterialTransactionReportRows,
@@ -44,11 +46,19 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
     });
 
-    const [purchaseReceiptByNumber, openingStockBatches] = await Promise.all([
+    const [purchaseReceiptByNumber, openingStockBatches, receivedBatches] = await Promise.all([
       loadPurchaseReceiptLookup(prisma, companyId, transactions),
       loadOpeningStockBatches(prisma, companyId, id, dateFilter),
+      prisma.stockBatch.findMany({
+        where: { companyId, materialId: id, receiptNumber: { not: null } },
+        select: { receiptNumber: true, quantityReceived: true, totalCost: true },
+      }),
     ]);
-    const transactionRows = buildMaterialTransactionReportRows(transactions, { purchaseReceiptByNumber });
+    const transactionRows = buildMaterialTransactionReportRows(transactions, {
+      purchaseReceiptByNumber,
+      purchaseValueByReceipt: buildPurchaseValueLookup(receivedBatches),
+      openingBatchIds: new Set(openingStockBatches.filter(isOpeningStockBatch).map((batch) => batch.id)),
+    });
     const openingStockRows = buildOpeningStockReportRows(openingStockBatches, material);
     const rows = mergeMaterialTransactionReportRows(transactionRows, openingStockRows);
 

@@ -295,11 +295,11 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
               },
               {
                 title: 'Material detail (/stock/materials/[id])',
-                body: 'Tabs: Details (edit core fields), Files (attachments), UOM (alternate units with conversion factors), History (audit log and manual price log entries).',
+                body: 'Shows stock, value and prices, with tabs: Overview, Stock movement, Suppliers & price, Files and Change log. Edit opens a separate page for the fields, packing units and accounts.',
               },
               {
                 title: 'Assembly components',
-                body: 'On detail, define bill-of-material style components if this item is built from other materials (used in costing context).',
+                body: 'On Edit, define bill-of-material style components if this item is built from other materials (used in costing context).',
               },
               {
                 title: 'Quick dispatch',
@@ -611,11 +611,11 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
               },
               {
                 title: 'Ledger',
-                body: 'One row per transfer. Search by number, material, warehouse or notes, and filter by warehouse and date. Click a row to open it.',
+                body: 'One row per transfer. Search by number, material, warehouse or notes, and filter by warehouse and date. Click a row or View to open it, or download its PDF from the list.',
               },
               {
-                title: 'Print or PDF',
-                body: 'The details page prints the transfer on the company letterhead or downloads it as a PDF. Prices are not shown.',
+                title: 'PDF',
+                body: 'The details page downloads the transfer as a PDF on the company letterhead. Prices are not shown. It has a signature line for Dispatched By (from warehouse) and Received By (to warehouse). Upload the signed copy under Signed documents, one or more files.',
               },
               {
                 title: 'Delete',

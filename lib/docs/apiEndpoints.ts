@@ -156,6 +156,8 @@ export const API_DOC_SECTIONS: ApiDocSection[] = [
       { methods: 'POST', path: '/api/transactions/warehouse-transfer', auth: 'session_cookie', summary: 'Move materials between warehouses of the active company; gives the transfer a WT number. Date cannot be later than today.' },
       { methods: 'GET', path: '/api/transactions/warehouse-transfers', auth: 'session_cookie', summary: 'Warehouse transfers, one row each. Filters: search, sourceWarehouseId, destinationWarehouseId, from, to.' },
       { methods: 'GET, DELETE', path: '/api/transactions/warehouse-transfers/[id]', auth: 'session_cookie', summary: 'One warehouse transfer; DELETE returns the stock to the source, unless some of it has been used.' },
+      { methods: 'GET, POST', path: '/api/transactions/warehouse-transfers/[id]/files', auth: 'session_cookie', summary: 'Signed documents of a warehouse transfer; POST uploads one or more files to Google Drive.' },
+      { methods: 'GET, DELETE', path: '/api/transactions/warehouse-transfers/[id]/files/[fileId]', auth: 'session_cookie', summary: 'Download or remove one signed document.' },
       { methods: 'GET', path: '/api/transactions/dispatch-entry', auth: 'session_cookie', summary: 'Dispatch entry lookup / listing.' },
     ],
   },
