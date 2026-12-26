@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils';
 import { formatDate } from '@/lib/utils/formatters';
 
 import { DateField } from '@/components/ui/DateField';
+import { ListTable } from '@/components/ui/ListTable';
 type LeaveTypeOption = { id: string; name: string; code: string; isActive?: boolean };
 
 type LeaveRow = {
@@ -267,7 +268,7 @@ export default function MeLeavePage() {
             </p>
           ) : null}
 
-          <div className="overflow-x-auto rounded-lg border border-border/70">
+          <ListTable className="rounded-lg border border-border/70">
             <table className="min-w-full text-sm">
               <thead className="bg-muted/40 text-left text-[11px] uppercase tracking-wide text-muted-foreground">
                 <tr>
@@ -305,7 +306,7 @@ export default function MeLeavePage() {
                 )}
               </tbody>
             </table>
-          </div>
+          </ListTable>
         </div>
       ) : null}
 

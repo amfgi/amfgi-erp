@@ -570,7 +570,7 @@ model Material {
   currentStock             Decimal                  @default(0) @db.Decimal(18, 3)
   reorderLevel             Decimal?                 @db.Decimal(18, 3)
   unitCost                 Decimal?                 @db.Decimal(18, 4)
-  /// Selling price per base unit, before VAT. Fills the unit price on proformas and invoices.
+  /// Selling price per selling unit, before VAT. Fills the unit price on proformas and invoices.
   salePrice                Decimal?                 @db.Decimal(18, 2)
   netWeight                Decimal?                 @db.Decimal(18, 3)
   grossWeight              Decimal?                 @db.Decimal(18, 3)
@@ -583,6 +583,10 @@ model Material {
   cogsAccountId            String?
   /// The asset account this material's stock sits in. Empty means Inventory.
   inventoryAccountId       String?
+  /// The packing unit an LPO starts with. Empty means the base unit.
+  buyingUomId              String?
+  /// The packing unit it is sold in, which salePrice is for. Empty means the base unit.
+  sellingUomId             String?
   createdAt                DateTime                 @default(now())
   updatedAt                DateTime                 @updatedAt
   company                  Company                  @relation(fields: [companyId], references: [id], onDelete: Cascade)
@@ -593,6 +597,8 @@ model Material {
   stockBatches             StockBatch[]
   transactions             Transaction[]
   materialUoms             MaterialUom[]
+  buyingUom                MaterialUom?             @relation("MaterialBuyingUom", fields: [buyingUomId], references: [id], onDelete: SetNull)
+  sellingUom               MaterialUom?             @relation("MaterialSellingUom", fields: [sellingUomId], references: [id], onDelete: SetNull)
   materialWarehouseStocks  MaterialWarehouseStock[]
   warehouseRef             Warehouse?               @relation(fields: [companyId, warehouseId], references: [companyId, id], onDelete: Restrict)
   assemblyComponents       MaterialAssemblyComponent[] @relation("AssemblyMaterial")
@@ -613,6 +619,8 @@ model Material {
   @@index([incomeAccountId])
   @@index([cogsAccountId])
   @@index([inventoryAccountId])
+  @@index([buyingUomId])
+  @@index([sellingUomId])
 }
 
 model MaterialAssemblyComponent {
@@ -649,6 +657,8 @@ model MaterialUom {
   unit           Unit          @relation(fields: [unitId], references: [id], onDelete: Restrict)
   parent         MaterialUom?  @relation("MaterialUomParent", fields: [parentUomId], references: [id], onDelete: Restrict)
   children       MaterialUom[] @relation("MaterialUomParent")
+  buyingFor      Material[]    @relation("MaterialBuyingUom")
+  sellingFor     Material[]    @relation("MaterialSellingUom")
   localPurchaseOrderLines LocalPurchaseOrderLine[]
 
   @@unique([materialId, unitId])
@@ -663,7 +673,8 @@ model StockBatch {
   batchNumber       String
   quantityReceived  Decimal            @db.Decimal(18, 3)
   quantityAvailable Decimal            @db.Decimal(18, 3)
-  unitCost          Decimal            @db.Decimal(18, 4)
+  /// Per base unit. Kept long enough that quantity x unitCost gives back totalCost.
+  unitCost          Decimal            @db.Decimal(24, 10)
   totalCost         Decimal            @db.Decimal(18, 4)
   supplier          String?
   supplierId        String?
@@ -760,7 +771,7 @@ model TransactionBatch {
   batchId           String
   batchNumber       String
   quantityFromBatch Decimal     @db.Decimal(18, 3)
-  unitCost          Decimal     @db.Decimal(18, 4)
+  unitCost          Decimal     @db.Decimal(24, 10)
   costAmount        Decimal     @db.Decimal(18, 4)
   batch             StockBatch  @relation(fields: [batchId], references: [id])
   transaction       Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)

@@ -1,24 +1,25 @@
 ﻿'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { Eye } from 'lucide-react';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
 
-import HrCompanySearchSelect, { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Badge } from '@/components/ui/shadcn/badge';
 import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
 import Modal from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/skeleton/TableSkeleton';
-import { resolveDefaultHrCompanyId, writeHrPreferredCompanyId } from '@/lib/hr/hrCompanyPreference';
 import { formatWeekdayDate } from '@/lib/utils/formatters';
 import { cn } from '@/lib/utils';
 import { useGetHrSchedulesForMonthQuery } from '@/store/api/endpoints/hr';
 
 import { DateField } from '@/components/ui/DateField';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 async function readApiEnvelope<T>(res: Response) {
   const text = await res.text();
   if (!text) return null;
@@ -50,27 +51,21 @@ function workDateFromSearchParams(searchParams: URLSearchParams | null) {
 
 function buildScheduleSearchParams(input: {
   month: string;
-  companyId: string;
   workDate?: string;
 }): URLSearchParams {
   const params = new URLSearchParams();
   if (input.month.trim()) params.set('month', input.month.trim());
-  if (input.companyId.trim()) params.set('companyId', input.companyId.trim());
   if (input.workDate?.trim()) params.set('workDate', input.workDate.trim());
   return params;
 }
 
-function scheduleDayHref(workDateYmd: string, companyId: string) {
-  const params = new URLSearchParams();
-  if (companyId.trim()) params.set('companyId', companyId.trim());
-  const query = params.toString();
-  return query ? `/hr/schedule/${workDateYmd}?${query}` : `/hr/schedule/${workDateYmd}`;
+function scheduleDayHref(workDateYmd: string) {
+  return `/hr/schedule/${workDateYmd}`;
 }
 
-function scheduleListHref(input: { month?: string; companyId: string; workDate?: string }) {
+function scheduleListHref(input: { month?: string; workDate?: string }) {
   const params = buildScheduleSearchParams({
     month: input.month ?? '',
-    companyId: input.companyId,
     workDate: input.workDate,
   });
   const query = params.toString();
@@ -114,11 +109,9 @@ export default function HrScheduleListPage() {
   const searchParams = useSearchParams();
   const linkedWorkDate = workDateFromSearchParams(searchParams);
   const linkedMonth = monthFromSearchParams(searchParams);
-  const linkedCompanyId = searchParams.get('companyId')?.trim() ?? '';
   const { data: session, status } = useSession();
-  const { options: companyOptions } = useHrAccessibleCompanies();
   const [month, setMonth] = useState(() => linkedMonth || linkedWorkDate.slice(0, 7) || currentMonthYmd());
-  const [companyId, setCompanyId] = useState(linkedCompanyId);
+  const companyId = session?.user?.activeCompanyId ?? '';
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [createDate, setCreateDate] = useState(todayYmd());
   const [creating, setCreating] = useState(false);
@@ -134,34 +127,12 @@ export default function HrScheduleListPage() {
   }, [linkedMonth, linkedWorkDate]);
 
   useEffect(() => {
-    if (linkedCompanyId) setCompanyId(linkedCompanyId);
-  }, [linkedCompanyId]);
-
-  useEffect(() => {
-    if (companyOptions.length === 0) return;
-    setCompanyId((current) => {
-      if (current && companyOptions.some((option) => option.id === current)) return current;
-      return resolveDefaultHrCompanyId(
-        companyOptions.map((option) => option.id),
-        session?.user?.activeCompanyId,
-      );
-    });
-  }, [companyOptions, session?.user?.activeCompanyId]);
-
-  useEffect(() => {
     if (linkedWorkDate) setCreateDate(linkedWorkDate);
   }, [linkedWorkDate]);
 
-  const setCompanyFilter = useCallback((nextCompanyId: string) => {
-    setCompanyId(nextCompanyId);
-    writeHrPreferredCompanyId(nextCompanyId || null);
-  }, []);
-
   useEffect(() => {
-    if (companyOptions.length > 0 && !companyId) return;
     const params = buildScheduleSearchParams({
       month,
-      companyId,
       workDate: linkedWorkDate || undefined,
     });
     const next = params.toString();
@@ -171,7 +142,7 @@ export default function HrScheduleListPage() {
     if (next !== current) {
       router.replace(href, { scroll: false });
     }
-  }, [month, companyId, linkedWorkDate, router, searchParams, companyOptions.length]);
+  }, [month, linkedWorkDate, router, searchParams]);
 
   const {
     data: schedulesData,
@@ -204,7 +175,7 @@ export default function HrScheduleListPage() {
   const createSchedule = async () => {
     const ymd = createDate.trim();
     if (!companyId) {
-      toast.error('Select a company');
+      toast.error('Choose a company in the sidebar');
       return;
     }
     if (!ymd) {
@@ -228,7 +199,7 @@ export default function HrScheduleListPage() {
     const createdMonth = ymd.slice(0, 7);
     if (createdMonth !== month) setMonth(createdMonth);
     await refetch();
-    router.push(scheduleListHref({ month: createdMonth, companyId, workDate: ymd }));
+    router.push(scheduleListHref({ month: createdMonth, workDate: ymd }));
   };
 
   if (status !== 'loading' && !canView) {
@@ -269,7 +240,7 @@ export default function HrScheduleListPage() {
         </Alert>
       ) : null}
 
-      <section className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
+      <section className="overflow-clip rounded-lg border border-border bg-card shadow-sm">
         <div className="flex flex-col gap-4 border-b border-border px-5 py-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0 space-y-1">
             <h2 className="text-lg font-semibold text-foreground">Schedule register</h2>
@@ -279,13 +250,6 @@ export default function HrScheduleListPage() {
             </p>
           </div>
           <div className="flex shrink-0 flex-col gap-3 sm:flex-row sm:items-end">
-            <HrCompanySearchSelect
-              value={companyId}
-              onChange={setCompanyFilter}
-              required
-              label="Company"
-              className="min-w-56"
-            />
             <div className="flex shrink-0 flex-col gap-1.5 sm:items-end">
               <label htmlFor="schedule-list-month" className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                 Month
@@ -302,8 +266,8 @@ export default function HrScheduleListPage() {
         </div>
 
         {schedulesAwaiting ? (
-          <div className="overflow-x-auto">
-            <table className="min-w-[980px] w-full text-left text-sm">
+          <ListTable>
+            <table className="w-full text-left text-sm">
               <thead className="border-b border-border bg-muted/50">
                 <tr>
                   {['Date', 'Workflow', 'Teams', 'Absences', 'Attendance'].map((h) => (
@@ -314,24 +278,25 @@ export default function HrScheduleListPage() {
                       {h}
                     </th>
                   ))}
+                  <RowActionsHead />
                 </tr>
               </thead>
               <tbody>
-                <TableSkeleton rows={6} columns={5} />
+                <TableSkeleton rows={6} columns={6} />
               </tbody>
             </table>
-          </div>
+          </ListTable>
         ) : !companyId ? (
           <div className="px-6 py-12 text-center text-sm text-muted-foreground">
-            Select a company to load schedules.
+            Choose a company in the sidebar to load schedules.
           </div>
         ) : schedules.length === 0 ? (
           <div className="px-6 py-12 text-center text-sm text-muted-foreground">
             No schedules for {formatMonthLabel(month)}.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="min-w-[980px] w-full text-left text-sm">
+          <ListTable>
+            <table className="w-full text-left text-sm">
               <thead className="border-b border-border bg-muted/50">
                 <tr>
                   <th className="px-5 py-3 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Date</th>
@@ -339,6 +304,7 @@ export default function HrScheduleListPage() {
                   <th className="px-5 py-3 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Teams</th>
                   <th className="px-5 py-3 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Absences</th>
                   <th className="px-5 py-3 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Attendance</th>
+                  <RowActionsHead />
                 </tr>
               </thead>
               <tbody className="divide-y divide-border text-muted-foreground">
@@ -358,9 +324,8 @@ export default function HrScheduleListPage() {
                   return (
                     <tr
                       key={row.id}
-                      data-nav-href={scheduleDayHref(workDateYmd, companyId)}
-                      onDoubleClick={() => router.push(scheduleDayHref(workDateYmd, companyId))}
-                      title="Double-click to open"
+                      data-nav-href={scheduleDayHref(workDateYmd)}
+                      {...openOnDoubleClick(() => router.push(scheduleDayHref(workDateYmd)))}
                       className={cn(
                         'cursor-pointer select-none transition-colors hover:bg-muted/40',
                         isLinkedRow && 'bg-muted/25',
@@ -392,12 +357,15 @@ export default function HrScheduleListPage() {
                           {attendanceReady ? 'Rows available' : 'Not generated yet'}
                         </p>
                       </td>
+                      <RowActionsCell
+                        actions={[{ label: 'View', icon: Eye, href: scheduleDayHref(workDateYmd) }]}
+                      />
                     </tr>
                   );
                 })}
               </tbody>
             </table>
-          </div>
+          </ListTable>
         )}
       </section>
 
@@ -419,12 +387,6 @@ export default function HrScheduleListPage() {
         }
       >
         <div className="space-y-4">
-          <HrCompanySearchSelect
-            value={companyId}
-            onChange={setCompanyFilter}
-            required
-            label="Company"
-          />
           <div className="space-y-2">
             <label htmlFor="schedule-create-date" className="text-sm font-medium text-foreground">
               Work date

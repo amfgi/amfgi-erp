@@ -6,7 +6,7 @@ import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
 
 import { useBreadcrumbLabel } from '@/components/layout/BreadcrumbLabel';
-import MaterialPackingUnits from '@/components/materials/MaterialPackingUnits';
+import MaterialPackingUnits, { NewMaterialPackingUnits } from '@/components/materials/MaterialPackingUnits';
 import { materialCard, materialHeading, materialInput, materialLink } from '@/components/materials/materialStyles';
 import Modal from '@/components/ui/Modal';
 import SearchSelect from '@/components/ui/SearchSelect';
@@ -22,7 +22,8 @@ import {
   materialFormState,
   type MaterialFormState,
 } from '@/lib/materials/materialForm';
-import { extractApiErrorMessage, formatAmount, formatUnitPrice } from '@/lib/materials/materialProfile';
+import { extractApiErrorMessage, formatAmount, formatQuantity, formatUnitPrice } from '@/lib/materials/materialProfile';
+import { newMaterialUoms, packingUnitsProblem, priceAfterUnitChange, type NewPackingUnit } from '@/lib/materials/materialUnits';
 import { P } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import {
@@ -32,6 +33,7 @@ import {
   useCreateUnitMutation,
   useCreateWarehouseMutation,
   useGetCategoriesQuery,
+  useGetMaterialByIdQuery,
   useGetMaterialLedgerChoicesQuery,
   useGetMaterialsQuery,
   useGetStockValuationQuery,
@@ -59,6 +61,7 @@ const STOCK_TYPES = [
   'Other',
 ];
 
+const BASE_UNIT = 'base';
 const EMPTY_OPTIONS: Array<{ id: string; name: string }> = [];
 
 type AssemblyRow = { key: number; componentMaterialId: string; quantity: string };
@@ -166,6 +169,8 @@ function MaterialForm({ material, initialRows }: { material: Material | null; in
   const [quickAdd, setQuickAdd] = useState<QuickAddKind | null>(null);
   const [quickName, setQuickName] = useState('');
   const [quickLocation, setQuickLocation] = useState('');
+  const [packingUnits, setPackingUnits] = useState<NewPackingUnit[]>([]);
+  const [packingSaved, setPackingSaved] = useState(false);
   const createdId = useRef<string | null>(null);
 
   const { data: units = EMPTY_OPTIONS } = useGetUnitsQuery(undefined, { refetchOnMountOrArgChange: 30 });
@@ -208,6 +213,24 @@ function MaterialForm({ material, initialRows }: { material: Material | null; in
   const current = withDefaults(form);
   const before = withDefaults(saved);
 
+  const unitLabel = form.unit || 'base unit';
+  const { data: latest } = useGetMaterialByIdQuery(material?.id ?? '', { skip: !material });
+  const uoms = material ? (latest ?? material).materialUoms ?? [] : newMaterialUoms(units, form.unit, packingUnits);
+  const packing = uoms.filter((row) => !row.isBase);
+  const unitName = (unitId: string) => packing.find((row) => row.unitId === unitId)?.unitName ?? form.unit;
+
+  const setSellingUnit = (unitId: string) =>
+    setForm((state) => ({
+      ...state,
+      sellingUnitId: unitId,
+      // The saved sale price is for one selling unit, so it is worked out again for the new one.
+      salePrice: latest ? priceAfterUnitChange(latest, state.salePrice, unitName(unitId) === form.unit ? latest.unit : unitName(unitId)) : state.salePrice,
+    }));
+  const packingUnitRemoved = (unitId: string) => {
+    if (form.buyingUnitId === unitId) set('buyingUnitId', '');
+    if (form.sellingUnitId === unitId) setSellingUnit('');
+  };
+
   const accountLabel = (id: string) =>
     [...(choices?.income ?? []), ...(choices?.cost ?? []), ...(choices?.inventory ?? [])].find((row) => row.id === id)?.label ?? 'Account';
 
@@ -221,7 +244,7 @@ function MaterialForm({ material, initialRows }: { material: Material | null; in
   const dynamicCost = assembly && form.assemblyUseDynamicCost;
 
   const rowsText = (list: AssemblyRow[]) => JSON.stringify(list.map((row) => [row.componentMaterialId, row.quantity]));
-  const dirty = JSON.stringify(current) !== JSON.stringify(before) || (assembly && rowsText(rows) !== rowsText(initialRows));
+  const dirty = JSON.stringify(current) !== JSON.stringify(before) || (assembly && rowsText(rows) !== rowsText(initialRows)) || packingUnits.length > 0;
 
   useEffect(() => {
     if (!dirty && !saving) return;
@@ -234,7 +257,9 @@ function MaterialForm({ material, initialRows }: { material: Material | null; in
     material && before.inventoryAccountId && current.inventoryAccountId !== before.inventoryAccountId ? material.stockValue ?? 0 : 0;
 
   const save = async (stockMoveConfirmed = false) => {
-    const problem = materialFormError(current, material ? before : null);
+    const problem =
+      materialFormError(current, material ? before : null) ??
+      packingUnitsProblem(units.find((entry) => entry.name === form.unit)?.id, packingUnits);
     if (problem) {
       toast.error(problem);
       return;
@@ -253,9 +278,10 @@ function MaterialForm({ material, initialRows }: { material: Material | null; in
       if (id) {
         await updateMaterial({ id, data: materialFormPayload(current, calculatedCost) }).unwrap();
       } else {
-        id = (await createMaterial(materialCreatePayload(current, calculatedCost)).unwrap()).id;
+        id = (await createMaterial(materialCreatePayload(current, calculatedCost, packingUnits)).unwrap()).id;
         // If a later step fails, saving again updates this material instead of adding it twice.
         createdId.current = id;
+        setPackingSaved(true);
       }
       if (assembly) {
         await upsertAssembly({
@@ -267,7 +293,7 @@ function MaterialForm({ material, initialRows }: { material: Material | null; in
             .map((row) => ({ componentMaterialId: row.componentMaterialId, quantity: Number(row.quantity) })),
         }).unwrap();
       }
-      const changes = materialFormChanges(material ? before : null, current, accountLabel);
+      const changes = materialFormChanges(material ? before : null, current, accountLabel, unitName);
       if (Object.keys(changes).length > 0) {
         await createMaterialLog({ materialId: id, action: material ? 'updated' : 'created', changes }).unwrap();
       }
@@ -334,12 +360,29 @@ function MaterialForm({ material, initialRows }: { material: Material | null; in
       inputProps={{ 'aria-label': label, className: materialInput }}
     />
   );
+  /** The base unit and the packing units. An empty value is the base unit. */
+  const unitSelect = (label: string, value: string, onChange: (unitId: string) => void) => (
+    <SearchSelect
+      items={[{ id: BASE_UNIT, label: unitLabel }, ...packing.map((row) => ({ id: row.unitId, label: row.unitName }))]}
+      value={value || BASE_UNIT}
+      onChange={(id) => onChange(id === BASE_UNIT ? '' : id)}
+      placeholder="Select"
+      openOnFocus
+      minCharactersToSearch={0}
+      dropdownInPortal
+      inputProps={{ 'aria-label': label, className: materialInput }}
+    />
+  );
   const newButton = (kind: QuickAddKind) => (
     <button type="button" className={cn(materialLink, 'text-xs')} onClick={() => openQuickAdd(kind)}>New</button>
   );
 
+  const buyingUom = packing.find((row) => row.unitId === form.buyingUnitId);
+  const buyingCostHint =
+    buyingUom && Number(form.unitCost) > 0
+      ? `One ${buyingUom.unitName} (${formatQuantity(buyingUom.factorToBase)} ${unitLabel}) costs ${formatUnitPrice(Number(form.unitCost) * buyingUom.factorToBase, currencyCode)}.`
+      : undefined;
   const backHref = material ? `${MATERIALS_URL}/${material.id}` : MATERIALS_URL;
-  const unitLabel = form.unit || 'base unit';
 
   return (
     <div className="flex w-full min-w-0 flex-col gap-4 pb-8">
@@ -403,21 +446,37 @@ function MaterialForm({ material, initialRows }: { material: Material | null; in
               Allow dispatch below zero stock
             </label>
             {material ? (
-              <MaterialPackingUnits materialId={material.id} savedUnit={material.unit} units={units} />
+              <MaterialPackingUnits materialId={material.id} savedUnit={material.unit} units={units} onRemoved={packingUnitRemoved} />
             ) : (
-              <p className="text-xs text-muted-foreground sm:col-span-2 xl:col-span-3">Packing units, photos and documents can be added once the material is created.</p>
+              <NewMaterialPackingUnits
+                baseUnit={form.unit}
+                units={units}
+                value={packingUnits}
+                onChange={setPackingUnits}
+                onRemoved={packingUnitRemoved}
+                disabled={packingSaved}
+              />
+            )}
+            <Field label="Buying unit" hint="LPOs and goods receipts start with this unit.">
+              {unitSelect('Buying unit', form.buyingUnitId, (unitId) => set('buyingUnitId', unitId))}
+            </Field>
+            <Field label="Selling unit" hint="Proformas and invoices start with this unit.">
+              {unitSelect('Selling unit', form.sellingUnitId, setSellingUnit)}
+            </Field>
+            {material ? null : (
+              <p className="text-xs text-muted-foreground sm:col-span-2 xl:col-span-3">Photos and documents can be added once the material is created.</p>
             )}
           </Section>
 
-          <Section title="Price" hint={`${currencyCode} per ${unitLabel}`}>
+          <Section title="Price" hint={`In ${currencyCode}`}>
             {dynamicCost ? (
-              <Field label="Unit cost" hint="Worked out from the components below.">
+              <Field label={`Unit cost per ${unitLabel}`} hint="Worked out from the components below.">
                 <p className="flex h-9 items-center text-sm font-medium tabular-nums">{formatUnitPrice(calculatedCost, currencyCode)}</p>
               </Field>
             ) : (
-              <Field label="Unit cost">{numberInput('unitCost', 'Unit cost')}</Field>
+              <Field label={`Unit cost per ${unitLabel}`} hint={buyingCostHint}>{numberInput('unitCost', 'Unit cost')}</Field>
             )}
-            <Field label="Sale price, before VAT" hint="Fills the unit price on proformas and invoices.">{numberInput('salePrice', 'Sale price')}</Field>
+            <Field label={`Sale price per ${unitName(form.sellingUnitId) || 'base unit'}, before VAT`} hint="Fills the unit price on proformas and invoices.">{numberInput('salePrice', 'Sale price')}</Field>
           </Section>
 
           {assembly ? (

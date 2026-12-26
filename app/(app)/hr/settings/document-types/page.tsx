@@ -1,21 +1,23 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-import HrCompanySearchSelect, { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
 import { Button } from '@/components/ui/shadcn/button';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
 import Modal from '@/components/ui/Modal';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 import {
   canHrDocumentTypeCreate,
   canHrDocumentTypeDelete,
   canHrDocumentTypeEdit,
   canHrDocumentTypeView,
 } from '@/lib/hr/documentTypePermissions';
-import { resolveDefaultHrCompanyId, writeHrPreferredCompanyId } from '@/lib/hr/hrCompanyPreference';
+import { cn } from '@/lib/utils';
 import { type HrDocumentType, useGetHrDocumentTypesQuery } from '@/store/api/endpoints/hr';
 
 const labelClass = 'text-[11px] font-medium uppercase tracking-wide text-muted-foreground';
@@ -33,34 +35,17 @@ export default function HrDocumentTypesPage() {
   const canEdit = session?.user ? canHrDocumentTypeEdit(session.user) : false;
   const canDelete = session?.user ? canHrDocumentTypeDelete(session.user) : false;
   const canMutate = canCreate || canEdit || canDelete;
-  const { options: companyOptions } = useHrAccessibleCompanies();
-  const [companyId, setCompanyId] = useState('');
+  const companyId = session?.user?.activeCompanyId ?? '';
   const { data: list = [], isLoading: loading, refetch } = useGetHrDocumentTypesQuery(
     companyId ? { companyId } : undefined,
     { skip: !canView || !companyId },
   );
 
-  useEffect(() => {
-    if (companyOptions.length === 0) return;
-    setCompanyId((current) => {
-      if (current && companyOptions.some((option) => option.id === current)) return current;
-      return resolveDefaultHrCompanyId(
-        companyOptions.map((option) => option.id),
-        session?.user?.activeCompanyId,
-      );
-    });
-  }, [companyOptions, session?.user?.activeCompanyId]);
-
-  const handleCompanyChange = (nextCompanyId: string) => {
-    setCompanyId(nextCompanyId);
-    writeHrPreferredCompanyId(nextCompanyId || null);
-  };
-
   const createType = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!canCreate || saving) return;
     if (!companyId) {
-      toast.error('Select a company');
+      toast.error('Choose a company in the sidebar');
       return;
     }
     setSaving(true);
@@ -254,9 +239,6 @@ export default function HrDocumentTypesPage() {
           <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">HR document catalog for your company.</p>
         </div>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <div className="w-full max-w-xs">
-            <HrCompanySearchSelect value={companyId} onChange={handleCompanyChange} required label="Company" />
-          </div>
           {canCreate ? (
             <Button type="button" size="sm" onClick={() => setShowCreate(true)} disabled={!companyId}>
               New type
@@ -298,8 +280,8 @@ export default function HrDocumentTypesPage() {
       ) : null}
 
       <div className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] border-collapse text-left text-sm">
+        <ListTable>
+          <table className="w-full border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-border bg-muted/50 text-xs font-medium uppercase tracking-wide text-muted-foreground">
                 <th className="px-4 py-3">Name</th>
@@ -307,7 +289,7 @@ export default function HrDocumentTypesPage() {
                 <th className="px-4 py-3">Rules</th>
                 <th className="px-4 py-3">Order</th>
                 <th className="px-4 py-3">Status</th>
-                {canMutate ? <th className="w-36 px-4 py-3">Actions</th> : null}
+                {canMutate ? <RowActionsHead /> : null}
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -319,7 +301,11 @@ export default function HrDocumentTypesPage() {
                 </tr>
               ) : (
                 list.map((r) => (
-                  <tr key={r.id} className="transition-colors hover:bg-muted/30">
+                  <tr
+                    key={r.id}
+                    className={cn('transition-colors hover:bg-muted/30', canEdit && 'cursor-pointer')}
+                    {...(canEdit ? openOnDoubleClick(() => setEditing(r)) : undefined)}
+                  >
                     <td className="px-4 py-3 font-medium text-foreground">{r.name}</td>
                     <td className="px-4 py-3 font-mono text-xs text-muted-foreground">{r.slug}</td>
                     <td className="px-4 py-3 text-xs text-muted-foreground">
@@ -330,33 +316,19 @@ export default function HrDocumentTypesPage() {
                     <td className="px-4 py-3 text-xs tabular-nums text-muted-foreground">{r.sortOrder}</td>
                     <td className="px-4 py-3 text-xs text-muted-foreground">{r.isActive ? 'active' : 'inactive'}</td>
                     {canMutate ? (
-                      <td className="px-4 py-3">
-                        <div className="flex flex-wrap gap-2">
-                          {canEdit ? (
-                            <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => setEditing(r)}>
-                              Edit
-                            </Button>
-                          ) : null}
-                          {canDelete ? (
-                            <Button
-                              type="button"
-                              variant="link"
-                              size="sm"
-                              className="h-auto p-0 text-destructive"
-                              onClick={() => void removeType(r.id)}
-                            >
-                              Delete
-                            </Button>
-                          ) : null}
-                        </div>
-                      </td>
+                      <RowActionsCell
+                        actions={[
+                          canEdit && { label: 'Edit', icon: Pencil, onClick: () => setEditing(r) },
+                          canDelete && { label: 'Delete', icon: Trash2, tone: 'danger', onClick: () => void removeType(r.id) },
+                        ]}
+                      />
                     ) : null}
                   </tr>
                 ))
               )}
             </tbody>
           </table>
-        </div>
+        </ListTable>
       </div>
     </div>
   );

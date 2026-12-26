@@ -1,15 +1,16 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useMemo } from 'react';
 import { useSession } from 'next-auth/react';
+import { Pencil, Trash2 } from 'lucide-react';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Badge } from '@/components/ui/shadcn/badge';
-import { Button, buttonVariants } from '@/components/ui/shadcn/button';
+import { buttonVariants } from '@/components/ui/shadcn/button';
 import {
-  Table,
   TableBody,
   TableCaption,
   TableCell,
@@ -18,6 +19,8 @@ import {
   TableRow,
 } from '@/components/ui/shadcn/table';
 import Spinner from '@/components/ui/Spinner';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 import { cn } from '@/lib/utils';
 import { useDeleteFormulaLibraryMutation, useGetFormulaLibrariesQuery } from '@/store/hooks';
 
@@ -49,6 +52,7 @@ function countRules(formulaConfig: unknown): FormulaRuleCounts {
 }
 
 export default function StockFormulaLibraryPage() {
+  const router = useRouter();
   const { data: session, status } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
@@ -187,7 +191,7 @@ export default function StockFormulaLibraryPage() {
           No formulas yet.
         </div>
       ) : (
-        <section className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
+        <section className="overflow-clip rounded-lg border border-border bg-card shadow-sm">
           <div className="flex flex-col gap-1 border-b border-border px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-sm font-semibold text-foreground">Saved formulas</h2>
@@ -197,63 +201,66 @@ export default function StockFormulaLibraryPage() {
               </p>
             </div>
           </div>
-          <Table>
-            <TableCaption>Formula templates sorted by fabrication scope and name.</TableCaption>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Formula</TableHead>
-                <TableHead>Fabrication scope</TableHead>
-                <TableHead>Description</TableHead>
-                <TableHead className="text-right">Areas</TableHead>
-                <TableHead className="text-right">Materials</TableHead>
-                <TableHead className="text-right">Labor</TableHead>
-                {canManage ? <TableHead className="text-right">Actions</TableHead> : null}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {tableRows.map((formula) => {
-                const counts = countRules(formula.formulaConfig);
-                return (
-                  <TableRow key={formula.id}>
-                    <TableCell className="min-w-56">
-                      <div className="font-medium text-foreground">{formula.name}</div>
-                      <div className="mt-1 font-mono text-xs text-muted-foreground">{formula.slug}</div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline">{formula.fabricationType || 'Unassigned'}</Badge>
-                    </TableCell>
-                    <TableCell className="max-w-md text-muted-foreground">
-                      <span className="line-clamp-2">{formula.description || 'No description yet.'}</span>
-                    </TableCell>
-                    <TableCell className="text-right font-mono tabular-nums">{counts.areas}</TableCell>
-                    <TableCell className="text-right font-mono tabular-nums">{counts.materials}</TableCell>
-                    <TableCell className="text-right font-mono tabular-nums">{counts.labor}</TableCell>
-                    {canManage ? (
-                      <TableCell className="text-right">
-                        <div className="flex justify-end gap-2">
-                          <Link
-                            href={`/stock/job-budget/formulas/${formula.id}/edit`}
-                            className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }))}
-                          >
-                            Edit
-                          </Link>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            disabled={deleting}
-                            onClick={() => remove(formula.id, formula.name)}
-                          >
-                            Delete
-                          </Button>
-                        </div>
+          <ListTable>
+            <table className="w-full caption-bottom text-sm">
+              <TableCaption>Formula templates sorted by fabrication scope and name.</TableCaption>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Formula</TableHead>
+                  <TableHead>Fabrication scope</TableHead>
+                  <TableHead>Description</TableHead>
+                  <TableHead className="text-right">Areas</TableHead>
+                  <TableHead className="text-right">Materials</TableHead>
+                  <TableHead className="text-right">Labor</TableHead>
+                  {canManage ? <RowActionsHead /> : null}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {tableRows.map((formula) => {
+                  const counts = countRules(formula.formulaConfig);
+                  return (
+                    <TableRow
+                      key={formula.id}
+                      className={canManage ? 'cursor-pointer' : undefined}
+                      {...(
+                        canManage
+                          ? openOnDoubleClick(() => router.push(`/stock/job-budget/formulas/${formula.id}/edit`))
+                          : undefined
+                      )}
+                    >
+                      <TableCell>
+                        <div className="font-medium text-foreground">{formula.name}</div>
+                        <div className="mt-1 font-mono text-xs text-muted-foreground">{formula.slug}</div>
                       </TableCell>
-                    ) : null}
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+                      <TableCell>
+                        <Badge variant="outline">{formula.fabricationType || 'Unassigned'}</Badge>
+                      </TableCell>
+                      <TableCell className="max-w-md text-muted-foreground">
+                        <span className="line-clamp-2">{formula.description || 'No description yet.'}</span>
+                      </TableCell>
+                      <TableCell className="text-right font-mono tabular-nums">{counts.areas}</TableCell>
+                      <TableCell className="text-right font-mono tabular-nums">{counts.materials}</TableCell>
+                      <TableCell className="text-right font-mono tabular-nums">{counts.labor}</TableCell>
+                      {canManage ? (
+                        <RowActionsCell
+                          actions={[
+                            { label: 'Edit', icon: Pencil, href: `/stock/job-budget/formulas/${formula.id}/edit` },
+                            {
+                              label: 'Delete',
+                              icon: Trash2,
+                              tone: 'danger',
+                              disabled: deleting,
+                              onClick: () => remove(formula.id, formula.name),
+                            },
+                          ]}
+                        />
+                      ) : null}
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </table>
+          </ListTable>
         </section>
       )}
     </div>

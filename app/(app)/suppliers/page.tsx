@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useDeferredValue, useEffect, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { Eye } from 'lucide-react';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
 import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
@@ -15,8 +16,10 @@ import { Input } from '@/components/ui/shadcn/input';
 import { Select } from '@/components/ui/shadcn/select';
 import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
 import { TableSkeleton } from '@/components/ui/skeleton/TableSkeleton';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
 import SupplierDeleteModal from '@/components/suppliers/SupplierDeleteModal';
 import SupplierImportModal from '@/components/suppliers/SupplierImportModal';
+import { ListTable } from '@/components/ui/ListTable';
 import { rememberSuppliersDirectoryUrl } from '@/lib/suppliers/suppliersDirectoryUrl';
 import { useSingleFlight } from '@/hooks/useSingleFlight';
 import { cn } from '@/lib/utils';
@@ -325,8 +328,8 @@ export default function SuppliersPage() {
           <AlertDescription>Failed to load suppliers. Please try again.</AlertDescription>
         </Alert>
       ) : suppliersAwaiting ? (
-        <section className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
-          <div className="overflow-x-auto">
+        <section className="overflow-clip rounded-lg border border-border bg-card shadow-sm">
+          <ListTable>
             <table className="min-w-full text-left text-sm">
               <thead className="bg-muted/50">
                 <tr>
@@ -338,13 +341,14 @@ export default function SuppliersPage() {
                       {header}
                     </th>
                   ))}
+                  <RowActionsHead />
                 </tr>
               </thead>
               <tbody>
-                <TableSkeleton rows={6} columns={6} />
+                <TableSkeleton rows={6} columns={tableHeaders.length + 1} />
               </tbody>
             </table>
-          </div>
+          </ListTable>
         </section>
       ) : totalSuppliers === 0 ? (
         <section className="rounded-lg border border-border bg-card p-10 text-center shadow-sm">
@@ -368,8 +372,8 @@ export default function SuppliersPage() {
           ) : null}
         </section>
       ) : (
-        <section className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
-          <div className="overflow-x-auto">
+        <section className="overflow-clip rounded-lg border border-border bg-card shadow-sm">
+          <ListTable>
             <table className="min-w-full text-left text-sm">
               <thead className="bg-muted/50">
                 <tr>
@@ -381,6 +385,7 @@ export default function SuppliersPage() {
                       {header}
                     </th>
                   ))}
+                  <RowActionsHead />
                 </tr>
               </thead>
               <tbody>
@@ -389,7 +394,7 @@ export default function SuppliersPage() {
                     key={supplier.id}
                     className="cursor-pointer border-t border-border align-top transition-colors hover:bg-muted/40"
                     data-nav-href={`/suppliers/${supplier.id}`}
-                    onDoubleClick={() => openSupplierDetails(supplier.id)}
+                    {...openOnDoubleClick(() => openSupplierDetails(supplier.id))}
                     onContextMenu={(event) => openSupplierContextMenu(supplier, event)}
                   >
                     <td className="px-4 py-4">
@@ -456,11 +461,12 @@ export default function SuppliersPage() {
                         <p className="text-xs text-muted-foreground">{supplier.address || 'No address'}</p>
                       </div>
                     </td>
+                    <RowActionsCell actions={[{ label: 'View', icon: Eye, href: `/suppliers/${supplier.id}` }]} />
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+          </ListTable>
           <DirectoryListPagination
             page={safePage}
             pageSize={pageSize}

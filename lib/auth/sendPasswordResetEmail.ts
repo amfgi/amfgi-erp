@@ -1,11 +1,9 @@
+import { resolveAuthUrl } from '@/lib/auth/authEnv';
 import { prisma } from '@/lib/db/prisma';
 import { sendMail } from '@/lib/mail/sendMail';
 
 function appBaseUrl(): string {
-  const base =
-    process.env.NEXTAUTH_URL?.trim() ||
-    process.env.APP_URL?.trim() ||
-    process.env.VERCEL_URL?.trim();
+  const base = resolveAuthUrl() || process.env.APP_URL?.trim();
   if (!base) return 'http://localhost:3000';
   if (base.startsWith('http')) return base.replace(/\/$/, '');
   return `https://${base.replace(/\/$/, '')}`;

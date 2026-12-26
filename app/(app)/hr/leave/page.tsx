@@ -2,11 +2,10 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { Check, CheckCheck, Pencil, Trash2, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-import HrCompanySearchSelect, { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
 import HrPageChrome from '@/components/hr/HrPageChrome';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Badge } from '@/components/ui/shadcn/badge';
@@ -15,12 +14,13 @@ import { Input } from '@/components/ui/shadcn/input';
 import Modal from '@/components/ui/Modal';
 import SearchSelect from '@/components/ui/SearchSelect';
 import { deductFromBalanceFromRules, parseLeaveTypeRules } from '@/lib/hr/leaveTypeRules';
-import { resolveDefaultHrCompanyId, writeHrPreferredCompanyId } from '@/lib/hr/hrCompanyPreference';
 import { cn } from '@/lib/utils';
 import { formatDate } from '@/lib/utils/formatters';
 import { readApiJson } from '@/lib/utils/readApiResponse';
 
 import { DateField } from '@/components/ui/DateField';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead, type RowActionList } from '@/components/ui/RowActions';
+import { ListTable, TuckedCells } from '@/components/ui/ListTable';
 type LeaveRow = {
   id: string;
   leaveType: string;
@@ -119,18 +119,35 @@ function monthBounds(month: string): { from: string; to: string } | null {
   const mm = String(monthIndex).padStart(2, '0');
   return { from: `${year}-${mm}-01`, to: `${year}-${mm}-${String(lastDay).padStart(2, '0')}` };
 }
+function returnDate(row: LeaveRow) {
+  return row.returnDate ? String(row.returnDate).slice(0, 10) : <span className="text-muted-foreground">—</span>;
+}
+
+function extraDays(row: LeaveRow) {
+  return row.extraDays == null ? <span className="text-muted-foreground">—</span> : row.extraDays;
+}
+
+function balanceLeft(row: LeaveRow) {
+  return row.balance && rowDeductsBalance(row) ? (
+    <span className={row.balance.remainingDays < row.dayCount && row.status === 'PENDING' ? 'text-amber-700 dark:text-amber-300' : ''}>
+      {row.balance.remainingDays}
+      <span className="block text-xs text-muted-foreground">
+        of {row.balance.entitlementDays + row.balance.adjustedDays} yr
+      </span>
+    </span>
+  ) : (
+    <span className="text-muted-foreground">—</span>
+  );
+}
+
 function rowDeductsBalance(row: LeaveRow): boolean {
   if (row.leaveTypeRef) return leaveTypeDeductsBalance(row.leaveTypeRef as LeaveTypeOption);
   return row.leaveType === 'ANNUAL' || row.leaveType === 'ONE_DAY';
 }
 
 export default function HrLeavePage() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const linkedCompanyId = searchParams.get('companyId')?.trim() ?? '';
   const { data: session } = useSession();
-  const { options: companyOptions } = useHrAccessibleCompanies();
-  const [companyId, setCompanyId] = useState(linkedCompanyId);
+  const companyId = session?.user?.activeCompanyId ?? '';
   const perms = (session?.user?.permissions ?? []) as string[];
   const canApprove = session?.user?.isSuperAdmin || perms.includes('hr.leave.approve');
   const canEdit = session?.user?.isSuperAdmin || perms.includes('hr.leave.edit');
@@ -183,39 +200,6 @@ export default function HrLeavePage() {
   const [editOverrideBalance, setEditOverrideBalance] = useState(false);
   const [editSaving, setEditSaving] = useState(false);
   const [editBalance, setEditBalance] = useState<LeaveRow['balance'] | null>(null);
-
-  const setCompanyFilter = useCallback((nextCompanyId: string) => {
-    setCompanyId(nextCompanyId);
-    writeHrPreferredCompanyId(nextCompanyId || null);
-  }, []);
-
-  useEffect(() => {
-    if (linkedCompanyId) setCompanyId(linkedCompanyId);
-  }, [linkedCompanyId]);
-
-  useEffect(() => {
-    if (companyOptions.length === 0) return;
-    setCompanyId((current) => {
-      if (current && companyOptions.some((option) => option.id === current)) return current;
-      return resolveDefaultHrCompanyId(
-        companyOptions.map((option) => option.id),
-        session?.user?.activeCompanyId,
-      );
-    });
-  }, [companyOptions, session?.user?.activeCompanyId]);
-
-  useEffect(() => {
-    if (companyOptions.length > 0 && !companyId) return;
-    const params = new URLSearchParams();
-    if (companyId.trim()) params.set('companyId', companyId.trim());
-    const next = params.toString();
-    const current =
-      typeof window !== 'undefined' ? new URLSearchParams(window.location.search).toString() : searchParams.toString();
-    const href = next ? `/hr/leave?${next}` : '/hr/leave';
-    if (next !== current) {
-      router.replace(href, { scroll: false });
-    }
-  }, [companyId, companyOptions.length, router, searchParams]);
 
   useEffect(() => {
     setFilterLeaveTypeId('');
@@ -394,7 +378,7 @@ export default function HrLeavePage() {
   const submitRecord = async () => {
     if (!canApprove) return;
     if (!companyId) {
-      toast.error('Select a company');
+      toast.error('Choose a company in the sidebar');
       return;
     }
     if (!recordEmployeeId || !recordLeaveTypeId || !recordStart) {
@@ -441,7 +425,7 @@ export default function HrLeavePage() {
   const submitEdit = async () => {
     if (!editModal || !canEdit) return;
     if (!companyId) {
-      toast.error('Select a company');
+      toast.error('Choose a company in the sidebar');
       return;
     }
     if (!editLeaveTypeId || !editStart) {
@@ -505,6 +489,39 @@ export default function HrLeavePage() {
     void loadData();
   };
 
+  const canEditRow = (row: LeaveRow) => canEdit && (row.status === 'PENDING' || row.status === 'APPROVED');
+
+  const openReview = (review: NonNullable<typeof reviewModal>) => {
+    setReviewNote('');
+    setSalaryDeductionDays('');
+    setReviewModal(review);
+  };
+
+  const rowActions = (row: LeaveRow): RowActionList => {
+    const canReview = canApprove && row.status === 'PENDING';
+    return [
+      canReview && {
+        label: 'Approve',
+        icon: Check,
+        tone: 'success',
+        onClick: () => openReview({ row, action: 'approve' }),
+      },
+      canReview && {
+        label: 'Override',
+        icon: CheckCheck,
+        onClick: () => openReview({ row, action: 'approve', allowOverride: true }),
+      },
+      canReview && { label: 'Reject', icon: X, tone: 'danger', onClick: () => openReview({ row, action: 'reject' }) },
+      canEditRow(row) && { label: 'Edit', icon: Pencil, onClick: () => openEditModal(row) },
+      canDelete && (row.status === 'PENDING' || row.status === 'APPROVED') && {
+        label: 'Delete',
+        icon: Trash2,
+        tone: 'danger',
+        onClick: () => void deleteRequest(row),
+      },
+    ];
+  };
+
   const deleteRequest = async (row: LeaveRow) => {
     if (!canDelete) return;
     if (
@@ -546,7 +563,7 @@ export default function HrLeavePage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Link href={companyId ? `/hr/leave/balances?companyId=${encodeURIComponent(companyId)}` : '/hr/leave/balances'}>
+          <Link href="/hr/leave/balances">
             <Button variant="outline">Leave balances</Button>
           </Link>
           {canApprove ? (
@@ -580,10 +597,6 @@ export default function HrLeavePage() {
           </AlertDescription>
         </Alert>
       ) : null}
-
-      <div className="mb-5 max-w-xs">
-        <HrCompanySearchSelect value={companyId} onChange={setCompanyFilter} required label="Company" />
-      </div>
 
       {stats ? (
         <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -725,24 +738,28 @@ export default function HrLeavePage() {
             ) : null}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[1120px] text-sm">
+          <ListTable>
+            <table className="w-full text-sm">
               <thead>
                 <tr className="border-b bg-muted/40 text-left text-xs uppercase tracking-wide text-muted-foreground">
                   <th className="px-4 py-3 font-medium">Employee</th>
                   <th className="px-4 py-3 font-medium">Leave type</th>
                   <th className="px-4 py-3 font-medium">Dates</th>
-                  <th className="px-4 py-3 font-medium">Return</th>
-                  <th className="px-4 py-3 font-medium">Extra days</th>
+                  <th className="list-tuck-wide px-4 py-3 font-medium">Return</th>
+                  <th className="list-tuck-wide px-4 py-3 font-medium">Extra days</th>
                   <th className="px-4 py-3 font-medium">Days</th>
-                  <th className="px-4 py-3 font-medium">Balance left</th>
+                  <th className="list-tuck-wide px-4 py-3 font-medium">Balance left</th>
                   <th className="px-4 py-3 font-medium">Status</th>
-                  <th className="px-4 py-3 font-medium">Actions</th>
+                  <RowActionsHead />
                 </tr>
               </thead>
               <tbody>
                 {visibleRequests.map((row) => (
-                  <tr key={row.id} className="border-b align-top last:border-b-0">
+                  <tr
+                    key={row.id}
+                    className={cn('border-b align-top last:border-b-0', canEditRow(row) && 'cursor-pointer hover:bg-muted/40')}
+                    {...(canEditRow(row) ? openOnDoubleClick(() => openEditModal(row)) : undefined)}
+                  >
                     <td className="px-4 py-3">
                       <p className="font-medium">{employeeName(row.employee)}</p>
                       <p className="text-xs text-muted-foreground">{row.employee.employeeCode}</p>
@@ -753,95 +770,36 @@ export default function HrLeavePage() {
                           {row.reviewedBy?.name ? ` · ${row.reviewedBy.name}` : ''}
                         </p>
                       ) : null}
+                      <TuckedCells
+                        wide
+                        items={[
+                          { label: 'Return', value: returnDate(row) },
+                          { label: 'Extra days', value: extraDays(row) },
+                          { label: 'Balance left', value: balanceLeft(row) },
+                        ]}
+                      />
                     </td>
                     <td className="px-4 py-3">{leaveTypeLabel(row)}</td>
                     <td className="px-4 py-3 tabular-nums">{formatDateRange(row.startDate, row.endDate)}</td>
-                    <td className="px-4 py-3 tabular-nums">
-                      {row.returnDate ? String(row.returnDate).slice(0, 10) : <span className="text-muted-foreground">—</span>}
+                    <td className="list-tuck-wide px-4 py-3 tabular-nums">
+                      {returnDate(row)}
                     </td>
-                    <td className="px-4 py-3 tabular-nums">
-                      {row.extraDays == null ? <span className="text-muted-foreground">—</span> : row.extraDays}
+                    <td className="list-tuck-wide px-4 py-3 tabular-nums">
+                      {extraDays(row)}
                     </td>
                     <td className="px-4 py-3 tabular-nums">{row.dayCount}</td>
-                    <td className="px-4 py-3 tabular-nums">
-                      {row.balance && rowDeductsBalance(row) ? (
-                        <span className={row.balance.remainingDays < row.dayCount && row.status === 'PENDING' ? 'text-amber-700 dark:text-amber-300' : ''}>
-                          {row.balance.remainingDays}
-                          <span className="block text-xs text-muted-foreground">
-                            of {row.balance.entitlementDays + row.balance.adjustedDays} yr
-                          </span>
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      )}
+                    <td className="list-tuck-wide px-4 py-3 tabular-nums">
+                      {balanceLeft(row)}
                     </td>
                     <td className="px-4 py-3">
                       <Badge className={cn('font-medium', statusBadgeClass(row.status))}>{row.status}</Badge>
                     </td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-col items-start gap-1.5">
-                        {row.status === 'PENDING' && canApprove ? (
-                          <div className="flex flex-wrap gap-1.5">
-                            <Button
-                              size="sm"
-                              onClick={() => {
-                                setReviewNote('');
-                                setSalaryDeductionDays('');
-                                setReviewModal({ row, action: 'approve' });
-                              }}
-                            >
-                              Approve
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => {
-                                setReviewNote('');
-                                setSalaryDeductionDays('');
-                                setReviewModal({ row, action: 'approve', allowOverride: true });
-                              }}
-                            >
-                              Override
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="destructive"
-                              onClick={() => {
-                                setReviewNote('');
-                                setSalaryDeductionDays('');
-                                setReviewModal({ row, action: 'reject' });
-                              }}
-                            >
-                              Reject
-                            </Button>
-                          </div>
-                        ) : null}
-                        {(row.status === 'PENDING' || row.status === 'APPROVED') && (canEdit || canDelete) ? (
-                          <div className="flex flex-wrap gap-1.5">
-                            {canEdit ? (
-                              <Button size="sm" variant="outline" onClick={() => openEditModal(row)}>
-                                Edit
-                              </Button>
-                            ) : null}
-                            {canDelete ? (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="h-8 px-2 text-destructive hover:text-destructive"
-                                onClick={() => void deleteRequest(row)}
-                              >
-                                Delete
-                              </Button>
-                            ) : null}
-                          </div>
-                        ) : null}
-                      </div>
-                    </td>
+                    <RowActionsCell actions={rowActions(row)} />
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+          </ListTable>
         )}
       </div>
 

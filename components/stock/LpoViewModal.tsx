@@ -10,6 +10,7 @@ import { LpoDeleteConfirm } from '@/components/stock/LpoRowActions';
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/shadcn/tooltip';
+import { ListTable } from '@/components/ui/ListTable';
 import { downloadQuotationPdf } from '@/lib/sales/downloadQuotationPdf';
 import {
   useDeleteLocalPurchaseOrderMutation,
@@ -125,7 +126,7 @@ export default function LpoViewModal({
                 <Pencil className="size-4" />
               </IconButton>
             ) : null}
-            {order?.editable ? (
+            {order && !order.hasReceipt ? (
               <IconButton
                 label="Delete"
                 disabled={removeState.isLoading}
@@ -161,8 +162,8 @@ export default function LpoViewModal({
               <Field label="Expected" value={order.expectedDate?.slice(0, 10) || 'Not set'} />
               <Field label="Status" value={status} />
             </div>
-            <div className="overflow-x-auto rounded-lg border border-border">
-              <table className="w-full min-w-[760px] text-sm">
+            <ListTable className="rounded-lg border border-border">
+              <table className="w-full text-sm">
                 <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
                   <tr>
                     <th className="px-3 py-2">Material</th>
@@ -190,7 +191,7 @@ export default function LpoViewModal({
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ListTable>
             <div className="ml-auto w-full max-w-xs space-y-1 text-sm">
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Subtotal</span>

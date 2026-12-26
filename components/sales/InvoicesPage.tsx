@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Layers } from 'lucide-react';
+import { Eye, Layers } from 'lucide-react';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 
@@ -10,6 +10,8 @@ import type { SalesInvoiceView } from '@/components/sales/InvoiceDocumentModal';
 import { Button } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 import { formatMoney } from '@/lib/accounting/rules';
 import { decimalToFils, type InvoiceListScope } from '@/lib/sales/invoicePosting';
 import { salesAccess } from '@/lib/sales/access';
@@ -106,7 +108,7 @@ export default function InvoicesPage({ scope }: { scope: InvoiceListScope }) {
   );
   const oneCustomer = picked.length >= 2 && new Set(picked.map((row) => row.customer.id)).size === 1;
   const mixedCustomers = picked.length >= 2 && !oneCustomer;
-  const columns = canReceive ? 6 : 5;
+  const columns = canReceive ? 7 : 6;
 
   /** Proformas and invoices both open on their A4 sheet. */
   function openEditor(target: string | 'new') {
@@ -188,16 +190,17 @@ export default function InvoicesPage({ scope }: { scope: InvoiceListScope }) {
               </div>
             ) : null}
           </div>
-          <div className="overflow-auto">
+          <ListTable>
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border text-left text-muted-foreground">
-                  {canReceive ? <th className="w-10 px-3 py-2" /> : null}
+                  {canReceive ? <th data-list-aside="" className="w-10 px-3 py-2" /> : null}
                   <th className="px-3 py-2 font-medium">{copy.column}</th>
                   <th className="px-3 py-2 font-medium">Customer</th>
                   <th className="px-3 py-2 text-right font-medium">Open</th>
                   <th className="px-3 py-2 font-medium">Status</th>
                   <th className="px-3 py-2 text-right font-medium">Total</th>
+                  <RowActionsHead />
                 </tr>
               </thead>
               <tbody>
@@ -213,10 +216,10 @@ export default function InvoicesPage({ scope }: { scope: InvoiceListScope }) {
                   <tr
                     key={row.id}
                     className="cursor-pointer border-b border-border/70 hover:bg-muted/40"
-                    onClick={() => openEditor(row.id)}
+                    {...openOnDoubleClick(() => openEditor(row.id))}
                   >
                     {canReceive ? (
-                      <td className="px-3 py-2" onClick={(event) => event.stopPropagation()}>
+                      <td className="px-3 py-2">
                         {canTick(row) ? (
                           <input
                             type="checkbox"
@@ -252,11 +255,12 @@ export default function InvoicesPage({ scope }: { scope: InvoiceListScope }) {
                       ) : row.listStatus}
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums">{money(row.subtotal + row.vatAmount)}</td>
+                    <RowActionsCell actions={[{ label: 'View', icon: Eye, onClick: () => openEditor(row.id) }]} />
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+          </ListTable>
         </CardContent>
       </Card>
       {batchOpen && oneCustomer ? (

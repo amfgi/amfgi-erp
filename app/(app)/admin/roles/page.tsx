@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { Pencil, Trash2 } from 'lucide-react';
 
 import { Badge } from '@/components/ui/shadcn/badge';
 import { Button } from '@/components/ui/shadcn/button';
@@ -161,22 +162,6 @@ export default function AdminRolesPage() {
         </span>
       ),
     },
-    {
-      key: 'actions',
-      header: '',
-      render: (r) => (
-        <div className="flex justify-end gap-2">
-          <Button type="button" size="sm" variant="ghost" onClick={() => openEdit(r)}>
-            Edit
-          </Button>
-          {!r.isSystem ? (
-            <Button type="button" size="sm" variant="destructive" onClick={() => void handleDelete(r)}>
-              Delete
-            </Button>
-          ) : null}
-        </div>
-      ),
-    },
   ];
 
   return (
@@ -194,7 +179,18 @@ export default function AdminRolesPage() {
         </Button>
       </header>
 
-      <DataTable columns={columns} data={roles} loading={rolesAwaiting} emptyText="No roles found." searchKeys={['name']} />
+      <DataTable
+        columns={columns}
+        data={roles}
+        loading={rolesAwaiting}
+        emptyText="No roles found."
+        searchKeys={['name']}
+        onRowDoubleClick={openEdit}
+        rowActions={(r) => [
+          { label: 'Edit', icon: Pencil, onClick: () => openEdit(r) },
+          !r.isSystem && { label: 'Delete', icon: Trash2, tone: 'danger', onClick: () => void handleDelete(r) },
+        ]}
+      />
 
       <Modal isOpen={modal} onClose={() => !formLoading && setModal(false)} title={editing ? 'Edit role' : 'Create role'} size="lg">
         <form onSubmit={handleSave} className="space-y-5">

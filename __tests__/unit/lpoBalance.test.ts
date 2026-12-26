@@ -2,6 +2,7 @@ import {
   emptyBillState,
   initialBillQty,
   laterReceiptUsedPrepaid,
+  lpoChangeProblem,
   markReceiptLineAgainstLpo,
   raisedBillQty,
   settleReceiptLine,
@@ -158,5 +159,31 @@ describe('bill quantity against an LPO', () => {
     ];
     expect(laterReceiptUsedPrepaid({ receiptNumber: 'R1', events })).toBe(true);
     expect(laterReceiptUsedPrepaid({ receiptNumber: 'R2', events })).toBe(false);
+  });
+});
+
+describe('editing a part received LPO', () => {
+  const current = [
+    { materialId: 'resin', materialName: 'Resin', quantity: 10, quantityUomId: null },
+    { materialId: 'mat', materialName: 'Mat', quantity: 5, quantityUomId: null },
+  ];
+  const used = (materialId: string) => (materialId === 'resin' ? 6 : 0);
+  const next = (resin: number, quantityUomId: string | null = null) => [{ materialId: 'resin', quantity: resin, quantityUomId }];
+
+  it('lets a quantity change down to what was received, and an unreceived line go', () => {
+    expect(lpoChangeProblem(current, next(20), used)).toBeNull();
+    expect(lpoChangeProblem(current, next(6), used)).toBeNull();
+  });
+
+  it('keeps the received line, its unit and its received quantity', () => {
+    expect(lpoChangeProblem(current, next(5.9), used)).toMatch('cannot go below 6');
+    expect(lpoChangeProblem(current, next(10, 'drum'), used)).toMatch('unit cannot change');
+    expect(lpoChangeProblem(current, [{ materialId: 'mat', quantity: 5, quantityUomId: null }], used)).toMatch('cannot be removed');
+  });
+
+  it('leaves an over-received line as it was', () => {
+    const over = (materialId: string) => (materialId === 'resin' ? 12 : 0);
+    expect(lpoChangeProblem(current, next(10), over)).toBeNull();
+    expect(lpoChangeProblem(current, next(9), over)).toMatch('cannot go below 10');
   });
 });

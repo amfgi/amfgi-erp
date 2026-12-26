@@ -968,3 +968,260 @@ html.quotation-editing .quotation-section button.quotation-section-grip {
     break-after: page;
   }
 }
+
+/* Lists that fit without sideways scrolling: components/ui/ListTable.tsx */
+.list-tucked,
+.list-tucked-wide {
+  display: none;
+}
+
+@container (width >= 32rem) and (width < 58rem) {
+  .list-tuck {
+    display: none;
+  }
+
+  .list-tucked {
+    display: flex;
+  }
+}
+
+@container (width >= 32rem) and (width < 70rem) {
+  .list-tuck-wide {
+    display: none;
+  }
+
+  .list-tucked-wide {
+    display: flex;
+  }
+}
+
+.list-table-bar {
+  display: none;
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.list-table-bar > div {
+  height: 1px;
+}
+
+[data-list-table][data-overflow] > .list-table-bar {
+  display: block;
+}
+
+[data-list-table][data-overflow] > .list-table-scroll {
+  scrollbar-width: none;
+}
+
+[data-list-table][data-overflow] > .list-table-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* The row's name stays in view, on the panel colour and then the row's own colour, like RowActionsCell. */
+[data-list-table][data-overflow] > .list-table-scroll > table > * > tr > [data-list-cell='title'] {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background-color: inherit;
+}
+
+[data-list-table][data-overflow] > .list-table-scroll > table > * > tr > [data-list-cell='title']::before,
+[data-list-table][data-overflow] > .list-table-scroll > table > * > tr > [data-list-cell='title']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -20;
+  background-color: var(--popover);
+}
+
+[data-list-table][data-overflow] > .list-table-scroll > table > * > tr > [data-list-cell='title']::after {
+  z-index: -10;
+  background-color: inherit;
+  box-shadow: 1px 0 0 var(--border-strong);
+}
+
+@container (width < 32rem) {
+  [data-list-table='cards'] > .list-table-scroll {
+    padding: 0.625rem;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll.border {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    padding: 0;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > caption {
+    display: block;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > tbody,
+  [data-list-table='cards'] > .list-table-scroll > table > tfoot {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > tfoot {
+    margin-top: 0.625rem;
+  }
+
+  /* Headings show only when they do something: sort, or tick every row. */
+  [data-list-table='cards'] > .list-table-scroll > table > thead {
+    display: none;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > thead:has(input, button, [data-sort]) {
+    display: block;
+    position: static;
+    margin-bottom: 0.625rem;
+    border: 0;
+    background: transparent;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > thead > tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem 1rem;
+    border: 0;
+    background: transparent;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > thead > tr > th {
+    display: none;
+    width: auto;
+    padding: 0.25rem 0;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > thead > tr > th:is([data-sort], :has(input, button)) {
+    display: block;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > thead > tr:has(> th[data-sort])::before {
+    content: 'Sort by';
+    padding: 0.25rem 0;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > thead > tr > th:has(input[type='checkbox'])::after {
+    content: 'Select all';
+    margin-left: 0.5rem;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > :not(thead) > tr {
+    display: grid;
+    position: relative;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.625rem 0.75rem;
+    padding: 0.75rem 0.875rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > * > tr > td {
+    display: block;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    padding: 0;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > * > tr > td[colspan] {
+    grid-column: 1 / -1;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > * > tr > td:empty {
+    display: none;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > * > tr > td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 0.125rem;
+    font-size: 0.75rem;
+    font-weight: 400;
+    line-height: 1rem;
+    letter-spacing: normal;
+    text-transform: none;
+    color: var(--foreground-muted);
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > * > tr > td[data-label] .items-end {
+    align-items: flex-start;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > * > tr > td[data-label] .justify-end {
+    justify-content: flex-start;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > * > tr > td[data-list-cell='title'] {
+    order: -1;
+    grid-column: 1 / -1;
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > * > tr > td[data-list-cell='title'] .text-muted-foreground {
+    font-weight: 400;
+  }
+
+  /* Room for the row's buttons at the top right. */
+  [data-list-table='cards'] > .list-table-scroll > table > * > tr:has(> td[data-row-actions] button) > td[data-list-cell='title'] {
+    padding-right: 5.5rem;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > * > tr > td[data-list-cell='aside'] {
+    order: -2;
+    grid-column: 1 / -1;
+  }
+
+  /* A tick box or serial number stands in front of the name, on the same line. */
+  [data-list-table='cards'] > .list-table-scroll > table > * > tr:has(> td[data-list-cell='aside']) {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > * > tr:has(> td[data-list-cell='aside']) > td {
+    flex: 0 0 calc(50% - 0.375rem);
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > * > tr > td[data-list-cell='aside'] {
+    flex: 0 0 auto !important;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > * > tr:has(> td[data-list-cell='aside']) > td[data-list-cell='title'] {
+    flex: 1 1 60%;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > * > tr > td[data-row-actions] {
+    position: absolute;
+    top: 0.25rem;
+    right: 0.25rem;
+  }
+
+  [data-list-table='cards'] > .list-table-scroll > table > * > tr > td[data-row-actions]::before,
+  [data-list-table='cards'] > .list-table-scroll > table > * > tr > td[data-row-actions]::after {
+    display: none;
+  }
+}
+
+@layer components {
+  @container (width < 32rem) {
+    [data-list-table='cards'] > .list-table-scroll > table > :not(thead) > tr {
+      background-color: var(--popover);
+    }
+  }
+}

@@ -5,36 +5,17 @@ import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
 
 import PayTypeEditorTable, { type PayTypeRecord } from '@/components/hr/PayTypeEditorTable';
-import HrCompanySearchSelect, { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
 import HrPageChrome from '@/components/hr/HrPageChrome';
-import { resolveDefaultHrCompanyId, writeHrPreferredCompanyId } from '@/lib/hr/hrCompanyPreference';
 import { readApiJson } from '@/lib/utils/readApiResponse';
 
 export default function SalaryStructureSettingsPage() {
   const { data: session } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const canManage = session?.user?.isSuperAdmin || perms.includes('hr.payroll.settings');
-  const { options: companyOptions } = useHrAccessibleCompanies();
-  const [companyId, setCompanyId] = useState('');
+  const companyId = session?.user?.activeCompanyId ?? '';
   const [rows, setRows] = useState<PayTypeRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (companyOptions.length === 0) return;
-    setCompanyId((current) => {
-      if (current && companyOptions.some((option) => option.id === current)) return current;
-      return resolveDefaultHrCompanyId(
-        companyOptions.map((option) => option.id),
-        session?.user?.activeCompanyId,
-      );
-    });
-  }, [companyOptions, session?.user?.activeCompanyId]);
-
-  const handleCompanyChange = (nextCompanyId: string) => {
-    setCompanyId(nextCompanyId);
-    writeHrPreferredCompanyId(nextCompanyId || null);
-  };
 
   const load = useCallback(async () => {
     if (!companyId) {
@@ -76,14 +57,11 @@ export default function SalaryStructureSettingsPage() {
             hourly rate, choose which weekdays count as working days, and assign a structure when setting compensation.
           </p>
         </div>
-        <div className="w-full max-w-xs">
-          <HrCompanySearchSelect value={companyId} onChange={handleCompanyChange} required label="Company" />
-        </div>
       </div>
       {loading ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : !companyId ? (
-        <p className="text-sm text-muted-foreground">Select a company to manage salary structures.</p>
+        <p className="text-sm text-muted-foreground">Choose a company in the sidebar to manage salary structures.</p>
       ) : (
         <PayTypeEditorTable
           rows={rows}

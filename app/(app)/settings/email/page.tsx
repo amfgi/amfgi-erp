@@ -13,6 +13,7 @@ import Spinner from '@/components/ui/Spinner';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
 import { Select } from '@/components/ui/shadcn/select';
+import { ListTable, TuckedCells } from '@/components/ui/ListTable';
 import { cn } from '@/lib/utils';
 import { formatDateTime } from '@/lib/utils/formatters';
 
@@ -420,17 +421,17 @@ export default function SettingsEmailPage() {
             {sentMail.length === 0 ? (
               <p className="text-sm text-muted-foreground">No notification emails have been recorded yet.</p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[720px] text-left text-sm">
+              <ListTable>
+                <table className="w-full text-left text-sm">
                   <thead className="text-[11px] uppercase tracking-wide text-muted-foreground">
                     <tr className="border-b border-border">
                       <th className="py-2 pr-3 font-medium">When</th>
-                      <th className="py-2 pr-3 font-medium">Company</th>
-                      <th className="py-2 pr-3 font-medium">Notice</th>
+                      <th className="list-tuck py-2 pr-3 font-medium">Company</th>
+                      <th className="list-tuck py-2 pr-3 font-medium">Notice</th>
                       <th className="py-2 pr-3 font-medium">To</th>
-                      <th className="py-2 pr-3 font-medium">Subject</th>
+                      <th data-list-title="" className="py-2 pr-3 font-medium">Subject</th>
                       <th className="py-2 pr-3 font-medium">Status</th>
-                      <th className="py-2 font-medium">Error</th>
+                      <th className="list-tuck py-2 font-medium">Error</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -439,17 +440,24 @@ export default function SettingsEmailPage() {
                         <td className="py-2 pr-3 whitespace-nowrap text-muted-foreground">
                           {formatDateTime(row.createdAt)}
                         </td>
-                        <td className="py-2 pr-3">{row.companyName}</td>
-                        <td className="py-2 pr-3 whitespace-nowrap">{noticeKindLabel(row.kind)}</td>
+                        <td className="list-tuck py-2 pr-3">{row.companyName}</td>
+                        <td className="list-tuck py-2 pr-3 whitespace-nowrap">{noticeKindLabel(row.kind)}</td>
                         <td className="py-2 pr-3">{row.toEmail || 'No email'}</td>
-                        <td className="py-2 pr-3">{row.subject}</td>
+                        <td className="py-2 pr-3">
+                          {row.subject}
+                          <TuckedCells items={[
+                              { label: 'Company', value: row.companyName },
+                              { label: 'Notice', value: noticeKindLabel(row.kind) },
+                              ...(row.error ? [{ label: 'Error', value: row.error }] : []),
+                            ]} />
+                        </td>
                         <td className="py-2 pr-3 whitespace-nowrap">{row.status}</td>
-                        <td className="py-2 text-muted-foreground">{row.error || '—'}</td>
+                        <td className="list-tuck py-2 text-muted-foreground">{row.error || '—'}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </ListTable>
             )}
           </CardContent>
         </Card>

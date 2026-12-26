@@ -172,6 +172,18 @@ describe('Job profitability report', () => {
           notes: 'Non-stock reconcile',
           date: new Date('2026-04-03T00:00:00.000Z'),
         },
+        {
+          companyId: ctx.amfgiCompany.id,
+          type: 'STOCK_OUT',
+          materialId: budgetedMaterial.id,
+          quantity: 3,
+          totalCost: 30,
+          averageCost: 10,
+          jobId: parentJob.id,
+          performedBy: ctx.admin.id,
+          notes: 'Delivery note',
+          date: new Date('2026-04-04T00:00:00.000Z'),
+        },
       ],
     });
 
@@ -197,6 +209,13 @@ describe('Job profitability report', () => {
     expect(row.reconcileCost).toBe(24);
     expect(row.materialCostVariance).toBe(24);
     expect(row.materialMarginAgainstVariationValue).toBe(426);
+
+    const parentRow = payload.data.rows.find((entry: { variationJobId: string }) => entry.variationJobId === parentJob.id);
+    expect(parentRow.isParentJob).toBe(true);
+    expect(parentRow.netMaterialCost).toBe(30);
+    expect(parentRow.unbudgetedMaterialCount).toBe(0);
+    expect(parentRow.budgetMaterialCost).toBeNull();
+    expect(parentRow.materialCostVariance).toBeNull();
 
     expect(payload.data.summary.totalVariations).toBeGreaterThanOrEqual(1);
     expect(payload.data.summary.overBudgetCount).toBeGreaterThanOrEqual(1);

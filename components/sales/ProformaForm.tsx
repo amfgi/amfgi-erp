@@ -97,7 +97,7 @@ export default function ProformaForm({ mode = 'proforma' }: { mode?: 'proforma' 
   const keepJobLines = useRef(false);
   /** A posted invoice open for correction. Nothing saves until Save correction. */
   const [correcting, setCorrecting] = useState(false);
-  const { search: searchMaterials } = usePagedMaterialSearch('product');
+  const { search: searchMaterials, resolveById: resolveMaterialById } = usePagedMaterialSearch('product');
   const { data: unitRows } = useGetUnitsQuery();
   const unitNames = useMemo(() => (unitRows ? unitRows.map((unit) => unit.name) : undefined), [unitRows]);
   const [loadError, setLoadError] = useState('');
@@ -645,6 +645,7 @@ export default function ProformaForm({ mode = 'proforma' }: { mode?: 'proforma' 
         jobPayments={[...new Map(chosenJobSources.flatMap((entry) => entry.payments).map((payment) => [payment.key, payment])).values()]}
         jobItems={chosenJobSources.flatMap((entry) => entry.items)}
         searchMaterials={searchMaterials}
+        resolveMaterialById={resolveMaterialById}
         units={unitNames}
         stock={isInvoice ? { jobIds, invoiceId: invoice?.id } : undefined}
       />

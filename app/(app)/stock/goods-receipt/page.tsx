@@ -4,6 +4,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'rea
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { Eye } from 'lucide-react';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
@@ -262,7 +263,12 @@ export default function GoodsReceiptPage() {
     useLazyGetReceiptAdjustmentImpactQuery();
 
   const receiptValue = useMemo(
-    () => entries.reduce((sum, entry) => sum + receiptBillAmount(entry), 0),
+    () =>
+      entries.reduce(
+        (sum, entry) =>
+          entry.status === 'cancelled' || entry.isWarehouseTransfer ? sum : sum + receiptBillAmount(entry),
+        0
+      ),
     [entries]
   );
   const totalLineItems = useMemo(
@@ -629,7 +635,7 @@ export default function GoodsReceiptPage() {
           {
             label: 'Receipt value',
             value: formatMoney(receiptValue, currencyCode),
-            note: 'Bill amount incl. tax for visible receipts',
+            note: 'Bill amount incl. tax, without cancelled receipts and transfers',
           },
           {
             label: 'Received items',
@@ -731,7 +737,7 @@ export default function GoodsReceiptPage() {
           preferenceKey="stock-goods-receipt-table"
           onRowContextMenu={handleContextMenu}
           onRowDoubleClick={(entry) => router.push(receiptHref(entry, canViewTransfers))}
-          onRowClick={(entry) => router.push(receiptHref(entry, canViewTransfers))}
+          rowActions={(entry) => [{ label: 'View', icon: Eye, href: receiptHref(entry, canViewTransfers) }]}
           serverPagination={{
             page,
             pageSize,

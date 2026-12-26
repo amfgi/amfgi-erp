@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
-import { ChevronDown, ChevronRight, CornerDownRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, CornerDownRight, Eye } from 'lucide-react';
 
 import BalanceAmount from '@/components/accounting/BalanceAmount';
 import LedgerExportButton from '@/components/accounting/LedgerExportButton';
@@ -21,6 +21,8 @@ import { isPettyCashAccount, namedPettyCash } from '@/lib/accounting/paymentMeth
 import { formatMoney } from '@/lib/accounting/rules';
 
 import { DateField } from '@/components/ui/DateField';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable, TuckedCells } from '@/components/ui/ListTable';
 type AccountTypeRow = {
   id: string;
   name: string;
@@ -72,6 +74,8 @@ type ReportRow = {
   split: string;
   debitFils: number;
   creditFils: number;
+  /** Debit less credit after this transaction. */
+  balanceFils: number;
 };
 
 type AccountReport = {
@@ -82,8 +86,23 @@ type AccountReport = {
   hasSubaccounts: boolean;
   from: string;
   to: string;
+  /** Debit less credit before the From date. */
+  openingFils: number;
   rows: ReportRow[];
 };
+
+/** The cells from Num to Split on a balance or total row. They hide together with the columns above them. */
+function LedgerBlankCells({ withAccount }: { withAccount: boolean }) {
+  return (
+    <>
+      <td className="list-tuck-wide" />
+      {withAccount ? <td className="list-tuck-wide" /> : null}
+      <td className="list-tuck" />
+      <td />
+      <td className="list-tuck-wide" />
+    </>
+  );
+}
 
 function dubaiToday(): string {
   return new Intl.DateTimeFormat('en-CA', {
@@ -452,7 +471,7 @@ export default function ChartOfAccounts() {
             </div>
           </div>
           <Card>
-            <CardContent className="overflow-auto p-0">
+            <CardContent className="p-0">
               <div className="flex flex-wrap items-end gap-3 border-b border-border p-3">
                 <label className="text-xs font-medium text-muted-foreground">From
                   <DateField className="mt-1 w-40" value={reportFrom} onChange={(event) => setReportFrom(event.target.value)} />
@@ -461,54 +480,82 @@ export default function ChartOfAccounts() {
                   <DateField className="mt-1 w-40" value={reportTo} onChange={(event) => setReportTo(event.target.value)} />
                 </label>
               </div>
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-border text-left text-muted-foreground">
-                    <th className="px-3 py-2 font-medium">Type</th>
-                    <th className="px-3 py-2 font-medium">Date</th>
-                    <th className="px-3 py-2 font-medium">Num</th>
-                    {report?.hasSubaccounts ? <th className="px-3 py-2 font-medium">Account</th> : null}
-                    <th className="px-3 py-2 font-medium">Name</th>
-                    <th className="px-3 py-2 font-medium">Memo</th>
-                    <th className="px-3 py-2 font-medium">Split</th>
-                    <th className="px-3 py-2 text-right font-medium">{reportLabels.debit}</th>
-                    <th className="px-3 py-2 text-right font-medium">{reportLabels.credit}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {reportLoading ? (
-                    <tr><td className="px-3 py-6 text-muted-foreground" colSpan={9}>Loading transactions.</td></tr>
-                  ) : !report || report.rows.length === 0 ? (
-                    <tr><td className="px-3 py-6 text-muted-foreground" colSpan={9}>No transactions in this period.</td></tr>
-                  ) : report.rows.map((row, index) => (
-                    <tr key={row.id} className={`border-b border-border/70 ${index % 2 === 1 ? 'bg-muted/30' : ''}`}>
-                      <td className="px-3 py-2">{row.type}</td>
-                      <td className="px-3 py-2">{reportDate(row.date)}</td>
-                      <td className="px-3 py-2">{row.num}</td>
-                      {report.hasSubaccounts ? <td className="px-3 py-2">{row.account}</td> : null}
-                      <td className="px-3 py-2">{row.name}</td>
-                      <td className="min-w-72 px-3 py-2"><LedgerMemo parts={row.memoParts} /></td>
-                      <td className="px-3 py-2">{row.split}</td>
-                      <td className={`px-3 py-2 text-right tabular-nums ${reportLabels.debitClass}`}>{row.debitFils ? formatMoney(row.debitFils) : ''}</td>
-                      <td className={`px-3 py-2 text-right tabular-nums ${reportLabels.creditClass}`}>{row.creditFils ? formatMoney(row.creditFils) : ''}</td>
+              <ListTable>
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-muted-foreground">
+                      <th className="px-3 py-2 font-medium">Type</th>
+                      <th className="px-3 py-2 font-medium">Date</th>
+                      <th className="list-tuck-wide px-3 py-2 font-medium">Num</th>
+                      {report?.hasSubaccounts ? <th className="list-tuck-wide px-3 py-2 font-medium">Account</th> : null}
+                      <th className="list-tuck px-3 py-2 font-medium">Name</th>
+                      <th className="px-3 py-2 font-medium">Memo</th>
+                      <th className="list-tuck-wide px-3 py-2 font-medium">Split</th>
+                      <th className="px-3 py-2 text-right font-medium">{reportLabels.debit}</th>
+                      <th className="px-3 py-2 text-right font-medium">{reportLabels.credit}</th>
+                      <th className="px-3 py-2 text-right font-medium">Balance</th>
                     </tr>
-                  ))}
-                </tbody>
-                {report && !reportLoading ? (
-                  <tfoot>
-                    <tr className="border-t border-border font-medium">
-                      <td className="px-3 py-2" colSpan={report.hasSubaccounts ? 7 : 6}>Total</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{formatMoney(reportTotals.debitFils)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{formatMoney(reportTotals.creditFils)}</td>
-                    </tr>
-                    <tr className="font-medium">
-                      <td className="px-3 py-2" colSpan={report.hasSubaccounts ? 7 : 6}>{reportTotals.netFils === 0 ? 'Net' : reportTotals.netFils > 0 ? reportLabels.netDebit : reportLabels.netCredit}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{reportTotals.netFils >= 0 ? formatMoney(reportTotals.netFils) : ''}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{reportTotals.netFils < 0 ? formatMoney(-reportTotals.netFils) : ''}</td>
-                    </tr>
-                  </tfoot>
-                ) : null}
-              </table>
+                  </thead>
+                  <tbody>
+                    {report && !reportLoading && report.openingFils !== 0 ? (
+                      <tr className="border-b border-border/70 text-muted-foreground">
+                        <td className="px-3 py-2" colSpan={2}>Balance before {reportDate(report.from)}</td>
+                        <LedgerBlankCells withAccount={report.hasSubaccounts} />
+                        <td />
+                        <td />
+                        <td className="px-3 py-2 text-right"><BalanceAmount fils={report.openingFils} align /></td>
+                      </tr>
+                    ) : null}
+                    {reportLoading ? (
+                      <tr><td className="px-3 py-6 text-muted-foreground" colSpan={10}>Loading transactions.</td></tr>
+                    ) : !report || report.rows.length === 0 ? (
+                      <tr><td className="px-3 py-6 text-muted-foreground" colSpan={10}>No transactions in this period.</td></tr>
+                    ) : report.rows.map((row, index) => (
+                      <tr key={row.id} className={`border-b border-border/70 ${index % 2 === 1 ? 'bg-muted/30' : ''}`}>
+                        <td className="px-3 py-2">{row.type}</td>
+                        <td className="px-3 py-2">{reportDate(row.date)}</td>
+                        <td className="list-tuck-wide px-3 py-2">{row.num}</td>
+                        {report.hasSubaccounts ? <td className="list-tuck-wide px-3 py-2">{row.account}</td> : null}
+                        <td className="list-tuck px-3 py-2">{row.name}</td>
+                        <td className="min-w-48 px-3 py-2">
+                          <LedgerMemo parts={row.memoParts} />
+                          <TuckedCells items={[{ label: 'Name', value: row.name }]} />
+                          <TuckedCells
+                            wide
+                            items={[
+                              { label: 'Num', value: row.num },
+                              ...(report.hasSubaccounts ? [{ label: 'Account', value: row.account }] : []),
+                              { label: 'Split', value: row.split },
+                            ]}
+                          />
+                        </td>
+                        <td className="list-tuck-wide px-3 py-2">{row.split}</td>
+                        <td className={`px-3 py-2 text-right tabular-nums ${reportLabels.debitClass}`}>{row.debitFils ? formatMoney(row.debitFils) : ''}</td>
+                        <td className={`px-3 py-2 text-right tabular-nums ${reportLabels.creditClass}`}>{row.creditFils ? formatMoney(row.creditFils) : ''}</td>
+                        <td className="px-3 py-2 text-right"><BalanceAmount fils={row.balanceFils} align /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  {report && !reportLoading ? (
+                    <tfoot>
+                      <tr className="border-t border-border font-medium">
+                        <td className="px-3 py-2" colSpan={2}>Total</td>
+                        <LedgerBlankCells withAccount={report.hasSubaccounts} />
+                        <td className="px-3 py-2 text-right tabular-nums">{formatMoney(reportTotals.debitFils)}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{formatMoney(reportTotals.creditFils)}</td>
+                        <td />
+                      </tr>
+                      <tr className="font-medium">
+                        <td className="px-3 py-2" colSpan={2}>{reportTotals.netFils === 0 ? 'Net' : reportTotals.netFils > 0 ? reportLabels.netDebit : reportLabels.netCredit}</td>
+                        <LedgerBlankCells withAccount={report.hasSubaccounts} />
+                        <td className="px-3 py-2 text-right tabular-nums">{reportTotals.netFils >= 0 ? formatMoney(reportTotals.netFils) : ''}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{reportTotals.netFils < 0 ? formatMoney(-reportTotals.netFils) : ''}</td>
+                        <td />
+                      </tr>
+                    </tfoot>
+                  ) : null}
+                </table>
+              </ListTable>
             </CardContent>
           </Card>
         </div>
@@ -522,7 +569,7 @@ export default function ChartOfAccounts() {
             <Button type="button" onClick={openNew}>New account</Button>
           </div>
           <Card>
-            <CardContent className="overflow-auto p-0">
+            <CardContent className="p-0">
               <form
                 className="flex flex-wrap items-center gap-2 border-b border-border p-3"
                 onSubmit={(event) => {
@@ -548,63 +595,64 @@ export default function ChartOfAccounts() {
                   Reset
                 </Button>
               </form>
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-border text-left text-muted-foreground">
-                    <th className="px-3 py-2 font-medium">Name</th>
-                    <th className="px-3 py-2 font-medium">Type</th>
-                    <th className="px-3 py-2 text-right font-medium">Balance total</th>
-                    <th className="px-3 py-2 text-right font-medium">Balance</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {!accountsReady ? (
-                    <tr>
-                      <td className="px-3 py-6 text-muted-foreground" colSpan={4}>Loading…</td>
+              <ListTable>
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-muted-foreground">
+                      <th className="px-3 py-2 font-medium">Name</th>
+                      <th className="px-3 py-2 font-medium">Type</th>
+                      <th className="px-3 py-2 text-right font-medium">Balance total</th>
+                      <th className="px-3 py-2 text-right font-medium">Balance</th>
+                      <RowActionsHead />
                     </tr>
-                  ) : visibleRows.length === 0 ? (
-                    <tr>
-                      <td className="px-3 py-6 text-muted-foreground" colSpan={4}>No accounts match.</td>
-                    </tr>
-                  ) : visibleRows.map(({ account, depth }, index) => {
-                    const children = byParent.get(account.id) ?? [];
-                    return (
-                      <tr
-                        key={account.id}
-                        className={`cursor-pointer border-b border-border/70 hover:bg-muted/60 ${index % 2 === 1 ? 'bg-muted/30' : ''}`}
-                        onClick={() => openAccount(account.id)}
-                      >
-                        <td className="px-3 py-2" style={{ paddingLeft: 12 + depth * 24 }}>
-                          <span className="flex items-center gap-1">
-                            {children.length > 0 ? (
-                              <button
-                                type="button"
-                                className="rounded p-0.5 text-muted-foreground hover:bg-muted"
-                                aria-label={collapsed.has(account.id) ? 'Expand' : 'Collapse'}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  toggleCollapsed(account.id);
-                                }}
-                              >
-                                {collapsed.has(account.id) ? <ChevronRight className="size-4" /> : <ChevronDown className="size-4" />}
-                              </button>
-                            ) : (
-                              <span className="inline-block size-4" />
-                            )}
-                            {depth > 0 ? <CornerDownRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden /> : null}
-                            <span className={children.length > 0 ? 'font-semibold' : undefined} title={pathName(account)}>
-                              {account.name}{account.isActive ? '' : ' (inactive)'}
-                            </span>
-                          </span>
-                        </td>
-                        <td className="px-3 py-2">{account.accountType?.name}</td>
-                        <td className="px-3 py-2 text-right tabular-nums"><BalanceAmount align fils={balanceTotal.get(account.id) ?? 0} /></td>
-                        <td className="px-3 py-2 text-right tabular-nums"><BalanceAmount align fils={account.balanceFils ?? 0} /></td>
+                  </thead>
+                  <tbody>
+                    {!accountsReady ? (
+                      <tr>
+                        <td className="px-3 py-6 text-muted-foreground" colSpan={5}>Loading…</td>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                    ) : visibleRows.length === 0 ? (
+                      <tr>
+                        <td className="px-3 py-6 text-muted-foreground" colSpan={5}>No accounts match.</td>
+                      </tr>
+                    ) : visibleRows.map(({ account, depth }, index) => {
+                      const children = byParent.get(account.id) ?? [];
+                      return (
+                        <tr
+                          key={account.id}
+                          className={`cursor-pointer border-b border-border/70 hover:bg-muted/60 ${index % 2 === 1 ? 'bg-muted/30' : ''}`}
+                          {...openOnDoubleClick(() => openAccount(account.id))}
+                        >
+                          <td className="px-3 py-2" style={{ paddingLeft: 12 + depth * 24 }}>
+                            <span className="flex items-center gap-1">
+                              {children.length > 0 ? (
+                                <button
+                                  type="button"
+                                  className="rounded p-0.5 text-muted-foreground hover:bg-muted"
+                                  aria-label={collapsed.has(account.id) ? 'Expand' : 'Collapse'}
+                                  onClick={() => toggleCollapsed(account.id)}
+                                >
+                                  {collapsed.has(account.id) ? <ChevronRight className="size-4" /> : <ChevronDown className="size-4" />}
+                                </button>
+                              ) : (
+                                <span className="inline-block size-4" />
+                              )}
+                              {depth > 0 ? <CornerDownRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden /> : null}
+                              <span className={children.length > 0 ? 'font-semibold' : undefined} title={pathName(account)}>
+                                {account.name}{account.isActive ? '' : ' (inactive)'}
+                              </span>
+                            </span>
+                          </td>
+                          <td className="px-3 py-2">{account.accountType?.name}</td>
+                          <td className="px-3 py-2 text-right tabular-nums"><BalanceAmount align fils={balanceTotal.get(account.id) ?? 0} /></td>
+                          <td className="px-3 py-2 text-right tabular-nums"><BalanceAmount align fils={account.balanceFils ?? 0} /></td>
+                          <RowActionsCell actions={[{ label: 'View', icon: Eye, onClick: () => openAccount(account.id) }]} />
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </ListTable>
             </CardContent>
           </Card>
         </>

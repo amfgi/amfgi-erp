@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { Eye, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { formatDate } from '@/lib/utils/formatters';
 
@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/shadcn/input';
 import Modal from '@/components/ui/Modal';
 import Spinner from '@/components/ui/Spinner';
 import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
+import { openOnDoubleClick, RowActions } from '@/components/ui/RowActions';
 import { LIST_PAGE_SIZE_OPTIONS } from '@/lib/pagination/serverList';
 import { salesAccess } from '@/lib/sales/access';
 import { useDeleteSalesQueryMutation, useGetSalesQueriesQuery } from '@/store/hooks';
@@ -25,15 +26,14 @@ const QUOTATION_VIEW_STORAGE_KEY = 'sales.quotations.listView';
 const CELL_LABEL_CLASS = 'mb-0.5 block text-xs font-semibold uppercase tracking-wide text-muted-foreground sm:hidden';
 
 type QuotationColumnId = 'number' | 'customer' | 'location' | 'value' | 'status' | 'salesman' | 'updated';
-type ListColumnId = QuotationColumnId | 'delete';
 
 type ListColumn = {
-  id: ListColumnId;
+  id: QuotationColumnId;
   label: string;
   width: string;
 };
 
-const QUOTATION_COLUMNS: Array<ListColumn & { id: QuotationColumnId; defaultVisible: boolean }> = [
+const QUOTATION_COLUMNS: Array<ListColumn & { defaultVisible: boolean }> = [
   { id: 'number', label: 'Number', width: 'minmax(0,1.2fr)', defaultVisible: true },
   { id: 'customer', label: 'Customer', width: 'minmax(0,1.3fr)', defaultVisible: true },
   { id: 'location', label: 'Location', width: 'minmax(0,1fr)', defaultVisible: true },
@@ -44,7 +44,6 @@ const QUOTATION_COLUMNS: Array<ListColumn & { id: QuotationColumnId; defaultVisi
 ];
 
 const DEFAULT_QUOTATION_COLUMNS = QUOTATION_COLUMNS.filter((column) => column.defaultVisible).map((column) => column.id);
-const DELETE_COLUMN: ListColumn = { id: 'delete', label: 'Delete', width: '5.5rem' };
 
 function stageHref(stage: SalesStage, id: string) {
   if (stage === 'QUOTATION') return `/sales/quotations/form?id=${id}`;
@@ -156,14 +155,12 @@ export default function SalesListPage({
       const next = QUOTATION_COLUMNS.filter((column) => selected.has(column.id));
       return next.length > 0 ? next : QUOTATION_COLUMNS.filter((column) => column.defaultVisible);
     }
-    const next: ListColumn[] = QUOTATION_COLUMNS.filter((column) =>
+    return QUOTATION_COLUMNS.filter((column) =>
       column.defaultVisible && (column.id !== 'value' || showGrandTotal),
     );
-    if (canDelete) next.push(DELETE_COLUMN);
-    return next;
-  }, [canDelete, columnIds, showGrandTotal, stage]);
+  }, [columnIds, showGrandTotal, stage]);
 
-  const columnTemplate = columns.map((column) => column.width).join(' ');
+  const columnTemplate = [...columns.map((column) => column.width), 'max-content'].join(' ');
 
   useEffect(() => {
     if (stage !== 'QUOTATION') {
@@ -420,36 +417,33 @@ export default function SalesListPage({
           >
             <div className="col-span-full hidden px-4 py-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground sm:grid sm:grid-cols-subgrid sm:items-end">
               {columns.map((column) => (
-                <span key={column.id} className={column.id === 'delete' ? 'sr-only' : undefined}>
-                  {column.label}
-                </span>
+                <span key={column.id}>{column.label}</span>
               ))}
+              <span className="sr-only">Actions</span>
             </div>
             {rows.map((row) => {
-              const cells = columns.map((column) => renderCell(column, row));
-              const rowClass = 'col-span-full grid grid-cols-1 gap-2 px-4 py-4 text-sm text-inherit no-underline hover:bg-muted/40 sm:grid-cols-subgrid sm:items-start sm:gap-x-3 sm:gap-y-0';
-              if (!canDelete) {
-                return (
-                  <Link key={row.id} href={stageHref(row.stage, row.id)} className={rowClass}>
-                    {cells}
-                  </Link>
-                );
-              }
+              const href = stageHref(row.stage, row.id);
               return (
-                <div key={row.id} className={rowClass}>
-                  <Link href={stageHref(row.stage, row.id)} className="contents">
-                    {cells}
-                  </Link>
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size="sm"
-                    className="self-start justify-self-start"
-                    disabled={deletingId === row.id}
-                    onClick={() => setPendingDelete(row)}
-                  >
-                    {deletingId === row.id ? <Spinner size="sm" /> : 'Delete'}
-                  </Button>
+                <div
+                  key={row.id}
+                  data-nav-href={href}
+                  {...openOnDoubleClick(() => router.push(href))}
+                  className="relative col-span-full grid cursor-pointer grid-cols-1 gap-2 px-4 py-4 text-sm hover:bg-muted/40 sm:grid-cols-subgrid sm:items-start sm:gap-x-3 sm:gap-y-0"
+                >
+                  {columns.map((column) => renderCell(column, row))}
+                  <RowActions
+                    className="absolute right-2 top-2 sm:static sm:-my-1.5"
+                    actions={[
+                      { label: 'View', icon: Eye, href },
+                      canDelete && {
+                        label: 'Delete',
+                        icon: Trash2,
+                        tone: 'danger',
+                        busy: deletingId === row.id,
+                        onClick: () => setPendingDelete(row),
+                      },
+                    ]}
+                  />
                 </div>
               );
             })}

@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
+import { Pencil } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import { Badge } from '@/components/ui/shadcn/badge';
@@ -12,6 +13,7 @@ import { Input } from '@/components/ui/shadcn/input';
 import Modal from '@/components/ui/Modal';
 import { cn } from '@/lib/utils';
 import type { ContextMenuOption } from '@/components/ui/ContextMenu';
+import { openOnDoubleClick, RowActions } from '@/components/ui/RowActions';
 import type { DocumentTemplate, ItemType } from '@/lib/types/documentTemplate';
 import { ITEM_TYPE_LABELS, getItemTypeLabel } from '@/lib/utils/itemTypeFields';
 import { KNOWN_ITEM_TYPES } from '@/lib/types/documentTemplate';
@@ -226,7 +228,8 @@ export function PrintFormatSettingsPanel() {
             {templates.map((tpl, idx) => (
               <div
                 key={tpl.id || `tpl-${idx}`}
-                className="flex items-center justify-between rounded-lg border border-border bg-card p-4 shadow-sm transition-colors hover:bg-muted/30"
+                className="flex cursor-pointer items-center justify-between rounded-lg border border-border bg-card p-4 shadow-sm transition-colors hover:bg-muted/30"
+                {...openOnDoubleClick(() => router.push(`/settings/print-template/edit?id=${encodeURIComponent(tpl.id)}`))}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   const options: ContextMenuOption[] = [
@@ -305,16 +308,16 @@ export function PrintFormatSettingsPanel() {
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">{tpl.itemType}</p>
                 </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  data-nav-href={`/settings/print-template/edit?id=${encodeURIComponent(tpl.id)}`}
-                  onClick={() => router.push(`/settings/print-template/edit?id=${encodeURIComponent(tpl.id)}`)}
-                  disabled={tplSaving}
-                >
-                  Edit
-                </Button>
+                <RowActions
+                  actions={[
+                    {
+                      label: 'Edit',
+                      icon: Pencil,
+                      href: `/settings/print-template/edit?id=${encodeURIComponent(tpl.id)}`,
+                      disabled: tplSaving,
+                    },
+                  ]}
+                />
               </div>
             ))}
           </div>

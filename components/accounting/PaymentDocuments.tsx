@@ -1,11 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { Download, Eye, Trash2, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 import { formatDate } from '@/lib/utils/formatters';
 import { readApiJson } from '@/lib/utils/readApiResponse';
 import { cn } from '@/lib/utils';
@@ -92,6 +94,8 @@ export default function PaymentDocuments({ kind, targetKey, canManage, onDialogC
     }
   };
 
+  const view = (file: DocumentRow) => window.open(file.mediaUrl, '_blank', 'noopener,noreferrer');
+
   const download = async (file: DocumentRow) => {
     const res = await fetch(`/api/payment-documents/${file.id}?${query}`);
     if (!res.ok) {
@@ -137,14 +141,14 @@ export default function PaymentDocuments({ kind, targetKey, canManage, onDialogC
           <Button type="button" variant="outline" onClick={() => setUploadOpen(true)}>Upload files</Button>
         ) : null}
       </div>
-      <div className="overflow-auto rounded-lg border border-border">
+      <ListTable className="rounded-lg border border-border bg-popover">
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-border text-muted-foreground">
               <th className="px-3 py-2 font-medium">Name</th>
               <th className="px-3 py-2 font-medium">Type</th>
               <th className="px-3 py-2 font-medium">Uploaded</th>
-              <th className="px-3 py-2 font-medium">Actions</th>
+              <RowActionsHead />
             </tr>
           </thead>
           <tbody>
@@ -153,26 +157,26 @@ export default function PaymentDocuments({ kind, targetKey, canManage, onDialogC
             ) : files.length === 0 ? (
               <tr><td className="px-3 py-2 text-muted-foreground" colSpan={4}>No documents yet.</td></tr>
             ) : files.map((file) => (
-              <tr key={file.id} className="border-b border-border/70">
+              <tr
+                key={file.id}
+                className={cn('border-b border-border/70', file.mediaUrl && 'cursor-pointer hover:bg-muted/40')}
+                {...(file.mediaUrl ? openOnDoubleClick(() => view(file)) : undefined)}
+              >
                 <td className="px-3 py-2 font-medium">{file.fileName}</td>
                 <td className="px-3 py-2 uppercase">{file.extension}</td>
                 <td className="px-3 py-2">{formatDate(file.createdAt)}</td>
-                <td className="px-3 py-2">
-                  <div className="flex flex-wrap gap-2">
-                    {file.mediaUrl ? (
-                      <Button type="button" size="sm" variant="outline" onClick={() => window.open(file.mediaUrl, '_blank', 'noopener,noreferrer')}>View</Button>
-                    ) : null}
-                    <Button type="button" size="sm" variant="outline" onClick={() => void download(file)}>Download</Button>
-                    {canManage ? (
-                      <Button type="button" size="sm" variant="outline" onClick={() => setPendingDelete(file)}>Delete</Button>
-                    ) : null}
-                  </div>
-                </td>
+                <RowActionsCell
+                  actions={[
+                    Boolean(file.mediaUrl) && { label: 'View', icon: Eye, onClick: () => view(file) },
+                    { label: 'Download', icon: Download, onClick: () => void download(file) },
+                    canManage && { label: 'Delete', icon: Trash2, tone: 'danger', onClick: () => setPendingDelete(file) },
+                  ]}
+                />
               </tr>
             ))}
           </tbody>
         </table>
-      </div>
+      </ListTable>
 
       <Modal
         isOpen={uploadOpen}

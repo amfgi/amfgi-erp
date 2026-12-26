@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Pencil, X } from 'lucide-react';
+import { Download, Eye, Pencil, Trash2, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import FileInput from '@/components/ui/FileInput';
@@ -9,9 +9,10 @@ import Modal from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/shadcn/badge';
 import { Button } from '@/components/ui/shadcn/button';
 import Spinner from '@/components/ui/Spinner';
+import { openQuotationDocument } from '@/components/sales/QuotationDocumentLinks';
+import { openOnDoubleClick, RowActions } from '@/components/ui/RowActions';
 import { groupQuotationDocuments } from '@/lib/sales/quotationDocumentList';
 import { formatDateTime } from '@/lib/utils/formatters';
-import { driveStoredUrlToOpenUrl } from '@/lib/utils/googleDriveUrl';
 import { cn } from '@/lib/utils';
 import {
   useAddQuotationDocumentMutation,
@@ -302,7 +303,8 @@ export default function QuotationDocumentsModal({
                   return (
                     <li
                       key={fileRow.id}
-                      className="grid grid-cols-[minmax(0,1fr)_3.25rem_7.5rem_max-content] items-center gap-x-3 gap-y-1 border-b border-border px-3 py-2 last:border-b-0"
+                      className="grid grid-cols-[minmax(0,1fr)_3.25rem_7.5rem_max-content] cursor-pointer items-center gap-x-3 gap-y-1 border-b border-border px-3 py-2 last:border-b-0 hover:bg-muted/40"
+                      {...openOnDoubleClick(() => openQuotationDocument(fileRow.viewerUrl))}
                     >
                       <p className="min-w-0 truncate text-sm font-medium text-foreground" title={fileRow.fileName}>
                         {fileRow.fileName}
@@ -317,24 +319,23 @@ export default function QuotationDocumentsModal({
                       <time className="text-right text-xs tabular-nums text-muted-foreground" dateTime={fileRow.createdAt}>
                         {formatDocumentTime(fileRow.createdAt)}
                       </time>
-                      <div className="flex items-center justify-end gap-2 text-xs">
-                        <a href={driveStoredUrlToOpenUrl(fileRow.viewerUrl) ?? fileRow.viewerUrl} target="_blank" rel="noreferrer" className="font-medium text-foreground underline-offset-2 hover:underline">
-                          View
-                        </a>
-                        <a href={`/api/sales/documents/${fileRow.id}/download`} className="font-medium text-foreground underline-offset-2 hover:underline">
-                          Download
-                        </a>
-                        {canManage ? (
-                          <button
-                            type="button"
-                            className="font-medium text-destructive underline-offset-2 hover:underline disabled:opacity-60"
-                            disabled={removeState.isLoading}
-                            onClick={() => setPendingRemove({ id: fileRow.id, fileName: fileRow.fileName })}
-                          >
-                            Remove
-                          </button>
-                        ) : null}
-                      </div>
+                      <RowActions
+                        actions={[
+                          { label: 'View', icon: Eye, onClick: () => openQuotationDocument(fileRow.viewerUrl) },
+                          {
+                            label: 'Download',
+                            icon: Download,
+                            onClick: () => window.location.assign(`/api/sales/documents/${fileRow.id}/download`),
+                          },
+                          canManage && {
+                            label: 'Remove',
+                            icon: Trash2,
+                            tone: 'danger',
+                            disabled: removeState.isLoading,
+                            onClick: () => setPendingRemove({ id: fileRow.id, fileName: fileRow.fileName }),
+                          },
+                        ]}
+                      />
                       {editing ? (
                         <div className="col-span-4 flex items-center gap-1.5">
                           <input

@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Landmark, Undo2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import BalanceAmount from '@/components/accounting/BalanceAmount';
@@ -12,6 +12,8 @@ import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
+import { RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 import type { PaymentAccountOption } from '@/lib/accounting/paymentAccountOptions';
 import {
   autoAdjustmentFils,
@@ -245,146 +247,142 @@ export default function DepositPage() {
         ) : null}
       </div>
       <Card>
-        <CardContent className="overflow-auto p-0">
+        <CardContent className="p-0">
           {deposited ? (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-border text-left text-muted-foreground">
-                  <th className="w-12 px-3 py-2 font-medium">SL</th>
-                  <th className="px-3 py-2 font-medium">Invoices</th>
-                  <th className="whitespace-nowrap px-3 py-2 text-right font-medium">Invoice Amount</th>
-                  <th className="whitespace-nowrap px-3 py-2 text-right font-medium">Adjustment Amount</th>
-                  <th className="whitespace-nowrap px-3 py-2 text-right font-medium">Total Amount</th>
-                  <th className="px-3 py-2 font-medium">Bank</th>
-                  <th className="px-3 py-2 font-medium">Date</th>
-                  <th className="w-24 px-3 py-2" />
-                </tr>
-              </thead>
-              <tbody>
-                {!listReady ? (
-                  <tr><td className="px-3 py-4 text-muted-foreground" colSpan={8}>Loading…</td></tr>
-                ) : deposits.length === 0 ? (
-                  <tr><td className="px-3 py-4 text-muted-foreground" colSpan={8}>Nothing deposited yet.</td></tr>
-                ) : deposits.map((row, index) => {
-                  const open = openDepositId === row.id;
-                  return (
-                    <Fragment key={row.id}>
-                      <tr className="border-b border-border/70 align-top last:border-0">
-                        <td className="px-3 py-2.5 tabular-nums">{index + 1}</td>
-                        <td className="min-w-48 px-3 py-2.5">
-                          {row.items.length === 1 ? (
-                            <span className="font-medium">{row.items[0].invoiceNumber}</span>
-                          ) : (
-                            <button
-                              type="button"
-                              className="flex items-start gap-1 text-left font-medium hover:underline"
-                              aria-expanded={open}
-                              title={open ? 'Hide the amounts' : 'Show the amount of each invoice'}
-                              onClick={() => setOpenDepositId(open ? '' : row.id)}
-                            >
-                              <InvoiceNumbers numbers={row.items.map((item) => item.invoiceNumber)} />
-                              <ChevronRight className={cn('mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
-                            </button>
-                          )}
-                          <div className="text-xs text-muted-foreground">{customerNames(row.items.map((item) => item.customerName))}</div>
-                        </td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{formatMoney(row.receiptsFils)}</td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{signedMoney(row.adjustmentFils)}</td>
-                        <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{formatMoney(row.amountFils)}</td>
-                        <td className="whitespace-nowrap px-3 py-2.5">{row.bankName}</td>
-                        <td className="whitespace-nowrap px-3 py-2.5">{formatDate(row.date)}</td>
-                        <td className="px-3 py-2 text-right">
-                          <Button type="button" size="sm" variant="outline" onClick={() => setCancelTarget(row)}>Cancel</Button>
-                        </td>
-                      </tr>
-                      {open ? row.items.map((item) => (
-                        <tr key={item.receiptId} className="border-b border-border/40 bg-muted/30 text-muted-foreground">
-                          <td />
-                          <td className="px-3 py-1.5">{item.invoiceNumber} · {item.customerName}</td>
-                          <td className="px-3 py-1.5 text-right tabular-nums">{formatMoney(item.amountFils)}</td>
-                          <td colSpan={5} />
+            <ListTable>
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border text-left text-muted-foreground">
+                    <th data-list-aside="" className="w-12 px-3 py-2 font-medium">SL</th>
+                    <th className="px-3 py-2 font-medium">Invoices</th>
+                    <th className="whitespace-nowrap px-3 py-2 text-right font-medium">Invoice Amount</th>
+                    <th className="whitespace-nowrap px-3 py-2 text-right font-medium">Adjustment Amount</th>
+                    <th className="whitespace-nowrap px-3 py-2 text-right font-medium">Total Amount</th>
+                    <th className="px-3 py-2 font-medium">Bank</th>
+                    <th className="px-3 py-2 font-medium">Date</th>
+                    <RowActionsHead />
+                  </tr>
+                </thead>
+                <tbody>
+                  {!listReady ? (
+                    <tr><td className="px-3 py-4 text-muted-foreground" colSpan={8}>Loading…</td></tr>
+                  ) : deposits.length === 0 ? (
+                    <tr><td className="px-3 py-4 text-muted-foreground" colSpan={8}>Nothing deposited yet.</td></tr>
+                  ) : deposits.map((row, index) => {
+                    const open = openDepositId === row.id;
+                    return (
+                      <Fragment key={row.id}>
+                        <tr className="border-b border-border/70 align-top last:border-0">
+                          <td className="px-3 py-2.5 tabular-nums">{index + 1}</td>
+                          <td className="min-w-48 px-3 py-2.5">
+                            {row.items.length === 1 ? (
+                              <span className="font-medium">{row.items[0].invoiceNumber}</span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="flex items-start gap-1 text-left font-medium hover:underline"
+                                aria-expanded={open}
+                                title={open ? 'Hide the amounts' : 'Show the amount of each invoice'}
+                                onClick={() => setOpenDepositId(open ? '' : row.id)}
+                              >
+                                <InvoiceNumbers numbers={row.items.map((item) => item.invoiceNumber)} />
+                                <ChevronRight className={cn('mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
+                              </button>
+                            )}
+                            <div className="text-xs text-muted-foreground">{customerNames(row.items.map((item) => item.customerName))}</div>
+                          </td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{formatMoney(row.receiptsFils)}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">{signedMoney(row.adjustmentFils)}</td>
+                          <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{formatMoney(row.amountFils)}</td>
+                          <td className="whitespace-nowrap px-3 py-2.5">{row.bankName}</td>
+                          <td className="whitespace-nowrap px-3 py-2.5">{formatDate(row.date)}</td>
+                          <RowActionsCell
+                            actions={[{ label: 'Cancel deposit', icon: Undo2, tone: 'danger', onClick: () => setCancelTarget(row) }]}
+                          />
                         </tr>
-                      )) : null}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-              {listReady && deposits.length > 1 ? (
-                <tfoot>
-                  <tr className="border-t border-border font-semibold">
-                    <td className="px-3 py-2" colSpan={2}>Total</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatMoney(depositTotals.receipts)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{signedMoney(depositTotals.adjustment)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatMoney(depositTotals.amount)}</td>
-                    <td colSpan={3} />
-                  </tr>
-                </tfoot>
-              ) : null}
-            </table>
+                        {open ? row.items.map((item) => (
+                          <tr key={item.receiptId} className="border-b border-border/40 bg-muted/30 text-muted-foreground">
+                            <td />
+                            <td className="px-3 py-1.5">{item.invoiceNumber} · {item.customerName}</td>
+                            <td className="px-3 py-1.5 text-right tabular-nums">{formatMoney(item.amountFils)}</td>
+                            <td colSpan={5} />
+                          </tr>
+                        )) : null}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+                {listReady && deposits.length > 1 ? (
+                  <tfoot>
+                    <tr className="border-t border-border font-semibold">
+                      <td className="px-3 py-2" colSpan={2}>Total</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{formatMoney(depositTotals.receipts)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{signedMoney(depositTotals.adjustment)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{formatMoney(depositTotals.amount)}</td>
+                      <td colSpan={3} />
+                    </tr>
+                  </tfoot>
+                ) : null}
+              </table>
+            </ListTable>
           ) : (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-border text-left text-muted-foreground">
-                  <th className="w-10 px-3 py-2">
-                    {receipts.length > 0 ? (
-                      <input
-                        type="checkbox"
-                        aria-label="Select all"
-                        checked={allPicked}
-                        ref={(element) => {
-                          if (element) element.indeterminate = picked.length > 0 && !allPicked;
-                        }}
-                        onChange={() => setSelectedIds(allPicked ? [] : receipts.map((row) => row.receiptId))}
-                      />
-                    ) : null}
-                  </th>
-                  <th className="w-12 px-3 py-2 font-medium">SL</th>
-                  <th className="px-3 py-2 font-medium">Invoice No</th>
-                  <th className="px-3 py-2 font-medium">Customer name</th>
-                  <th className="px-3 py-2 font-medium">Received</th>
-                  <th className="px-3 py-2 text-right font-medium">Amount</th>
-                  <th className="w-32 px-3 py-2" />
-                </tr>
-              </thead>
-              <tbody>
-                {!listReady ? (
-                  <tr><td className="px-3 py-4 text-muted-foreground" colSpan={7}>Loading…</td></tr>
-                ) : receipts.length === 0 ? (
-                  <tr><td className="px-3 py-4 text-muted-foreground" colSpan={7}>No petty cash payments to deposit.</td></tr>
-                ) : receipts.map((row, index) => (
-                  <tr
-                    key={row.receiptId}
-                    className="cursor-pointer border-b border-border/70 last:border-0 hover:bg-muted/40"
-                    onClick={() => togglePicked(row.receiptId)}
-                  >
-                    <td className="px-3 py-2" onClick={(event) => event.stopPropagation()}>
-                      <input
-                        type="checkbox"
-                        aria-label={`Select ${row.invoiceNumber}`}
-                        checked={selectedIds.includes(row.receiptId)}
-                        onChange={() => togglePicked(row.receiptId)}
-                      />
-                    </td>
-                    <td className="px-3 py-2 tabular-nums">{index + 1}</td>
-                    <td className="whitespace-nowrap px-3 py-2">{row.invoiceNumber}</td>
-                    <td className="px-3 py-2">{row.customerName}</td>
-                    <td className="whitespace-nowrap px-3 py-2">{formatDate(row.receiptDate)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.amountFils)}</td>
-                    <td className="px-3 py-2 text-right" onClick={(event) => event.stopPropagation()}>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className={picked.length > 0 ? 'invisible' : undefined}
-                        onClick={() => openDeposit([row])}
-                      >
-                        Deposit
-                      </Button>
-                    </td>
+            <ListTable>
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border text-left text-muted-foreground">
+                    <th data-list-aside="" className="w-10 px-3 py-2">
+                      {receipts.length > 0 ? (
+                        <input
+                          type="checkbox"
+                          aria-label="Select all"
+                          checked={allPicked}
+                          ref={(element) => {
+                            if (element) element.indeterminate = picked.length > 0 && !allPicked;
+                          }}
+                          onChange={() => setSelectedIds(allPicked ? [] : receipts.map((row) => row.receiptId))}
+                        />
+                      ) : null}
+                    </th>
+                    <th data-list-aside="" className="w-12 px-3 py-2 font-medium">SL</th>
+                    <th className="px-3 py-2 font-medium">Invoice No</th>
+                    <th className="px-3 py-2 font-medium">Customer name</th>
+                    <th className="px-3 py-2 font-medium">Received</th>
+                    <th className="px-3 py-2 text-right font-medium">Amount</th>
+                    <RowActionsHead />
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {!listReady ? (
+                    <tr><td className="px-3 py-4 text-muted-foreground" colSpan={7}>Loading…</td></tr>
+                  ) : receipts.length === 0 ? (
+                    <tr><td className="px-3 py-4 text-muted-foreground" colSpan={7}>No petty cash payments to deposit.</td></tr>
+                  ) : receipts.map((row, index) => (
+                    <tr
+                      key={row.receiptId}
+                      className="cursor-pointer border-b border-border/70 last:border-0 hover:bg-muted/40"
+                      onClick={() => togglePicked(row.receiptId)}
+                    >
+                      <td className="px-3 py-2" onClick={(event) => event.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${row.invoiceNumber}`}
+                          checked={selectedIds.includes(row.receiptId)}
+                          onChange={() => togglePicked(row.receiptId)}
+                        />
+                      </td>
+                      <td className="px-3 py-2 tabular-nums">{index + 1}</td>
+                      <td className="whitespace-nowrap px-3 py-2">{row.invoiceNumber}</td>
+                      <td className="px-3 py-2">{row.customerName}</td>
+                      <td className="whitespace-nowrap px-3 py-2">{formatDate(row.receiptDate)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.amountFils)}</td>
+                      <RowActionsCell
+                        actions={[picked.length === 0 && { label: 'Deposit', icon: Landmark, onClick: () => openDeposit([row]) }]}
+                      />
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </ListTable>
           )}
         </CardContent>
       </Card>

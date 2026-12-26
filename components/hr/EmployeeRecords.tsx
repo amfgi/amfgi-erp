@@ -1,11 +1,15 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { Pencil, Trash2 } from 'lucide-react';
 
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
 
 import { DateField } from '@/components/ui/DateField';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
+import { cn } from '@/lib/utils';
 type AdvanceRow = { id: string; date: string; amount: number; note: string | null };
 type WarningRow = { id: string; date: string; note: string };
 
@@ -107,6 +111,14 @@ export function EmployeeRecords({
     }
   }
 
+  function editWarning(row: WarningRow) {
+    setWarningDraft({ id: row.id, date: row.date, amount: '', note: row.note });
+  }
+
+  function editAdvance(row: AdvanceRow) {
+    setAdvanceDraft({ id: row.id, date: row.date, amount: row.amount.toFixed(2), note: row.note ?? '' });
+  }
+
   async function confirmRemove() {
     if (!removeTarget) return;
     setSaving(true);
@@ -145,13 +157,13 @@ export function EmployeeRecords({
             </Button>
           ) : null}
         </div>
-        <div className="mt-4 overflow-x-auto">
+        <ListTable className="mt-4 rounded-lg bg-popover">
           <table className="min-w-full text-sm">
             <thead className="text-left text-xs uppercase tracking-wider text-slate-500">
               <tr>
                 <th className="px-3 py-2">Date</th>
                 <th className="px-3 py-2">Note</th>
-                {canEditWarnings ? <th className="px-3 py-2">Actions</th> : null}
+                {canEditWarnings ? <RowActionsHead /> : null}
               </tr>
             </thead>
             <tbody>
@@ -163,27 +175,27 @@ export function EmployeeRecords({
                 </tr>
               ) : (
                 warnings.map((row) => (
-                  <tr key={row.id} className="border-t border-white/5">
+                  <tr
+                    key={row.id}
+                    className={cn('border-t border-white/5', canEditWarnings && 'cursor-pointer hover:bg-white/5')}
+                    {...(canEditWarnings ? openOnDoubleClick(() => editWarning(row)) : undefined)}
+                  >
                     <td className="px-3 py-3 text-slate-200">{row.date}</td>
                     <td className="px-3 py-3 text-slate-300">{row.note}</td>
                     {canEditWarnings ? (
-                      <td className="px-3 py-3">
-                        <div className="flex gap-2">
-                          <Button type="button" variant="secondary" onClick={() => setWarningDraft({ id: row.id, date: row.date, amount: '', note: row.note })}>
-                            Edit
-                          </Button>
-                          <Button type="button" variant="destructive" onClick={() => setRemoveTarget({ kind: 'warning', row })}>
-                            Delete
-                          </Button>
-                        </div>
-                      </td>
+                      <RowActionsCell
+                        actions={[
+                          { label: 'Edit', icon: Pencil, onClick: () => editWarning(row) },
+                          { label: 'Delete', icon: Trash2, tone: 'danger', onClick: () => setRemoveTarget({ kind: 'warning', row }) },
+                        ]}
+                      />
                     ) : null}
                   </tr>
                 ))
               )}
             </tbody>
           </table>
-        </div>
+        </ListTable>
       </section>
 
       {canPayroll ? (
@@ -197,14 +209,14 @@ export function EmployeeRecords({
               Add advance
             </Button>
           </div>
-          <div className="mt-4 overflow-x-auto">
+          <ListTable className="mt-4 rounded-lg bg-popover">
             <table className="min-w-full text-sm">
               <thead className="text-left text-xs uppercase tracking-wider text-slate-500">
                 <tr>
                   <th className="px-3 py-2">Date</th>
                   <th className="px-3 py-2">Amount</th>
                   <th className="px-3 py-2">Note</th>
-                  <th className="px-3 py-2">Actions</th>
+                  <RowActionsHead />
                 </tr>
               </thead>
               <tbody>
@@ -216,32 +228,26 @@ export function EmployeeRecords({
                   </tr>
                 ) : (
                   advances.map((row) => (
-                    <tr key={row.id} className="border-t border-white/5">
+                    <tr
+                      key={row.id}
+                      className="cursor-pointer border-t border-white/5 hover:bg-white/5"
+                      {...openOnDoubleClick(() => editAdvance(row))}
+                    >
                       <td className="px-3 py-3 text-slate-200">{row.date}</td>
                       <td className="px-3 py-3 text-slate-200">{row.amount.toFixed(2)}</td>
                       <td className="px-3 py-3 text-slate-300">{row.note || '—'}</td>
-                      <td className="px-3 py-3">
-                        <div className="flex gap-2">
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            onClick={() =>
-                              setAdvanceDraft({ id: row.id, date: row.date, amount: row.amount.toFixed(2), note: row.note ?? '' })
-                            }
-                          >
-                            Edit
-                          </Button>
-                          <Button type="button" variant="destructive" onClick={() => setRemoveTarget({ kind: 'advance', row })}>
-                            Delete
-                          </Button>
-                        </div>
-                      </td>
+                      <RowActionsCell
+                        actions={[
+                          { label: 'Edit', icon: Pencil, onClick: () => editAdvance(row) },
+                          { label: 'Delete', icon: Trash2, tone: 'danger', onClick: () => setRemoveTarget({ kind: 'advance', row }) },
+                        ]}
+                      />
                     </tr>
                   ))
                 )}
               </tbody>
             </table>
-          </div>
+          </ListTable>
         </section>
       ) : null}
 

@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { Eye } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Badge } from '@/components/ui/Badge';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
@@ -16,6 +17,8 @@ import { DEFAULT_LIST_PAGE_SIZE, LIST_PAGE_SIZE_OPTIONS } from '@/lib/pagination
 import { useGetDailyQuantityLogPendingPageQuery } from '@/store/hooks';
 
 import { DateField } from '@/components/ui/DateField';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 type RowStatus = 'PENDING' | 'FINALIZED';
 
 type Row = {
@@ -208,18 +211,16 @@ export default function DailyQuantityLogLandingPage() {
           </p>
         </div>
       ) : (
-        <section className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
-          <div className="overflow-x-auto">
+        <section className="overflow-clip rounded-lg border border-border bg-card shadow-sm">
+          <ListTable>
             <table className="min-w-full divide-y divide-border">
               <thead className="bg-muted/40">
                 <tr>
                   <Th>Status</Th>
-                  <Th>Date</Th>
+                  <Th listTitle>Date</Th>
                   <Th>Schedule / details</Th>
                   <Th align="right">Jobs</Th>
-                  <Th align="right">
-                    <span className="sr-only">Open</span>
-                  </Th>
+                  <RowActionsHead />
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -227,7 +228,7 @@ export default function DailyQuantityLogLandingPage() {
                   <tr
                     key={`${row.status}-${row.workDate}-${row.scheduleId ?? 'fin'}`}
                     data-nav-href={`/stock/daily-quantity-log/${row.workDate}`}
-                    onClick={() => openDate(row.workDate)}
+                    {...openOnDoubleClick(() => openDate(row.workDate))}
                     className="cursor-pointer transition-colors hover:bg-muted/50"
                   >
                     <td className="whitespace-nowrap px-4 py-3 align-middle">
@@ -259,14 +260,14 @@ export default function DailyQuantityLogLandingPage() {
                         <span className="text-xs text-muted-foreground">—</span>
                       )}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-right align-middle">
-                      <span className="text-xs font-semibold text-primary">{row.status === 'PENDING' ? 'Open →' : 'Edit →'}</span>
-                    </td>
+                    <RowActionsCell
+                      actions={[{ label: 'View', icon: Eye, href: `/stock/daily-quantity-log/${row.workDate}` }]}
+                    />
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+          </ListTable>
           <DirectoryListPagination
             page={safePage}
             pageSize={pageSize}
@@ -316,10 +317,11 @@ export default function DailyQuantityLogLandingPage() {
   );
 }
 
-function Th({ children, align = 'left' }: { children: React.ReactNode; align?: 'left' | 'right' }) {
+function Th({ children, align = 'left', listTitle }: { children: React.ReactNode; align?: 'left' | 'right'; listTitle?: boolean }) {
   return (
     <th
       scope="col"
+      data-list-title={listTitle ? '' : undefined}
       className={cn(
         'px-4 py-3 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground',
         align === 'right' ? 'text-right' : 'text-left',

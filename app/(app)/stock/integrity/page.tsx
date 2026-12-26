@@ -61,7 +61,7 @@ export default function StockIntegrityPage() {
   const summary = data?.summary;
   const totalRows = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(totalRows / pageSize));
-  const pageStart = totalRows === 0 ? 0 : (page - 1) * pageSize + 1;
+  const pageStart = totalRows === 0 ? 0 : (page - 1) * pageSize;
   const pageEnd = Math.min(page * pageSize, totalRows);
 
   if (status !== 'loading' && !canView) {

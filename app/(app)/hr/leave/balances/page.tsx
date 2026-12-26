@@ -2,18 +2,18 @@
 
 import Link from 'next/link';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { RefreshCw, SlidersHorizontal } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-import HrCompanySearchSelect, { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
 import HrPageChrome from '@/components/hr/HrPageChrome';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Badge } from '@/components/ui/shadcn/badge';
 import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
 import Modal from '@/components/ui/Modal';
-import { resolveDefaultHrCompanyId, writeHrPreferredCompanyId } from '@/lib/hr/hrCompanyPreference';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 import { cn } from '@/lib/utils';
 import { readApiJson } from '@/lib/utils/readApiResponse';
 
@@ -67,12 +67,8 @@ function formatDays(value: number) {
 }
 
 export default function LeaveBalancesPage() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const linkedCompanyId = searchParams.get('companyId')?.trim() ?? '';
   const { data: session } = useSession();
-  const { options: companyOptions } = useHrAccessibleCompanies();
-  const [companyId, setCompanyId] = useState(linkedCompanyId);
+  const companyId = session?.user?.activeCompanyId ?? '';
   const perms = (session?.user?.permissions ?? []) as string[];
   const canView =
     session?.user?.isSuperAdmin ||
@@ -90,39 +86,6 @@ export default function LeaveBalancesPage() {
   const [saving, setSaving] = useState(false);
   const [recalculatingId, setRecalculatingId] = useState<string | null>(null);
   const [expandedEmployeeId, setExpandedEmployeeId] = useState<string | null>(null);
-
-  const setCompanyFilter = useCallback((nextCompanyId: string) => {
-    setCompanyId(nextCompanyId);
-    writeHrPreferredCompanyId(nextCompanyId || null);
-  }, []);
-
-  useEffect(() => {
-    if (linkedCompanyId) setCompanyId(linkedCompanyId);
-  }, [linkedCompanyId]);
-
-  useEffect(() => {
-    if (companyOptions.length === 0) return;
-    setCompanyId((current) => {
-      if (current && companyOptions.some((option) => option.id === current)) return current;
-      return resolveDefaultHrCompanyId(
-        companyOptions.map((option) => option.id),
-        session?.user?.activeCompanyId,
-      );
-    });
-  }, [companyOptions, session?.user?.activeCompanyId]);
-
-  useEffect(() => {
-    if (companyOptions.length > 0 && !companyId) return;
-    const params = new URLSearchParams();
-    if (companyId.trim()) params.set('companyId', companyId.trim());
-    const next = params.toString();
-    const current =
-      typeof window !== 'undefined' ? new URLSearchParams(window.location.search).toString() : searchParams.toString();
-    const href = next ? `/hr/leave/balances?${next}` : '/hr/leave/balances';
-    if (next !== current) {
-      router.replace(href, { scroll: false });
-    }
-  }, [companyId, companyOptions.length, router, searchParams]);
 
   const load = useCallback(async () => {
     if (!companyId) {
@@ -192,7 +155,7 @@ export default function LeaveBalancesPage() {
   const submitAdjustment = async () => {
     if (!adjustModal || !canManage) return;
     if (!companyId) {
-      toast.error('Select a company');
+      toast.error('Choose a company in the sidebar');
       return;
     }
     const delta = Number(adjustDelta);
@@ -228,7 +191,7 @@ export default function LeaveBalancesPage() {
   const recalculateEntitlement = async (row: BalanceRow) => {
     if (!canManage) return;
     if (!companyId) {
-      toast.error('Select a company');
+      toast.error('Choose a company in the sidebar');
       return;
     }
     setRecalculatingId(row.employeeId);
@@ -279,14 +242,10 @@ export default function LeaveBalancesPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Link href={companyId ? `/hr/leave?companyId=${encodeURIComponent(companyId)}` : '/hr/leave'}>
+          <Link href="/hr/leave">
             <Button variant="outline">Leave requests</Button>
           </Link>
         </div>
-      </div>
-
-      <div className="mb-5 max-w-xs">
-        <HrCompanySearchSelect value={companyId} onChange={setCompanyFilter} required label="Company" />
       </div>
 
       <Alert className="mb-5 border-sky-500/25 bg-sky-500/5">
@@ -323,7 +282,7 @@ export default function LeaveBalancesPage() {
         </div>
       </div>
 
-      <div className="overflow-x-auto rounded-lg border border-border">
+      <ListTable className="rounded-lg border border-border bg-popover">
         <table className="min-w-full text-sm">
           <thead className="bg-muted/40 text-left text-[11px] uppercase tracking-wide text-muted-foreground">
             <tr>
@@ -334,7 +293,7 @@ export default function LeaveBalancesPage() {
               <th className="px-3 py-2 font-medium text-right">Manual +/-</th>
               <th className="px-3 py-2 font-medium text-right">Used</th>
               <th className="px-3 py-2 font-medium text-right">Remaining</th>
-              {canManage ? <th className="px-3 py-2 font-medium text-right">Actions</th> : null}
+              {canManage ? <RowActionsHead /> : null}
             </tr>
           </thead>
           <tbody>
@@ -357,7 +316,10 @@ export default function LeaveBalancesPage() {
                 const expanded = expandedEmployeeId === row.employeeId;
                 return (
                   <Fragment key={row.employeeId}>
-                  <tr className="border-t border-border/70">
+                  <tr
+                    className={cn('border-t border-border/70', canManage && 'cursor-pointer hover:bg-muted/40')}
+                    {...(canManage ? openOnDoubleClick(() => openAdjustModal(row)) : undefined)}
+                  >
                     <td className="px-3 py-2">
                       <div className="flex items-start gap-2">
                         <Button
@@ -418,70 +380,68 @@ export default function LeaveBalancesPage() {
                       {formatDays(row.remainingDays)}
                     </td>
                     {canManage ? (
-                      <td className="px-3 py-2 text-right">
-                        <div className="flex justify-end gap-1">
-                          <Button size="sm" variant="outline" onClick={() => openAdjustModal(row)}>
-                            Adjust
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={recalculatingId === row.employeeId}
-                            onClick={() => void recalculateEntitlement(row)}
-                          >
-                            {recalculatingId === row.employeeId ? '…' : 'Recalc'}
-                          </Button>
-                        </div>
-                      </td>
+                      <RowActionsCell
+                        actions={[
+                          { label: 'Adjust balance', icon: SlidersHorizontal, onClick: () => openAdjustModal(row) },
+                          {
+                            label: 'Recalculate entitlement',
+                            icon: RefreshCw,
+                            busy: recalculatingId === row.employeeId,
+                            onClick: () => void recalculateEntitlement(row),
+                          },
+                        ]}
+                      />
                     ) : null}
                   </tr>
                   {expanded ? (
                     <tr key={`${row.employeeId}-types`} className="border-t border-border/50 bg-muted/15">
                       <td colSpan={canManage ? 8 : 7} className="px-3 py-3">
-                        <div className="ml-9 overflow-x-auto rounded-md border border-border/70">
-                          <table className="min-w-full text-xs">
-                            <thead className="bg-muted/40 text-left uppercase tracking-wide text-muted-foreground">
-                              <tr>
-                                <th className="px-2 py-1.5 font-medium">Leave type</th>
-                                <th className="px-2 py-1.5 font-medium">Period / rules</th>
-                                <th className="px-2 py-1.5 font-medium text-right">Entitlement</th>
-                                <th className="px-2 py-1.5 font-medium text-right">Used</th>
-                                <th className="px-2 py-1.5 font-medium text-right">Manual</th>
-                                <th className="px-2 py-1.5 font-medium text-right">Remaining</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {row.leaveTypeBalances.map((typeRow) => (
-                                <tr key={typeRow.leaveTypeId} className="border-t border-border/50">
-                                  <td className="px-2 py-1.5">
-                                    <div className="font-medium text-foreground">{typeRow.name}</div>
-                                    <div className="text-[10px] text-muted-foreground">{typeRow.code}</div>
-                                  </td>
-                                  <td className="px-2 py-1.5 text-muted-foreground">
-                                    <div>{typeRow.periodLabel}</div>
-                                    <div className="text-[10px]">{typeRow.rulesSummary || '—'}</div>
-                                  </td>
-                                  <td className="px-2 py-1.5 text-right tabular-nums">
-                                    {typeRow.entitlementDays != null
-                                      ? formatDays(typeRow.entitlementDays)
-                                      : '—'}
-                                  </td>
-                                  <td className="px-2 py-1.5 text-right tabular-nums">
-                                    {formatDays(typeRow.usedDays)}
-                                  </td>
-                                  <td className="px-2 py-1.5 text-right tabular-nums">
-                                    {typeRow.adjustedDays > 0 ? '+' : ''}
-                                    {formatDays(typeRow.adjustedDays)}
-                                  </td>
-                                  <td className="px-2 py-1.5 text-right tabular-nums font-medium">
-                                    {typeRow.remainingDays != null
-                                      ? formatDays(typeRow.remainingDays)
-                                      : '—'}
-                                  </td>
+                        <div className="sm:ml-9">
+                          <ListTable className="rounded-md border border-border/70">
+                            <table className="min-w-full text-xs">
+                              <thead className="bg-muted/40 text-left uppercase tracking-wide text-muted-foreground">
+                                <tr>
+                                  <th className="px-2 py-1.5 font-medium">Leave type</th>
+                                  <th className="px-2 py-1.5 font-medium">Period / rules</th>
+                                  <th className="px-2 py-1.5 font-medium text-right">Entitlement</th>
+                                  <th className="px-2 py-1.5 font-medium text-right">Used</th>
+                                  <th className="px-2 py-1.5 font-medium text-right">Manual</th>
+                                  <th className="px-2 py-1.5 font-medium text-right">Remaining</th>
                                 </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                              </thead>
+                              <tbody>
+                                {row.leaveTypeBalances.map((typeRow) => (
+                                  <tr key={typeRow.leaveTypeId} className="border-t border-border/50">
+                                    <td className="px-2 py-1.5">
+                                      <div className="font-medium text-foreground">{typeRow.name}</div>
+                                      <div className="text-[10px] text-muted-foreground">{typeRow.code}</div>
+                                    </td>
+                                    <td className="px-2 py-1.5 text-muted-foreground">
+                                      <div>{typeRow.periodLabel}</div>
+                                      <div className="text-[10px]">{typeRow.rulesSummary || '—'}</div>
+                                    </td>
+                                    <td className="px-2 py-1.5 text-right tabular-nums">
+                                      {typeRow.entitlementDays != null
+                                        ? formatDays(typeRow.entitlementDays)
+                                        : '—'}
+                                    </td>
+                                    <td className="px-2 py-1.5 text-right tabular-nums">
+                                      {formatDays(typeRow.usedDays)}
+                                    </td>
+                                    <td className="px-2 py-1.5 text-right tabular-nums">
+                                      {typeRow.adjustedDays > 0 ? '+' : ''}
+                                      {formatDays(typeRow.adjustedDays)}
+                                    </td>
+                                    <td className="px-2 py-1.5 text-right tabular-nums font-medium">
+                                      {typeRow.remainingDays != null
+                                        ? formatDays(typeRow.remainingDays)
+                                        : '—'}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </ListTable>
                         </div>
                       </td>
                     </tr>
@@ -513,7 +473,7 @@ export default function LeaveBalancesPage() {
             </tfoot>
           ) : null}
         </table>
-      </div>
+      </ListTable>
 
       <Modal
         isOpen={Boolean(adjustModal)}

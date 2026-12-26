@@ -6,6 +6,7 @@ import { P } from '@/lib/permissions';
 import {
   companyIdWhere,
   getHrAccessibleCompanyIds,
+  hrCompanyScopeOrError,
   requireHrSession,
   requirePerm,
   resolveHrWriteCompanyId,
@@ -41,16 +42,11 @@ async function payrollCatalogCompanyIds(filter: string | null) {
     getHrAccessibleCompanyIds(session.user, P.HR_PAYROLL_SETTINGS),
     getHrAccessibleCompanyIds(session.user, P.HR_COMPENSATION_VIEW),
   ]);
-  let companyIds = [...new Set([...settingsIds, ...compIds])];
-  if (companyIds.length === 0) return { ok: false as const, response: errorResponse('Forbidden', 403) };
+  const accessible = [...new Set([...settingsIds, ...compIds])];
+  const scope = hrCompanyScopeOrError(session.user, accessible, filter);
+  if (!scope.ok) return scope;
 
-  const trimmed = filter?.trim() || null;
-  if (trimmed) {
-    if (!companyIds.includes(trimmed)) return { ok: false as const, response: errorResponse('Forbidden', 403) };
-    companyIds = [trimmed];
-  }
-
-  return { ok: true as const, session, companyIds };
+  return { ok: true as const, session, companyIds: scope.companyIds };
 }
 
 export async function GET(req: Request) {

@@ -1,14 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { Eye, HandCoins } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import { Badge, type BadgeVariant } from '@/components/ui/Badge';
-import { Button, buttonVariants } from '@/components/ui/shadcn/button';
+import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
 import { Skeleton } from '@/components/ui/shadcn/skeleton';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 import { SUPPLIER_HISTORY_VISIBLE_FILTERS, localTodayYmd, type SupplierHistoryFilter } from '@/lib/suppliers/supplierHistoryRules';
 import { cn } from '@/lib/utils';
 import { formatCurrency, formatDate } from '@/lib/utils/formatters';
@@ -179,69 +181,56 @@ export default function SupplierHistory({
         </div>
       </div>
 
-      <div
-        aria-busy={loading}
-        className={cn('min-h-64 overflow-x-auto rounded-2xl border border-border bg-card shadow-sm transition-opacity duration-300 ease-out', loading && loadedOnce && 'opacity-50')}
-      >
-        <table className="w-full min-w-[560px] text-left text-sm">
-          <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground">
-            <tr>
-              {['Date', 'Reference', 'Amount', 'Status', ''].map((heading) => (
-                <th key={heading || 'open'} className="px-3 py-2 font-medium">{heading}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {loading && !loadedOnce ? (
-              Array.from({ length: 5 }).map((_, index) => (
-                <tr key={`skeleton-${index}`} className="border-t border-border">
-                  <td colSpan={columnCount} className="px-3 py-2.5">
-                    <Skeleton className="h-5 w-full" />
-                  </td>
-                </tr>
-              ))
-            ) : rows.length === 0 ? (
+      <div aria-busy={loading} className={cn('transition-opacity duration-300 ease-out', loading && loadedOnce && 'opacity-50')}>
+        <ListTable className="min-h-64 rounded-2xl border border-border bg-card shadow-sm">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground">
               <tr>
-                <td colSpan={columnCount} className="px-3 py-8 text-center text-sm text-muted-foreground">{loading ? 'Loading history…' : 'Nothing in this range.'}</td>
+                {['Date', 'Reference', 'Amount', 'Status'].map((heading) => (
+                  <th key={heading} data-list-title={heading === 'Reference' ? '' : undefined} className="px-3 py-2 font-medium">{heading}</th>
+                ))}
+                <RowActionsHead />
               </tr>
-            ) : (
-              rows.map((row) => (
-                <tr
-                  key={`${row.type}-${row.id}`}
-                  role="link"
-                  tabIndex={0}
-                  data-nav-href={row.href}
-                  aria-label={`Open ${row.reference}`}
-                  onClick={() => router.push(row.href)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') router.push(row.href);
-                  }}
-                  className="cursor-pointer border-t border-border transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none"
-                >
-                  <td className="px-3 py-2.5 whitespace-nowrap text-xs">{formatDate(row.occurredOn)}</td>
-                  <td className="px-3 py-2.5 font-medium">{row.reference}</td>
-                  <td className="px-3 py-2.5 tabular-nums">{row.amount == null ? '—' : formatCurrency(row.amount)}</td>
-                  <td className="px-3 py-2.5">
-                    <Badge label={displayStatus(row)} variant={statusVariant(displayStatus(row))} />
-                  </td>
-                  <td className="px-3 py-2 text-right">
-                    {row.payHref ? (
-                      <Link
-                        href={row.payHref}
-                        data-nav-href={row.payHref}
-                        onClick={(event) => event.stopPropagation()}
-                        onKeyDown={(event) => event.stopPropagation()}
-                        className={buttonVariants({ variant: 'outline', size: 'sm', className: 'h-7 px-3' })}
-                      >
-                        Pay
-                      </Link>
-                    ) : null}
-                  </td>
+            </thead>
+            <tbody>
+              {loading && !loadedOnce ? (
+                Array.from({ length: 5 }).map((_, index) => (
+                  <tr key={`skeleton-${index}`} className="border-t border-border">
+                    <td colSpan={columnCount} className="px-3 py-2.5">
+                      <Skeleton className="h-5 w-full" />
+                    </td>
+                  </tr>
+                ))
+              ) : rows.length === 0 ? (
+                <tr>
+                  <td colSpan={columnCount} className="px-3 py-8 text-center text-sm text-muted-foreground">{loading ? 'Loading history…' : 'Nothing in this range.'}</td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              ) : (
+                rows.map((row) => (
+                  <tr
+                    key={`${row.type}-${row.id}`}
+                    data-nav-href={row.href}
+                    {...openOnDoubleClick(() => router.push(row.href))}
+                    className="cursor-pointer border-t border-border transition-colors hover:bg-muted/50"
+                  >
+                    <td className="px-3 py-2.5 whitespace-nowrap text-xs">{formatDate(row.occurredOn)}</td>
+                    <td className="px-3 py-2.5 font-medium">{row.reference}</td>
+                    <td className="px-3 py-2.5 tabular-nums">{row.amount == null ? '—' : formatCurrency(row.amount)}</td>
+                    <td className="px-3 py-2.5">
+                      <Badge label={displayStatus(row)} variant={statusVariant(displayStatus(row))} />
+                    </td>
+                    <RowActionsCell
+                      actions={[
+                        { label: 'View', icon: Eye, href: row.href },
+                        row.payHref && { label: 'Pay', icon: HandCoins, href: row.payHref },
+                      ]}
+                    />
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </ListTable>
       </div>
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground">{offset === 0 ? 'Latest' : `From row ${offset + 1}`}</p>

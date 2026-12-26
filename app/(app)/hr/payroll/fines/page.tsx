@@ -2,14 +2,16 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { Eye } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-import HrCompanySearchSelect from '@/components/hr/HrCompanySearchSelect';
 import HrPageChrome from '@/components/hr/HrPageChrome';
 import Modal from '@/components/ui/Modal';
 import SearchSelect from '@/components/ui/SearchSelect';
 import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable, TuckedCells } from '@/components/ui/ListTable';
 import { EXTRA_FILE_MAX_COUNT } from '@/lib/hr/employeeExtraFiles';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
 import {
@@ -101,7 +103,7 @@ export default function FineManagementPage() {
   const perms = (session?.user?.permissions ?? []) as string[];
   const canView = session?.user?.isSuperAdmin || perms.includes('hr.payroll.compensation');
 
-  const [companyId, setCompanyId] = useState('');
+  const companyId = session?.user?.activeCompanyId ?? '';
   const [status, setStatus] = useState<StatusFilter>('ALL');
   const [fines, setFines] = useState<FineRow[]>([]);
   const [loading, setLoading] = useState(false);
@@ -155,7 +157,7 @@ export default function FineManagementPage() {
           type="button"
           onClick={() => {
             if (!companyId) {
-              toast.error('Select a company first');
+              toast.error('Choose a company in the sidebar first');
               return;
             }
             setAddOpen(true);
@@ -166,14 +168,6 @@ export default function FineManagementPage() {
       </div>
 
       <div className="mb-4 flex flex-wrap items-end gap-3 rounded-lg border border-border bg-card p-4">
-        <HrCompanySearchSelect
-          value={companyId}
-          onChange={setCompanyId}
-          allowClear
-          label="Company"
-          placeholder="All companies"
-          className="w-56"
-        />
         <div>
           <p className="mb-1 text-xs text-muted-foreground">Status</p>
           <div className="flex flex-wrap gap-1">
@@ -196,8 +190,8 @@ export default function FineManagementPage() {
         </div>
       </div>
 
-      <div className="overflow-x-auto rounded-lg border border-border">
-        <table className="w-full min-w-[860px] text-sm">
+      <ListTable className="rounded-lg border border-border bg-popover">
+        <table className="w-full text-sm">
           <thead>
             <tr className="border-b bg-muted/30 text-left text-xs text-muted-foreground">
               <th className="px-3 py-2">Employee</th>
@@ -205,14 +199,15 @@ export default function FineManagementPage() {
               <th className="px-3 py-2 text-right">Amount</th>
               <th className="px-3 py-2">Deduction</th>
               <th className="px-3 py-2">Status</th>
-              <th className="px-3 py-2">Description</th>
+              <th className="list-tuck px-3 py-2">Description</th>
               <th className="px-3 py-2 text-right">Files</th>
+              <RowActionsHead />
             </tr>
           </thead>
           <tbody>
             {fines.length === 0 ? (
               <tr>
-                <td colSpan={7} className="px-3 py-8 text-center text-sm text-muted-foreground">
+                <td colSpan={8} className="px-3 py-8 text-center text-sm text-muted-foreground">
                   {loading ? 'Loading fines…' : 'No fines in this list.'}
                 </td>
               </tr>
@@ -221,13 +216,14 @@ export default function FineManagementPage() {
                 <tr
                   key={fine.id}
                   className="cursor-pointer border-b border-border/60 hover:bg-muted/40"
-                  onDoubleClick={() => setDetail(fine)}
+                  {...openOnDoubleClick(() => setDetail(fine))}
                 >
                   <td className="px-3 py-2">
                     <div className="font-medium">{employeeLabel(fine)}</div>
                     {fine.employeePreferredName && fine.employeePreferredName !== fine.employeeName ? (
                       <div className="text-xs text-muted-foreground">{fine.employeeName}</div>
                     ) : null}
+                    <TuckedCells items={[{ label: 'Description', value: fine.description }]} />
                   </td>
                   <td className="px-3 py-2 whitespace-nowrap">{fine.fineDate}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatMoney(fine.amount)}</td>
@@ -237,16 +233,17 @@ export default function FineManagementPage() {
                       {fine.status === 'PENDING' ? 'Pending' : fine.status === 'APPROVED' ? 'Approved' : 'Rejected'}
                     </span>
                   </td>
-                  <td className="max-w-[280px] truncate px-3 py-2 text-muted-foreground" title={fine.description}>
+                  <td className="list-tuck max-w-[280px] truncate px-3 py-2 text-muted-foreground" title={fine.description}>
                     {fine.description}
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums">{fine.files.length}</td>
+                  <RowActionsCell actions={[{ label: 'View', icon: Eye, onClick: () => setDetail(fine) }]} />
                 </tr>
               ))
             )}
           </tbody>
         </table>
-      </div>
+      </ListTable>
 
       {addOpen ? (
         <AddFineModal

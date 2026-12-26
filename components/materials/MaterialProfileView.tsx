@@ -11,9 +11,10 @@ import { useBreadcrumbLabel } from '@/components/layout/BreadcrumbLabel';
 import MaterialChangeLog from '@/components/materials/MaterialChangeLog';
 import MaterialDeleteModal from '@/components/materials/MaterialDeleteModal';
 import MaterialFiles from '@/components/materials/MaterialFiles';
-import MaterialMovement, { MovementSkeleton, MovementTable, movementRows } from '@/components/materials/MaterialMovement';
+import MaterialMovement, { MovementSkeleton, MovementTable, StockDifferenceNote, movementRows } from '@/components/materials/MaterialMovement';
 import MaterialPriceHistory from '@/components/materials/MaterialPriceHistory';
 import { materialCard, materialHeading, materialLink } from '@/components/materials/materialStyles';
+import { MaterialSupplierLog } from '@/components/stock/MaterialSupplierLog';
 import { Button } from '@/components/ui/shadcn/button';
 import {
   DropdownMenu,
@@ -32,6 +33,7 @@ import {
   missingMaterialFields,
   warehousesWithStock,
 } from '@/lib/materials/materialProfile';
+import { tradeUom } from '@/lib/materials/materialUnits';
 import { P } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import { formatDate } from '@/lib/utils/formatters';
@@ -53,7 +55,8 @@ const RECENT_ROWS = 5;
 const TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'movement', label: 'Stock movement' },
-  { id: 'price', label: 'Suppliers & price' },
+  { id: 'suppliers', label: 'Suppliers' },
+  { id: 'price', label: 'Price history' },
   { id: 'files', label: 'Files' },
   { id: 'log', label: 'Change log' },
 ] as const;
@@ -257,7 +260,10 @@ function Overview({
             ) : rows.length === 0 ? (
               <p className="py-2 text-sm text-muted-foreground">No stock movement yet. Receipts and dispatches show up here.</p>
             ) : (
-              <MovementTable rows={rows.slice(0, RECENT_ROWS)} currencyCode={currencyCode} />
+              <>
+                <MovementTable rows={rows.slice(0, RECENT_ROWS)} />
+                <StockDifferenceNote difference={report.stockDifference} unit={material.unit} />
+              </>
             )}
           </div>
         </section>
@@ -281,6 +287,8 @@ function Overview({
                   />
                 );
               })}
+              <Fact label="Bought in" value={tradeUom(material, 'buying')?.unitName ?? material.unit} />
+              <Fact label="Sold in" value={tradeUom(material, 'selling')?.unitName ?? material.unit} />
             </dl>
           </section>
         ) : null}
@@ -443,7 +451,7 @@ export default function MaterialProfileView({ materialId }: { materialId: string
             <Figure
               label="Sale price"
               value={material.salePrice != null ? formatUnitPrice(Number(material.salePrice), currencyCode) : 'Not set'}
-              hint={material.salePrice != null ? `Per ${material.unit}, before VAT` : 'Fills proforma and invoice price'}
+              hint={material.salePrice != null ? `Per ${tradeUom(material, 'selling')?.unitName ?? material.unit}, before VAT` : 'Fills proforma and invoice price'}
               tone={material.salePrice != null ? undefined : 'quiet'}
             />
           </dl>
@@ -474,8 +482,13 @@ export default function MaterialProfileView({ materialId }: { materialId: string
       {tab === 'overview' ? (
         <Overview material={material} currencyCode={currencyCode} canEdit={canEdit} editHref={editHref} onOpenMovement={() => openTab('movement')} />
       ) : null}
-      {tab === 'movement' ? <MaterialMovement materialId={materialId} currencyCode={currencyCode} /> : null}
-      {tab === 'price' ? <MaterialPriceHistory material={material} currencyCode={currencyCode} /> : null}
+      {tab === 'movement' ? <MaterialMovement materialId={materialId} /> : null}
+      {tab === 'suppliers' ? (
+        <section className={cn(materialCard, 'p-5 sm:p-6')}>
+          <MaterialSupplierLog materialId={materialId} materialName={material.name} unit={material.unit} currencyCode={currencyCode} />
+        </section>
+      ) : null}
+      {tab === 'price' ? <MaterialPriceHistory materialId={materialId} currencyCode={currencyCode} /> : null}
       {tab === 'files' ? <MaterialFiles material={material} canEdit={canEdit} /> : null}
       {tab === 'log' ? <MaterialChangeLog materialId={materialId} /> : null}
 

@@ -1,57 +1,23 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { Download, PackagePlus, Pencil, Trash2 } from 'lucide-react';
+import { Download, Eye, PackagePlus, Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import Modal from '@/components/ui/Modal';
+import { RowActions } from '@/components/ui/RowActions';
 import { Button } from '@/components/ui/shadcn/button';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/shadcn/tooltip';
 import { useDeleteLocalPurchaseOrderMutation, type LocalPurchaseOrderDetail } from '@/store/hooks';
-
-export function IconButton({
-  label,
-  onClick,
-  children,
-  disabled,
-}: {
-  label: string;
-  onClick: () => void;
-  children: React.ReactNode;
-  disabled?: boolean;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="cursor-pointer"
-          aria-label={label}
-          disabled={disabled}
-          onClick={(event) => {
-            event.stopPropagation();
-            onClick();
-          }}
-        >
-          {children}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
-  );
-}
 
 export default function LpoRowActions({
   order,
+  onView,
   onDownload,
 }: {
-  order: Pick<LocalPurchaseOrderDetail, 'id' | 'editable' | 'filled' | 'lpoNumber'>;
+  order: Pick<LocalPurchaseOrderDetail, 'id' | 'editable' | 'hasReceipt' | 'filled' | 'lpoNumber'>;
+  onView: () => void;
   onDownload: (id: string) => void;
 }) {
-  const router = useRouter();
   const [remove, removeState] = useDeleteLocalPurchaseOrderMutation();
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -66,32 +32,31 @@ export default function LpoRowActions({
   };
 
   return (
-    <div className="flex justify-end">
-      {order.editable ? (
-        <IconButton label="Edit" onClick={() => router.push(`/stock/local-purchase-orders/form?edit=${order.id}`)}>
-          <Pencil className="size-4" />
-        </IconButton>
-      ) : null}
-      {order.editable ? (
-        <IconButton
-          label="Delete"
-          disabled={removeState.isLoading}
-          onClick={() => setConfirmDelete(true)}
-        >
-          <Trash2 className="size-4" />
-        </IconButton>
-      ) : null}
-      {!order.filled ? (
-        <IconButton
-          label="Goods receipt"
-          onClick={() => router.push(`/stock/goods-receipt/receive?lpo=${order.id}`)}
-        >
-          <PackagePlus className="size-4" />
-        </IconButton>
-      ) : null}
-      <IconButton label="Download PDF" onClick={() => onDownload(order.id)}>
-        <Download className="size-4" />
-      </IconButton>
+    <>
+      <RowActions
+        actions={[
+          { label: 'View', icon: Eye, onClick: onView },
+          order.editable && {
+            label: 'Edit',
+            icon: Pencil,
+            pinned: true,
+            href: `/stock/local-purchase-orders/form?edit=${order.id}`,
+          },
+          !order.filled && {
+            label: 'Goods receipt',
+            icon: PackagePlus,
+            href: `/stock/goods-receipt/receive?lpo=${order.id}`,
+          },
+          { label: 'Download PDF', icon: Download, onClick: () => onDownload(order.id) },
+          !order.hasReceipt && {
+            label: 'Delete',
+            icon: Trash2,
+            tone: 'danger',
+            disabled: removeState.isLoading,
+            onClick: () => setConfirmDelete(true),
+          },
+        ]}
+      />
       <LpoDeleteConfirm
         open={confirmDelete}
         lpoNumber={order.lpoNumber}
@@ -99,7 +64,7 @@ export default function LpoRowActions({
         onCancel={() => setConfirmDelete(false)}
         onConfirm={deleteOrder}
       />
-    </div>
+    </>
   );
 }
 

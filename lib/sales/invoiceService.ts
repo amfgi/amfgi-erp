@@ -819,9 +819,10 @@ export async function proformaJobSource(companyId: string, jobId: string, exclud
   const materials = lines.length
     ? await prisma.material.findMany({
         where: { companyId, isActive: true },
-        select: { id: true, ids: true, name: true, externalItemName: true, description: true, unit: true },
+        select: { id: true, ids: true, name: true, externalItemName: true, description: true, unit: true, sellingUom: { select: { unit: { select: { name: true } } } } },
       })
     : [];
+  const sold = materials.map(({ sellingUom, ...material }) => ({ ...material, unit: sellingUom?.unit.name ?? material.unit }));
   return {
     job: {
       id: job.id,
@@ -838,7 +839,7 @@ export async function proformaJobSource(companyId: string, jobId: string, exclud
       description: line.description ?? '',
       quantity: moneyNumber(line.quantity),
       unitPrice: moneyNumber(line.unitPrice),
-      material: matchMaterial(line.item, materials),
+      material: matchMaterial(line.item, sold),
     })),
     payments: receipts
       .map((receipt) => ({

@@ -3,11 +3,13 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
+import { Eye } from 'lucide-react';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import DataTable, { type Column } from '@/components/ui/DataTable';
+import { sumQuantityByUnit } from '@/lib/utils/quantityByUnit';
 import { cn } from '@/lib/utils';
 import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
 import { useGetFactoryProductionsQuery, type FactoryProductionEntry } from '@/store/hooks';
@@ -57,12 +59,8 @@ export default function FactoryProductionListPage() {
 
   const totals = useMemo(() => {
     const lineCount = entries.reduce((sum, entry) => sum + entry.lines.length, 0);
-    const quantity = entries.reduce(
-      (sum, entry) => sum + entry.lines.reduce((lineSum, line) => lineSum + line.quantity, 0),
-      0
-    );
     const warehouses = new Set(entries.map((entry) => entry.warehouseId)).size;
-    return { lineCount, quantity, warehouses };
+    return { lineCount, warehouses };
   }, [entries]);
 
   const columns: Column<LedgerRow>[] = useMemo(
@@ -103,7 +101,9 @@ export default function FactoryProductionListPage() {
         header: 'Quantity',
         render: (entry) => (
           <span className="tabular-nums text-foreground">
-            {formatQty(entry.lines.reduce((sum, line) => sum + line.quantity, 0))}
+            {sumQuantityByUnit(entry.lines)
+              .map((total) => `${formatQty(total.quantity)} ${total.unit}`)
+              .join(', ')}
           </span>
         ),
       },
@@ -195,7 +195,8 @@ export default function FactoryProductionListPage() {
             searchKeys={['productionDate', 'warehouseName', 'notes', 'createdByName', 'materialSummary']}
             enableColumnDisplayOptions
             preferenceKey="stock-factory-production-table"
-            onRowClick={(entry) => setViewEntry(entry)}
+            onRowDoubleClick={(entry) => setViewEntry(entry)}
+            rowActions={(entry) => [{ label: 'View', icon: Eye, onClick: () => setViewEntry(entry) }]}
           />
         </div>
       </section>

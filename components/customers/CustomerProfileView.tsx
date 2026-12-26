@@ -16,6 +16,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/shadcn/alert';
 import { Button } from '@/components/ui/shadcn/button';
 import { Skeleton } from '@/components/ui/shadcn/skeleton';
+import { ListTable } from '@/components/ui/ListTable';
 import { canManageAccounting } from '@/lib/accounting/access';
 import { balanceText, ledgerColumnTotals } from '@/lib/accounting/ledgerColumns';
 import type { MemoPart } from '@/lib/accounting/ledgerMemo';
@@ -257,30 +258,32 @@ function AccountLedgerCard({
                 <p className="px-3 py-4 text-sm text-muted-foreground">No entries on this ledger yet.</p>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[480px] text-left text-sm">
-                    <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground">
-                      <tr>
-                        <th className="px-3 py-2 font-medium">Date</th>
-                        <th className="px-3 py-2 font-medium">No.</th>
-                        <th className="px-3 py-2 font-medium">Memo</th>
-                        <th className="px-3 py-2 text-right font-medium">Debit</th>
-                        <th className="px-3 py-2 text-right font-medium">Credit</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {recent.map((row) => (
-                        <tr key={row.id} className="border-t border-border">
-                          <td className="whitespace-nowrap px-3 py-2 text-xs">{formatDate(row.date)}</td>
-                          <td className="px-3 py-2 font-mono text-xs">{row.num}</td>
-                          <td className="min-w-56 px-3 py-2 text-xs text-muted-foreground">
-                            {row.memo ? <LedgerMemo parts={row.memoParts} /> : row.split || '—'}
-                          </td>
-                          <td className="px-3 py-2 text-right tabular-nums">{row.debitFils ? formatMoney(row.debitFils) : ''}</td>
-                          <td className="px-3 py-2 text-right tabular-nums">{row.creditFils ? formatMoney(row.creditFils) : ''}</td>
+                  <ListTable>
+                    <table className="w-full text-left text-sm">
+                      <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground">
+                        <tr>
+                          <th className="px-3 py-2 font-medium">Date</th>
+                          <th data-list-title="" className="px-3 py-2 font-medium">No.</th>
+                          <th className="px-3 py-2 font-medium">Memo</th>
+                          <th className="px-3 py-2 text-right font-medium">Debit</th>
+                          <th className="px-3 py-2 text-right font-medium">Credit</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {recent.map((row) => (
+                          <tr key={row.id} className="border-t border-border">
+                            <td className="whitespace-nowrap px-3 py-2 text-xs">{formatDate(row.date)}</td>
+                            <td className="px-3 py-2 font-mono text-xs">{row.num}</td>
+                            <td className="min-w-56 px-3 py-2 text-xs text-muted-foreground">
+                              {row.memo ? <LedgerMemo parts={row.memoParts} /> : row.split || '—'}
+                            </td>
+                            <td className="px-3 py-2 text-right tabular-nums">{row.debitFils ? formatMoney(row.debitFils) : ''}</td>
+                            <td className="px-3 py-2 text-right tabular-nums">{row.creditFils ? formatMoney(row.creditFils) : ''}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </ListTable>
                   {report && report.rows.length > recent.length ? (
                     <p className="border-t border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
                       Latest {recent.length} of {report.rows.length} entries. Open the ledger for the full list.
@@ -714,8 +717,8 @@ export default function CustomerProfileView({ customerId }: { customerId: string
                   <p className="mt-3 text-sm text-muted-foreground">No contacts saved.</p>
                 ) : (
                   <div className="mt-3 overflow-hidden rounded-xl border border-border">
-                    <div className="overflow-x-auto">
-                    <table className="w-full min-w-[480px] text-left text-sm">
+                    <ListTable>
+                    <table className="w-full text-left text-sm">
                       <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground">
                         <tr>
                           <th className="px-3 py-2 font-medium">Name</th>
@@ -742,7 +745,7 @@ export default function CustomerProfileView({ customerId }: { customerId: string
                         ))}
                       </tbody>
                     </table>
-                    </div>
+                    </ListTable>
                   </div>
                 )}
               </section>

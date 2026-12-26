@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { Copy, Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import PayFormulaBuilder from '@/components/hr/PayFormulaBuilder';
@@ -14,6 +15,7 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/shadcn/collapsible';
 import { Input } from '@/components/ui/shadcn/input';
+import { openOnDoubleClick, RowActions } from '@/components/ui/RowActions';
 import { labelForCompensationInput } from '@/lib/hr/payroll/formulaLabels';
 import { formulaScriptForMode } from '@/lib/hr/payroll/formulaModeScripts';
 import { DEFAULT_PAY_TYPE_TEMPLATES } from '@/lib/hr/payroll/payTypeTemplates';
@@ -197,7 +199,7 @@ export default function PayTypeEditorTable({
     const tpl = DEFAULT_PAY_TYPE_TEMPLATES.find((t) => t.code === templateCode);
     if (!tpl) return;
     if (!companyId) {
-      toast.error('Select a company');
+      toast.error('Choose a company in the sidebar');
       return;
     }
     onSavingChange(true);
@@ -227,7 +229,7 @@ export default function PayTypeEditorTable({
       return;
     }
     if (!companyId) {
-      toast.error('Select a company');
+      toast.error('Choose a company in the sidebar');
       return;
     }
     if (mode === 'CUSTOM' && !formulaScript.trim()) {
@@ -325,7 +327,8 @@ export default function PayTypeEditorTable({
               return (
                 <div
                   key={row.id}
-                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-muted/20"
+                  className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3 hover:bg-muted/20"
+                  {...openOnDoubleClick(() => openEdit(row))}
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -345,19 +348,13 @@ export default function PayTypeEditorTable({
                       </p>
                     ) : null}
                   </div>
-                  <div className="flex shrink-0 gap-1">
-                    <Button size="sm" variant="outline" onClick={() => openEdit(row)}>
-                      Edit
-                    </Button>
-                    {row.isSystem ? (
-                      <Button size="sm" variant="ghost" disabled={saving} onClick={() => void cloneTemplate(row.code)}>
-                        Duplicate
-                      </Button>
-                    ) : null}
-                    <Button size="sm" variant="ghost" disabled={saving} onClick={() => void remove(row)}>
-                      Delete
-                    </Button>
-                  </div>
+                  <RowActions
+                    actions={[
+                      { label: 'Edit', icon: Pencil, onClick: () => openEdit(row) },
+                      row.isSystem && { label: 'Duplicate', icon: Copy, disabled: saving, onClick: () => void cloneTemplate(row.code) },
+                      { label: 'Delete', icon: Trash2, tone: 'danger', disabled: saving, onClick: () => void remove(row) },
+                    ]}
+                  />
                 </div>
               );
             })}

@@ -4,18 +4,20 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { Eye } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import HrPageChrome from '@/components/hr/HrPageChrome';
-import HrCompanySearchSelect from '@/components/hr/HrCompanySearchSelect';
 import SearchSelect from '@/components/ui/SearchSelect';
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
 import { cn } from '@/lib/utils';
 import { daysInMonth, sumMoney } from '@/lib/hr/payroll/calendar';
 import { payrollFineLineLabel, sumPayrollFineAmount } from '@/lib/hr/payroll/payrollFineDeduction';
 import PayPreviewExportModal from '@/components/hr/PayPreviewExportModal';
+import { ListTable } from '@/components/ui/ListTable';
 import { isPayPreviewPendingCompensationRow } from '@/lib/hr/payroll/payPreviewRowStatus';
 import { readApiJson } from '@/lib/utils/readApiResponse';
 
@@ -324,7 +326,7 @@ function DayBreakdownTable({
     finalGross != null && Math.abs(dayTotalAfterFine - finalGross) < 1 ? finalGross : dayTotalAfterFine;
 
   return (
-    <div className="overflow-x-auto rounded-md border border-border">
+    <ListTable className="rounded-md border border-border">
       <table className="w-full min-w-[1120px] text-xs">
         <thead>
           <tr className="border-b bg-muted/30 text-left text-muted-foreground">
@@ -408,7 +410,7 @@ function DayBreakdownTable({
           )}
         </tfoot>
       </table>
-    </div>
+    </ListTable>
   );
 }
 
@@ -575,18 +577,13 @@ export default function PayrollPreviewPage() {
   const canView = session?.user?.isSuperAdmin || perms.includes('hr.payroll.compensation');
 
   const [month, setMonth] = useState(() => searchParams.get('month') || currentMonth());
-  const [companyId, setCompanyId] = useState(() => searchParams.get('companyId')?.trim() ?? '');
+  const companyId = session?.user?.activeCompanyId ?? '';
   const [filterEmployeeId, setFilterEmployeeId] = useState(() => searchParams.get('employeeId') ?? '');
   const [employeeOptions, setEmployeeOptions] = useState<EmployeeOption[]>([]);
   const [preview, setPreview] = useState<PreviewPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [detailEmployee, setDetailEmployee] = useState<PreviewEmployee | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
-
-  const setCompanyFilter = useCallback((next: string) => {
-    setCompanyId(next);
-    setFilterEmployeeId('');
-  }, []);
 
   useEffect(() => {
     if (!canView) return;
@@ -630,7 +627,6 @@ export default function PayrollPreviewPage() {
   useEffect(() => {
     const q = new URLSearchParams();
     if (month) q.set('month', month);
-    if (companyId) q.set('companyId', companyId);
     if (filterEmployeeId) q.set('employeeId', filterEmployeeId);
     const next = q.toString();
     const current =
@@ -638,7 +634,7 @@ export default function PayrollPreviewPage() {
     if (next !== current) {
       router.replace(next ? `/hr/payroll/preview?${next}` : '/hr/payroll/preview', { scroll: false });
     }
-  }, [month, companyId, filterEmployeeId, router]);
+  }, [month, filterEmployeeId, router]);
 
   const searchItems = useMemo(
     () =>
@@ -685,14 +681,6 @@ export default function PayrollPreviewPage() {
       </div>
 
       <div className="mb-4 flex flex-wrap items-end gap-3 rounded-lg border border-border bg-card p-4">
-        <HrCompanySearchSelect
-          value={companyId}
-          onChange={setCompanyFilter}
-          allowClear
-          label="Company"
-          placeholder="All companies"
-          className="w-56"
-        />
         <div>
           <label className="text-xs text-muted-foreground">Month</label>
           <Input type="month" className="w-40" value={month} onChange={(e) => setMonth(e.target.value)} />
@@ -763,7 +751,7 @@ export default function PayrollPreviewPage() {
               No calculable rows for this month. Assign compensation on employee profiles first.
             </p>
           ) : (
-            <div className="overflow-x-auto rounded-lg border border-border">
+            <ListTable className="rounded-lg border border-border bg-popover">
               <table className="w-full min-w-[1680px] text-sm">
                 <thead>
                   <tr className="border-b bg-muted/40 text-left text-xs uppercase text-muted-foreground">
@@ -783,6 +771,7 @@ export default function PayrollPreviewPage() {
                     <th className="px-3 py-2 text-right">Deduction</th>
                     <th className="px-3 py-2 text-right">WPS</th>
                     <th className="px-3 py-2 text-right">Gross</th>
+                    <RowActionsHead />
                   </tr>
                 </thead>
                 <tbody>
@@ -793,14 +782,14 @@ export default function PayrollPreviewPage() {
                       <tr
                         key={`${row.companyId ?? ''}:${row.employeeId}`}
                         className={cn(
-                          'border-b transition-colors',
+                          'border-b border-border transition-colors',
                           pendingCompensation
                             ? 'bg-amber-50/60 dark:bg-amber-950/20'
                             : 'cursor-pointer hover:bg-muted/30'
                         )}
-                        onDoubleClick={
-                          pendingCompensation ? undefined : () => setDetailEmployee(row)
-                        }
+                        {...(
+                          pendingCompensation ? undefined : openOnDoubleClick(() => setDetailEmployee(row))
+                        )}
                         title={
                           pendingCompensation
                             ? row.skipReason ?? undefined
@@ -876,12 +865,17 @@ export default function PayrollPreviewPage() {
                         <td className="px-3 py-2 text-right font-medium tabular-nums">
                           {pendingCompensation ? '—' : formatMoney(row.gross)}
                         </td>
+                        <RowActionsCell
+                          actions={[
+                            !pendingCompensation && { label: 'View', icon: Eye, onClick: () => setDetailEmployee(row) },
+                          ]}
+                        />
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
-            </div>
+            </ListTable>
           )}
 
           {skipped.length > 0 ? (

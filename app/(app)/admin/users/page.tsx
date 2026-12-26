@@ -2,6 +2,7 @@
 
 import { useDeferredValue, useEffect, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { Pencil, Power, Trash2 } from 'lucide-react';
 
 import { Badge } from '@/components/ui/shadcn/badge';
 import { Button } from '@/components/ui/shadcn/button';
@@ -14,6 +15,7 @@ import { PERMISSION_GROUPS } from '@/lib/permissions';
 import { isSuperAdminSelfTarget } from '@/lib/auth/userSelfProtection';
 import { cn } from '@/lib/utils';
 import type { Column } from '@/components/ui/DataTable';
+import type { RowActionList } from '@/components/ui/RowActions';
 import type { User } from '@/store/api/adminEndpoints/users';
 import { DEFAULT_LIST_PAGE_SIZE } from '@/lib/pagination/serverList';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
@@ -382,45 +384,28 @@ export default function AdminUsersPage() {
           </Badge>
         ),
     },
-    {
-      key: 'actions',
-      header: '',
-      render: (u) => {
-        const selfProtected = Boolean(currentUserId && isSuperAdminSelfTarget(currentUserId, u) && u.isActive);
-        const selfService = isEmployeeSelfServiceAccount(u);
-        return (
-        <div className="flex justify-end gap-2">
-          {!selfService ? (
-            <Button type="button" size="sm" variant="ghost" onClick={() => openEdit(u)}>
-              Edit
-            </Button>
-          ) : null}
-          {selfService ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="destructive"
-              onClick={() => void handleDeleteSelfService(u)}
-            >
-              Delete
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              variant={u.isActive ? 'destructive' : 'default'}
-              disabled={selfProtected}
-              title={selfProtected ? 'Super admins cannot deactivate their own account' : undefined}
-              onClick={() => void handleToggleActive(u)}
-            >
-              {u.isActive ? 'Deactivate' : 'Activate'}
-            </Button>
-          )}
-        </div>
-        );
-      },
-    },
   ];
+
+  const rowActions = (u: User): RowActionList => {
+    if (isEmployeeSelfServiceAccount(u)) {
+      return [{ label: 'Delete', icon: Trash2, tone: 'danger', onClick: () => void handleDeleteSelfService(u) }];
+    }
+    const selfProtected = Boolean(currentUserId && isSuperAdminSelfTarget(currentUserId, u) && u.isActive);
+    return [
+      { label: 'Edit', icon: Pencil, onClick: () => openEdit(u) },
+      {
+        label: selfProtected
+          ? 'Super admins cannot deactivate their own account'
+          : u.isActive
+            ? 'Deactivate'
+            : 'Activate',
+        icon: Power,
+        tone: u.isActive ? 'danger' : 'success',
+        disabled: selfProtected,
+        onClick: () => void handleToggleActive(u),
+      },
+    ];
+  };
 
   const emptyText =
     totalUsers === 0 ? 'No users found.' : 'No users match the current tab and filters.';
@@ -534,6 +519,8 @@ export default function AdminUsersPage() {
         loading={dataTableLoading}
         emptyText={emptyText}
         preferenceKey={`admin-users-${userTab}`}
+        onRowDoubleClick={userTab === 'erp' ? openEdit : undefined}
+        rowActions={rowActions}
         serverPagination={{
           page,
           pageSize,

@@ -52,6 +52,39 @@ export function summarizeLpoLines(
   };
 }
 
+export type LpoChangeLine = {
+  materialId: string;
+  quantity: number;
+  quantityUomId: string | null;
+};
+
+/**
+ * What stops an edit of an LPO that is part received, or null. A receipt finds its LPO line by material
+ * and counts in the line's unit, so a received material keeps its line and unit, and its quantity
+ * does not go below what was received or billed.
+ */
+export function lpoChangeProblem(
+  current: Array<LpoChangeLine & { materialName: string }>,
+  next: LpoChangeLine[],
+  usedQty: (materialId: string) => number,
+): string | null {
+  for (const line of current) {
+    const used = usedQty(line.materialId);
+    if (used <= LPO_QTY_TOLERANCE) continue;
+    const changed = next.find((row) => row.materialId === line.materialId);
+    if (!changed) return `${line.materialName} is already on a goods receipt, so it cannot be removed`;
+    if ((changed.quantityUomId ?? null) !== (line.quantityUomId ?? null)) {
+      return `${line.materialName} is already on a goods receipt, so its unit cannot change`;
+    }
+    // A line received above its quantity may stay as it was.
+    const lowest = Math.min(used, line.quantity);
+    if (changed.quantity + LPO_QTY_TOLERANCE < lowest) {
+      return `${line.materialName} cannot go below ${Number(lowest.toFixed(3))}, the quantity already received or billed`;
+    }
+  }
+  return null;
+}
+
 export type LpoReceiptLineMark = {
   qty: boolean;
   short: boolean;

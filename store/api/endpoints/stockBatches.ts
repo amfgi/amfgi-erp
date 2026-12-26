@@ -20,6 +20,10 @@ export interface StockBatch {
   quantityReceived: number;
   quantityAvailable: number;
   quantityConsumed: number;
+  quantityMoved: number;
+  quantityCancelled: number;
+  /** Taken off by a receipt adjustment or a manual stock adjustment. */
+  quantityAdjusted: number;
   unitCost: number;
   totalCost: number;
   receivedDate: string;

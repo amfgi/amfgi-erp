@@ -2,20 +2,21 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { Pencil, Power, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-import HrCompanySearchSelect, { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
 import HrPageChrome from '@/components/hr/HrPageChrome';
 import { Badge } from '@/components/ui/shadcn/badge';
 import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
+import { openOnDoubleClick, RowActions } from '@/components/ui/RowActions';
 import {
   EMPLOYEE_META_KIND_LABELS,
   EMPLOYEE_META_KINDS,
   type EmployeeMetaKind,
   type EmployeeMetaOptionRow,
 } from '@/lib/hr/employeeMetaOptions';
-import { resolveDefaultHrCompanyId, writeHrPreferredCompanyId } from '@/lib/hr/hrCompanyPreference';
+import { cn } from '@/lib/utils';
 import { readApiJson } from '@/lib/utils/readApiResponse';
 
 const labelClass = 'text-[11px] font-medium uppercase tracking-wide text-muted-foreground';
@@ -65,7 +66,7 @@ function MetaSection({
       }
     } else {
       if (!companyId) {
-        toast.error('Select a company');
+        toast.error('Choose a company in the sidebar');
         setSaving(false);
         return;
       }
@@ -83,6 +84,11 @@ function MetaSection({
       }
     }
     setSaving(false);
+  };
+
+  const startEdit = (row: EmployeeMetaOptionRow) => {
+    setEditingId(row.id);
+    setName(row.name);
   };
 
   const toggleActive = async (row: EmployeeMetaOptionRow) => {
@@ -150,30 +156,30 @@ function MetaSection({
           <p className="p-4 text-sm text-muted-foreground">No options yet.</p>
         ) : (
           sectionRows.map((row) => (
-            <div key={row.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+            <div
+              key={row.id}
+              className={cn(
+                'flex items-center justify-between gap-2 px-4 py-2.5',
+                canEdit && 'cursor-pointer hover:bg-muted/40',
+              )}
+              {...(canEdit && !saving ? openOnDoubleClick(() => startEdit(row)) : undefined)}
+            >
               <span className="text-sm font-medium">{row.name}</span>
               <div className="flex items-center gap-2">
                 {!row.isActive ? <Badge variant="outline">Inactive</Badge> : null}
                 {canEdit ? (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={saving}
-                      onClick={() => {
-                        setEditingId(row.id);
-                        setName(row.name);
-                      }}
-                    >
-                      Edit
-                    </Button>
-                    <Button size="sm" variant="ghost" disabled={saving} onClick={() => void toggleActive(row)}>
-                      {row.isActive ? 'Deactivate' : 'Activate'}
-                    </Button>
-                    <Button size="sm" variant="ghost" disabled={saving} onClick={() => void remove(row)}>
-                      Delete
-                    </Button>
-                  </>
+                  <RowActions
+                    actions={[
+                      { label: 'Edit', icon: Pencil, disabled: saving, onClick: () => startEdit(row) },
+                      {
+                        label: row.isActive ? 'Deactivate' : 'Activate',
+                        icon: Power,
+                        disabled: saving,
+                        onClick: () => void toggleActive(row),
+                      },
+                      { label: 'Delete', icon: Trash2, tone: 'danger', disabled: saving, onClick: () => void remove(row) },
+                    ]}
+                  />
                 ) : null}
               </div>
             </div>
@@ -188,27 +194,10 @@ export default function EmploymentOptionsSettingsPage() {
   const { data: session } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const canManage = session?.user?.isSuperAdmin || perms.includes('hr.employee.edit');
-  const { options: companyOptions } = useHrAccessibleCompanies();
-  const [companyId, setCompanyId] = useState('');
+  const companyId = session?.user?.activeCompanyId ?? '';
 
   const [rows, setRows] = useState<EmployeeMetaOptionRow[]>([]);
   const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    if (companyOptions.length === 0) return;
-    setCompanyId((current) => {
-      if (current && companyOptions.some((option) => option.id === current)) return current;
-      return resolveDefaultHrCompanyId(
-        companyOptions.map((option) => option.id),
-        session?.user?.activeCompanyId,
-      );
-    });
-  }, [companyOptions, session?.user?.activeCompanyId]);
-
-  const handleCompanyChange = (nextCompanyId: string) => {
-    setCompanyId(nextCompanyId);
-    writeHrPreferredCompanyId(nextCompanyId || null);
-  };
 
   const load = useCallback(async () => {
     if (!companyId) {
@@ -251,9 +240,6 @@ export default function EmploymentOptionsSettingsPage() {
             Manage designation, department, employment type, and signature group lists used on employee profiles and
             attendance signature sheets.
           </p>
-        </div>
-        <div className="w-full max-w-xs">
-          <HrCompanySearchSelect value={companyId} onChange={handleCompanyChange} required label="Company" />
         </div>
       </div>
 

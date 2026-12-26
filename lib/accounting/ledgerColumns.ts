@@ -21,6 +21,15 @@ export function ledgerColumnTotals(rows: ReadonlyArray<{ debitFils: number; cred
   return { debitFils, creditFils, netFils: debitFils - creditFils };
 }
 
+/** The balance after each row, debit less credit, carried on from the balance before the first one. */
+export function runningBalances(openingFils: number, rows: ReadonlyArray<{ debitFils: number; creditFils: number }>): number[] {
+  let balance = openingFils;
+  return rows.map((row) => {
+    balance += row.debitFils - row.creditFils;
+    return balance;
+  });
+}
+
 /** Splits a debit less credit balance into an amount without a sign and the side it is on. */
 export function balanceSide(fils: number): { fils: number; side: 'Debit' | 'Credit' | '' } {
   return { fils: Math.abs(fils), side: fils > 0 ? 'Debit' : fils < 0 ? 'Credit' : '' };

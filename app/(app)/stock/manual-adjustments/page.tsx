@@ -11,6 +11,7 @@ import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Button } from '@/components/ui/shadcn/button';
 import FileInput from '@/components/ui/FileInput';
 import Modal from '@/components/ui/Modal';
+import { ListTable } from '@/components/ui/ListTable';
 import {
   mapManualStockAdjustmentImportRows,
   parseManualStockAdjustmentText,
@@ -589,12 +590,12 @@ export default function ManualStockAdjustmentsPage() {
           </div>
         </div>
 
-        <div className="mt-4 overflow-x-auto rounded-lg border border-border">
+        <ListTable className="mt-4 rounded-lg border border-border">
           <table className="min-w-full border-collapse text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400">
                 <th className="px-3 py-3">Created</th>
-                <th className="px-3 py-3">Reference</th>
+                <th data-list-title="" className="px-3 py-3">Reference</th>
                 <th className="px-3 py-3">Status</th>
                 <th className="px-3 py-3">Lines</th>
                 <th className="px-3 py-3">Net delta</th>
@@ -649,7 +650,7 @@ export default function ManualStockAdjustmentsPage() {
               )}
             </tbody>
           </table>
-        </div>
+        </ListTable>
       </section>
 
       <Modal

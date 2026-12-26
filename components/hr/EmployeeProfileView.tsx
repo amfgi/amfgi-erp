@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { useRouter } from 'next/navigation';
 import { useBreadcrumbLabel } from '@/components/layout/BreadcrumbLabel';
 import { useSession } from 'next-auth/react';
+import { ExternalLink, Eye, Pencil, Trash2 } from 'lucide-react';
 import FileInput from '@/components/ui/FileInput';
 import { Button } from '@/components/ui/shadcn/button';
 import Modal from '@/components/ui/Modal';
@@ -71,6 +72,8 @@ import { driveStoredUrlToOpenUrl } from '@/lib/utils/googleDriveUrl';
 import toast from 'react-hot-toast';
 
 import { DateField } from '@/components/ui/DateField';
+import { openOnDoubleClick, RowActions, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 type Tab = 'overview' | 'visa' | 'documents' | 'compensation' | 'access' | 'records';
 
 interface CatalogDocType {
@@ -173,6 +176,11 @@ async function readApiJson(res: Response): Promise<{ success?: boolean; error?: 
 
 function driveFileWebViewUrl(url: string | null | undefined): string | null {
   return driveStoredUrlToOpenUrl(url);
+}
+
+function openDocumentFile(url: string | null | undefined) {
+  const href = driveFileWebViewUrl(url);
+  if (href) window.open(href, '_blank', 'noopener,noreferrer');
 }
 
 function daysUntil(iso: string | null | undefined): number | null {
@@ -547,6 +555,11 @@ export function EmployeeProfileView({ employeeId }: { employeeId: string }) {
       await load();
     }
     setBusyKey(null);
+  };
+
+  const editVisa = (visa: VisaRow) => {
+    setEditingVisa(visa);
+    setShowVisaForm(false);
   };
 
   const deleteVisa = async (vid: string) => {
@@ -1479,14 +1492,14 @@ export function EmployeeProfileView({ employeeId }: { employeeId: string }) {
                 </form>
               )}
 
-              <div className="overflow-hidden rounded-2xl border border-white/10">
+              <ListTable className="rounded-2xl border border-white/10 bg-popover">
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-white/10 bg-slate-950/80 text-xs uppercase text-slate-500">
                     <tr>
                       <th className="px-4 py-3">Period</th>
                       <th className="px-4 py-3">Validity</th>
                       <th className="px-4 py-3">Status</th>
-                      {canVisaShowActions && <th className="px-4 py-3 w-44">Actions</th>}
+                      {canVisaShowActions && <RowActionsHead />}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5">
@@ -1503,7 +1516,10 @@ export function EmployeeProfileView({ employeeId }: { employeeId: string }) {
                         const isExpanded = expandedVisaId === v.id;
                         return (
                         <Fragment key={v.id}>
-                        <tr className="text-slate-200">
+                        <tr
+                          className={canVisaEdit ? 'cursor-pointer text-slate-200 hover:bg-white/5' : 'text-slate-200'}
+                          {...(canVisaEdit && !isBusy ? openOnDoubleClick(() => editVisa(v)) : undefined)}
+                        >
                           <td className="px-4 py-3">
                             <div className="font-medium text-white">{v.label}</div>
                             <div className="text-xs text-slate-500">
@@ -1527,28 +1543,12 @@ export function EmployeeProfileView({ employeeId }: { employeeId: string }) {
                             <VisaStatusPill status={v.status} />
                           </td>
                           {canVisaShowActions && (
-                            <td className="px-4 py-3">
-                              <div className="flex flex-wrap gap-2">
-                                {canVisaEdit ? (
-                                <button
-                                  type="button"
-                                  className="text-xs font-medium text-emerald-400 hover:text-emerald-300"
-                                  disabled={isBusy}
-                                  onClick={() => {
-                                    setEditingVisa(v);
-                                    setShowVisaForm(false);
-                                  }}
-                                >
-                                  Edit
-                                </button>
-                                ) : null}
-                                {canVisaDelete ? (
-                                <button type="button" className="text-xs text-red-400 hover:text-red-300 disabled:opacity-50" disabled={isBusy} onClick={() => deleteVisa(v.id)}>
-                                  Delete
-                                </button>
-                                ) : null}
-                              </div>
-                            </td>
+                            <RowActionsCell
+                              actions={[
+                                canVisaEdit && { label: 'Edit', icon: Pencil, disabled: isBusy, onClick: () => editVisa(v) },
+                                canVisaDelete && { label: 'Delete', icon: Trash2, tone: 'danger', disabled: isBusy, onClick: () => deleteVisa(v.id) },
+                              ]}
+                            />
                           )}
                         </tr>
                         {isExpanded && (
@@ -1565,16 +1565,11 @@ export function EmployeeProfileView({ employeeId }: { employeeId: string }) {
                                           <p className="font-medium text-slate-200">{employeeDocumentDisplayName(d)}</p>
                                           <p className="text-slate-500">{d.documentNumber ?? 'No number'} / {d.expiryDate ? toInputDate(d.expiryDate) : 'No expiry'}</p>
                                         </div>
-                                        {d.mediaUrl && (
-                                          <a
-                                            href={driveFileWebViewUrl(d.mediaUrl) ?? '#'}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="text-emerald-400 hover:text-emerald-300"
-                                          >
-                                            Open
-                                          </a>
-                                        )}
+                                        <RowActions
+                                          actions={[
+                                            Boolean(d.mediaUrl) && { label: 'Open file', icon: ExternalLink, onClick: () => openDocumentFile(d.mediaUrl) },
+                                          ]}
+                                        />
                                       </div>
                                     ))}
                                   </div>
@@ -1588,7 +1583,7 @@ export function EmployeeProfileView({ employeeId }: { employeeId: string }) {
                     )}
                   </tbody>
                 </table>
-              </div>
+              </ListTable>
             </div>
           )}
 
@@ -1970,7 +1965,7 @@ export function EmployeeProfileView({ employeeId }: { employeeId: string }) {
               ) : (
                 <div className="space-y-2">
                   <p className="text-xs text-slate-500">Double-click a row to view details.</p>
-                  <div className="overflow-hidden rounded-2xl border border-white/10">
+                  <ListTable className="rounded-2xl border border-white/10 bg-popover">
                   <table className="w-full text-left text-sm">
                     <thead className="border-b border-white/10 bg-slate-950/80 text-xs uppercase text-slate-500">
                       <tr>
@@ -1978,7 +1973,7 @@ export function EmployeeProfileView({ employeeId }: { employeeId: string }) {
                         <th className="px-4 py-3">Number</th>
                         <th className="px-4 py-3">Validity</th>
                         <th className="px-4 py-3">Visa link</th>
-                        <th className="px-4 py-3">File</th>
+                        <RowActionsHead />
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/5">
@@ -1995,7 +1990,7 @@ export function EmployeeProfileView({ employeeId }: { employeeId: string }) {
                           <tr
                             key={d.id}
                             className="group cursor-pointer text-slate-600 transition-colors duration-150 hover:bg-muted/50 dark:text-slate-200 dark:hover:bg-white/5"
-                            onDoubleClick={() => setViewingDoc(d)}
+                            {...openOnDoubleClick(() => setViewingDoc(d))}
                           >
                             <td className="px-4 py-3 font-medium text-slate-900 transition-colors group-hover:text-emerald-800 dark:text-white dark:group-hover:text-emerald-100">
                               {employeeDocumentDisplayName(d)}
@@ -2007,28 +2002,19 @@ export function EmployeeProfileView({ employeeId }: { employeeId: string }) {
                             <td className="px-4 py-3 text-xs text-slate-600 transition-colors group-hover:text-slate-900 dark:text-slate-300 dark:group-hover:text-slate-100">
                               {d.visaPeriod?.label ?? '-'}
                             </td>
-                            <td className="px-4 py-3 text-xs">
-                              {d.mediaUrl ? (
-                                <a
-                                  href={driveFileWebViewUrl(d.mediaUrl) ?? '#'}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="font-medium text-emerald-400 hover:text-emerald-300"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  Open
-                                </a>
-                              ) : (
-                                '-'
-                              )}
-                            </td>
+                            <RowActionsCell
+                              actions={[
+                                { label: 'View', icon: Eye, onClick: () => setViewingDoc(d) },
+                                Boolean(d.mediaUrl) && { label: 'Open file', icon: ExternalLink, onClick: () => openDocumentFile(d.mediaUrl) },
+                              ]}
+                            />
                           </tr>
                           );
                         })
                       )}
                     </tbody>
                   </table>
-                  </div>
+                  </ListTable>
                 </div>
               )}
 

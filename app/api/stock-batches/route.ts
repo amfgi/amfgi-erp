@@ -4,7 +4,8 @@ import { parseListLimit, parseListOffset } from '@/lib/pagination/serverList';
 import { transferIdFromMeta, warehouseTransferRefs } from '@/lib/stock/warehouseTransferDocument';
 import { parseWarehouseTransferNumber } from '@/lib/stock/warehouseTransferConstants';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
-import { decimalToNumberOrZero } from '@/lib/utils/decimal';
+import { decimalToNumberOrZero, roundStockQty } from '@/lib/utils/decimal';
+import { parseReceiptCancellationMetadata } from '@/lib/utils/receiptCancellation';
 import type { Prisma } from '@prisma/client';
 
 const stockBatchListInclude = {
@@ -34,6 +35,7 @@ const stockBatchListInclude = {
         select: {
           id: true,
           type: true,
+          quantity: true,
           date: true,
           jobId: true,
         },
@@ -54,7 +56,22 @@ type TransferRefs = Awaited<ReturnType<typeof warehouseTransferRefs>>;
 function serializeStockBatchRow(row: StockBatchRow, transfers: TransferRefs) {
   const quantityReceived = decimalToNumberOrZero(row.quantityReceived);
   const quantityAvailable = decimalToNumberOrZero(row.quantityAvailable);
-  const consumedQty = quantityReceived - quantityAvailable;
+  const linkedQuantity = (matches: (transaction: StockBatchRow['transactionLinks'][number]['transaction']) => boolean) =>
+    row.transactionLinks.reduce(
+      (sum, link) => (matches(link.transaction) ? sum + decimalToNumberOrZero(link.quantityFromBatch) : sum),
+      0
+    );
+  const isCancelled = parseReceiptCancellationMetadata(row.notes).isCancelled;
+  const quantityMoved = linkedQuantity((transaction) => transaction.type === 'TRANSFER_OUT');
+  const quantityReversed = linkedQuantity((transaction) => transaction.type === 'REVERSAL');
+  const quantityCancelled = isCancelled ? quantityReversed : 0;
+  const quantityAdjusted =
+    linkedQuantity(
+      (transaction) => transaction.type === 'ADJUSTMENT' && decimalToNumberOrZero(transaction.quantity) < 0
+    ) + (isCancelled ? 0 : quantityReversed);
+  const quantityConsumed = roundStockQty(
+    quantityReceived - quantityAvailable - quantityMoved - quantityCancelled - quantityAdjusted
+  );
   const latestUsage = row.transactionLinks[0]?.transaction;
   const issueLinkCount = row.transactionLinks.filter((link) => link.transaction.type === 'STOCK_OUT').length;
 
@@ -73,7 +90,10 @@ function serializeStockBatchRow(row: StockBatchRow, transfers: TransferRefs) {
     supplierName: row.supplierRef?.name ?? row.supplier ?? null,
     quantityReceived,
     quantityAvailable,
-    quantityConsumed: consumedQty,
+    quantityConsumed,
+    quantityMoved,
+    quantityCancelled,
+    quantityAdjusted,
     unitCost: decimalToNumberOrZero(row.unitCost),
     totalCost: decimalToNumberOrZero(row.totalCost),
     receivedDate: row.receivedDate,

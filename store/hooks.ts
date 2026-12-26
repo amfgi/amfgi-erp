@@ -73,6 +73,7 @@ export {
   useLazyGetMaterialTransactionReportQuery,
   type Material,
   type MaterialUpdateInput,
+  type MaterialCreateInput,
   type MaterialUomDto,
   type MaterialAssembly,
   type MaterialAssemblyRow,
@@ -223,6 +224,7 @@ export {
 } from './api/endpoints/sales';
 
 export {
+  useGetDashboardOverviewQuery,
   useGetStockValuationQuery,
   useGetConsumptionQuery,
   useGetJobProfitabilityQuery,

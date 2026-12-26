@@ -2,14 +2,14 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-import HrCompanySearchSelect, { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
 import HrPageChrome from '@/components/hr/HrPageChrome';
 import { Badge } from '@/components/ui/shadcn/badge';
 import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
-import { resolveDefaultHrCompanyId, writeHrPreferredCompanyId } from '@/lib/hr/hrCompanyPreference';
+import { openOnDoubleClick, RowActions } from '@/components/ui/RowActions';
 import { readApiJson } from '@/lib/utils/readApiResponse';
 
 type ComponentKind = 'EARNING' | 'DEDUCTION';
@@ -48,8 +48,7 @@ export default function SalaryComponentPage() {
   const { data: session } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const canManage = session?.user?.isSuperAdmin || perms.includes('hr.payroll.settings');
-  const { options: companyOptions } = useHrAccessibleCompanies();
-  const [companyId, setCompanyId] = useState('');
+  const companyId = session?.user?.activeCompanyId ?? '';
 
   const [rows, setRows] = useState<SalaryComponentRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -61,22 +60,6 @@ export default function SalaryComponentPage() {
   const [componentKind, setComponentKind] = useState<ComponentKind>('EARNING');
   const [applicationMode, setApplicationMode] = useState<ApplicationMode>('ATTENDANCE_PRESENT');
   const [isActive, setIsActive] = useState(true);
-
-  useEffect(() => {
-    if (companyOptions.length === 0) return;
-    setCompanyId((current) => {
-      if (current && companyOptions.some((option) => option.id === current)) return current;
-      return resolveDefaultHrCompanyId(
-        companyOptions.map((option) => option.id),
-        session?.user?.activeCompanyId,
-      );
-    });
-  }, [companyOptions, session?.user?.activeCompanyId]);
-
-  const handleCompanyChange = (nextCompanyId: string) => {
-    setCompanyId(nextCompanyId);
-    writeHrPreferredCompanyId(nextCompanyId || null);
-  };
 
   const load = useCallback(async () => {
     if (!companyId) {
@@ -126,7 +109,7 @@ export default function SalaryComponentPage() {
       return;
     }
     if (!companyId) {
-      toast.error('Select a company');
+      toast.error('Choose a company in the sidebar');
       return;
     }
     setSaving(true);
@@ -202,9 +185,6 @@ export default function SalaryComponentPage() {
             their profile. Choose whether each component is added to salary directly each month or prorated by
             present days.
           </p>
-        </div>
-        <div className="w-full max-w-xs">
-          <HrCompanySearchSelect value={companyId} onChange={handleCompanyChange} required label="Company" />
         </div>
       </div>
 
@@ -298,8 +278,12 @@ export default function SalaryComponentPage() {
           ) : (
             <div className="divide-y">
               {rows.map((row) => (
-                <div key={row.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
-                  <div>
+                <div
+                  key={row.id}
+                  className="flex cursor-pointer items-center justify-between gap-2 px-4 py-3 hover:bg-muted/40"
+                  {...openOnDoubleClick(() => startEdit(row))}
+                >
+                  <div className="min-w-0">
                     <p className="font-medium">{row.name}</p>
                     <p className="text-xs text-muted-foreground font-mono">{row.code}</p>
                     {row.description ? (
@@ -312,14 +296,14 @@ export default function SalaryComponentPage() {
                       <Badge variant="outline">{applicationLabel(row.applicationMode)}</Badge>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-2">
                     {!row.isActive ? <Badge variant="outline">Inactive</Badge> : null}
-                    <Button size="sm" variant="outline" onClick={() => startEdit(row)}>
-                      Edit
-                    </Button>
-                    <Button size="sm" variant="ghost" disabled={saving} onClick={() => void remove(row)}>
-                      Delete
-                    </Button>
+                    <RowActions
+                      actions={[
+                        { label: 'Edit', icon: Pencil, onClick: () => startEdit(row) },
+                        { label: 'Delete', icon: Trash2, tone: 'danger', disabled: saving, onClick: () => void remove(row) },
+                      ]}
+                    />
                   </div>
                 </div>
               ))}

@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { Pencil, Power, Trash2 } from 'lucide-react';
 
 import { Badge } from '@/components/ui/shadcn/badge';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
@@ -161,35 +162,6 @@ export default function AdminCompaniesPage() {
           </Badge>
         ),
     },
-    {
-      key: 'actions',
-      header: '',
-      render: (c) => (
-        <div className="flex justify-end gap-2">
-          <Button type="button" size="sm" variant="ghost" onClick={() => openEdit(c)}>
-            Edit
-          </Button>
-          {c.canDelete ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="destructive"
-              onClick={() => setDeletingCompany(c)}
-            >
-              Delete
-            </Button>
-          ) : null}
-          <Button
-            type="button"
-            size="sm"
-            variant={c.isActive ? 'outline' : 'default'}
-            onClick={() => void handleToggleActive(c)}
-          >
-            {c.isActive ? 'Deactivate' : 'Activate'}
-          </Button>
-        </div>
-      ),
-    },
   ];
 
   return (
@@ -223,6 +195,17 @@ export default function AdminCompaniesPage() {
         emptyText="No companies registered yet."
         searchKeys={['name', 'slug']}
         preferenceKey="admin-companies"
+        onRowDoubleClick={openEdit}
+        rowActions={(c) => [
+          { label: 'Edit', icon: Pencil, onClick: () => openEdit(c) },
+          c.canDelete && { label: 'Delete', icon: Trash2, tone: 'danger', onClick: () => setDeletingCompany(c) },
+          {
+            label: c.isActive ? 'Deactivate' : 'Activate',
+            icon: Power,
+            tone: c.isActive ? undefined : 'success',
+            onClick: () => void handleToggleActive(c),
+          },
+        ]}
       />
 
       <Modal

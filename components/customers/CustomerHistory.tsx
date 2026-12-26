@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { Eye, HandCoins } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import BatchPaymentModal, { type BatchPaymentRow } from '@/components/accounting/BatchPaymentModal';
@@ -10,6 +11,8 @@ import { Badge, type BadgeVariant } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
 import { Skeleton } from '@/components/ui/shadcn/skeleton';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable, TuckedCells } from '@/components/ui/ListTable';
 import type { CustomerHistoryType, CustomerSalesFilter } from '@/lib/customers/customerHistoryRules';
 import { localTodayYmd } from '@/lib/suppliers/supplierHistoryRules';
 import { cn } from '@/lib/utils';
@@ -82,8 +85,8 @@ export default function CustomerHistory(props: Props) {
     : props.type && filters.includes(props.type) ? props.type : filters[0];
   const showOpen = activeType === 'invoice';
   const showTick = canReceive && (activeType === 'invoice' || activeType === 'payment');
-  const headings = [...(showTick ? ['Select'] : []), 'Date', 'Reference', 'Details', 'Amount', ...(showOpen ? ['Open'] : []), 'Status', ''];
-  const columnCount = headings.length;
+  const headings = [...(showTick ? ['Select'] : []), 'Date', 'Reference', 'Details', 'Amount', ...(showOpen ? ['Open'] : []), 'Status'];
+  const columnCount = headings.length + 1;
   // No dates picked means all time. Picking a date narrows the list to that range.
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -246,89 +249,78 @@ export default function CustomerHistory(props: Props) {
         ) : null}
       </div>
 
-      <div
-        aria-busy={loading}
-        className={cn('min-h-64 overflow-x-auto rounded-2xl border border-border bg-card shadow-sm transition-opacity duration-300 ease-out', loading && loadedOnce && 'opacity-50')}
-      >
-        <table className="w-full min-w-[640px] text-left text-sm">
-          <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground">
-            <tr>
-              {headings.map((heading) => (
-                <th key={heading || 'action'} className={cn('px-3 py-2 font-medium', !heading && 'sticky right-0', (heading === 'Amount' || heading === 'Open') && 'text-right')}>{heading === 'Select' ? <span className="sr-only">Select</span> : heading}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {loading && !loadedOnce ? (
-              Array.from({ length: 5 }).map((_, index) => (
-                <tr key={`skeleton-${index}`} className="border-t border-border">
-                  <td colSpan={columnCount} className="px-3 py-2.5">
-                    <Skeleton className="h-5 w-full" />
-                  </td>
-                </tr>
-              ))
-            ) : rows.length === 0 ? (
+      <div aria-busy={loading} className={cn('transition-opacity duration-300 ease-out', loading && loadedOnce && 'opacity-50')}>
+        <ListTable className="min-h-64 rounded-2xl border border-border bg-card shadow-sm">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground">
               <tr>
-                <td colSpan={columnCount} className="px-3 py-8 text-center text-sm text-muted-foreground">{loading ? 'Loading history…' : 'Nothing in this range.'}</td>
+                {headings.map((heading) => (
+                  <th key={heading} data-list-aside={heading === 'Select' ? '' : undefined} data-list-title={heading === 'Reference' ? '' : undefined} className={cn('px-3 py-2 font-medium', heading === 'Details' && 'list-tuck', (heading === 'Amount' || heading === 'Open') && 'text-right')}>{heading === 'Select' ? <span className="sr-only">Select</span> : heading}</th>
+                ))}
+                <RowActionsHead />
               </tr>
-            ) : (
-              rows.map((row) => {
-                const href = row.href;
-                const invoiceId = row.receiveInvoiceId;
-                return (
-                <tr
-                  key={`${row.type}-${row.id}`}
-                  {...(href ? { role: 'link', tabIndex: 0, 'data-nav-href': href, 'aria-label': `Open ${row.reference}`, onClick: () => router.push(href) } : {})}
-                  onKeyDown={(event) => {
-                    if (href && event.key === 'Enter') router.push(href);
-                  }}
-                  className={cn('border-t border-border transition-colors', href && 'cursor-pointer hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none')}
-                >
-                  {showTick ? (
-                    <td className="w-10 px-3 py-2.5" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
-                      {invoiceId ? (
-                        <input
-                          type="checkbox"
-                          aria-label={`Select ${row.reference}`}
-                          className="size-4 align-middle accent-emerald-600"
-                          checked={picked.has(invoiceId)}
-                          onChange={() => togglePicked(row, invoiceId)}
-                        />
-                      ) : null}
+            </thead>
+            <tbody>
+              {loading && !loadedOnce ? (
+                Array.from({ length: 5 }).map((_, index) => (
+                  <tr key={`skeleton-${index}`} className="border-t border-border">
+                    <td colSpan={columnCount} className="px-3 py-2.5">
+                      <Skeleton className="h-5 w-full" />
                     </td>
-                  ) : null}
-                  <td className="px-3 py-2.5 whitespace-nowrap text-xs">{formatDate(row.occurredOn)}</td>
-                  <td className="whitespace-nowrap px-3 py-2.5 font-medium">{row.reference}</td>
-                  <td className="max-w-[9rem] truncate px-3 2xl:max-w-[16rem] py-2.5 text-xs text-muted-foreground" title={row.detail || undefined}>{row.detail || '—'}</td>
-                  <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{row.amount == null ? '—' : formatCurrency(row.amount)}</td>
-                  {showOpen ? <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{row.openAmount == null ? '—' : formatCurrency(row.openAmount)}</td> : null}
-                  <td className="whitespace-nowrap px-3 py-2.5">
-                    <Badge label={row.status} variant={statusVariant(row.status)} />
-                  </td>
-                  {/* Receive stays in view when the screen is narrower than the table. */}
-                  <td className="sticky right-0 bg-card px-3 py-2 text-right">
-                    {canReceive && invoiceId ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-7 px-3"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setReceiveId(invoiceId);
-                        }}
-                        onKeyDown={(event) => event.stopPropagation()}
-                      >
-                        Receive
-                      </Button>
-                    ) : null}
-                  </td>
+                  </tr>
+                ))
+              ) : rows.length === 0 ? (
+                <tr>
+                  <td colSpan={columnCount} className="px-3 py-8 text-center text-sm text-muted-foreground">{loading ? 'Loading history…' : 'Nothing in this range.'}</td>
                 </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
+              ) : (
+                rows.map((row) => {
+                  const href = row.href;
+                  const invoiceId = row.receiveInvoiceId;
+                  return (
+                  <tr
+                    key={`${row.type}-${row.id}`}
+                    data-nav-href={href ?? undefined}
+                    {...(href ? openOnDoubleClick(() => router.push(href)) : undefined)}
+                    className={cn('border-t border-border transition-colors', href && 'cursor-pointer hover:bg-muted/50')}
+                  >
+                    {showTick ? (
+                      <td className="w-10 px-3 py-2.5">
+                        {invoiceId ? (
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${row.reference}`}
+                            className="size-4 align-middle accent-emerald-600"
+                            checked={picked.has(invoiceId)}
+                            onChange={() => togglePicked(row, invoiceId)}
+                          />
+                        ) : null}
+                      </td>
+                    ) : null}
+                    <td className="px-3 py-2.5 whitespace-nowrap text-xs">{formatDate(row.occurredOn)}</td>
+                    <td className="px-3 py-2.5 font-medium">
+                      {row.reference}
+                      <TuckedCells items={[{ label: 'Details', value: row.detail || '—' }]} />
+                    </td>
+                    <td className="list-tuck max-w-[9rem] truncate px-3 2xl:max-w-[16rem] py-2.5 text-xs text-muted-foreground" title={row.detail || undefined}>{row.detail || '—'}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{row.amount == null ? '—' : formatCurrency(row.amount)}</td>
+                    {showOpen ? <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{row.openAmount == null ? '—' : formatCurrency(row.openAmount)}</td> : null}
+                    <td className="whitespace-nowrap px-3 py-2.5">
+                      <Badge label={row.status} variant={statusVariant(row.status)} />
+                    </td>
+                    <RowActionsCell
+                      actions={[
+                        href && { label: 'View', icon: Eye, href },
+                        canReceive && invoiceId && { label: 'Receive payment', icon: HandCoins, onClick: () => setReceiveId(invoiceId) },
+                      ]}
+                    />
+                  </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </ListTable>
       </div>
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground">{offset === 0 ? 'Latest' : `From row ${offset + 1}`}</p>

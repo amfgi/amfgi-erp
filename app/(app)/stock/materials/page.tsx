@@ -3,6 +3,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { Eye } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useSingleFlight } from '@/hooks/useSingleFlight';
 import { Button } from '@/components/ui/shadcn/button';
@@ -649,6 +650,7 @@ export default function MaterialsPage() {
           selectedRowId={selectedMaterialId}
           onRowClick={(material) => setSelectedMaterialId(material.id)}
           onRowDoubleClick={(material) => router.push(`/stock/materials/${material.id}`)}
+          rowActions={(material) => [{ label: 'View', icon: Eye, href: `/stock/materials/${material.id}` }]}
         />
       </section>
 

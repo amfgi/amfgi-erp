@@ -1,20 +1,27 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Eye } from 'lucide-react';
+import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
 
 import ChequeBankFilter from '@/components/accounting/ChequeBankFilter';
+import ChequeExportMenu from '@/components/accounting/ChequeExportMenu';
 import MoneyDirectionBadge from '@/components/accounting/MoneyDirectionBadge';
 import PaymentAccountSelect from '@/components/accounting/PaymentAccountSelect';
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
-import { matchesChequeBankFilter } from '@/lib/accounting/chequeBankFilter';
+import { matchesChequeBankFilter, NOT_DEPOSITED } from '@/lib/accounting/chequeBankFilter';
+import type { ChequeExportInput } from '@/lib/accounting/chequeExport';
 import { byLabel, type PaymentAccountOption } from '@/lib/accounting/paymentAccountOptions';
 import { formatMoney } from '@/lib/accounting/rules';
 import { DateField } from '@/components/ui/DateField';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable, TuckedCells } from '@/components/ui/ListTable';
 import { formatDate } from '@/lib/utils/formatters';
-type ChequeStatus = 'PENDING' | 'CLEARED' | 'VOID' | 'BOUNCED';
+const CHEQUE_STATUSES = ['PENDING', 'CLEARED', 'BOUNCED', 'VOID'] as const;
+type ChequeStatus = (typeof CHEQUE_STATUSES)[number];
 type ChequeType = 'PAYABLE' | 'RECEIVABLE';
 type ChequeFilter = 'ALL' | ChequeType;
 type ChequeRow = {
@@ -43,6 +50,11 @@ function bankLabel(row: ChequeRow): string {
   return row.status === 'PENDING' ? 'Not deposited yet' : '—';
 }
 
+function typeLabel(type: ChequeFilter): string {
+  if (type === 'ALL') return 'All';
+  return type === 'PAYABLE' ? 'Payable' : 'Receivable';
+}
+
 function statusLabel(status: ChequeStatus): string {
   if (status === 'PENDING') return 'Pending';
   if (status === 'CLEARED') return 'Cleared';
@@ -51,11 +63,13 @@ function statusLabel(status: ChequeStatus): string {
 }
 
 export default function ChequesPage() {
+  const { data: session } = useSession();
   const [rows, setRows] = useState<ChequeRow[]>([]);
   const [bankAccounts, setBankAccounts] = useState<PaymentAccountOption[]>([]);
   const [filterAccounts, setFilterAccounts] = useState<PaymentAccountOption[]>([]);
   const [listReady, setListReady] = useState(false);
   const [type, setType] = useState<ChequeFilter>('ALL');
+  const [status, setStatus] = useState<'ALL' | ChequeStatus>('ALL');
   const [bankFilter, setBankFilter] = useState<string[]>([]);
   const bankFilterTouched = useRef(false);
   const bankFilterSave = useRef<Promise<void>>(Promise.resolve());
@@ -127,9 +141,32 @@ export default function ChequesPage() {
   }, [filterAccounts, rows]);
 
   const visibleRows = useMemo(
-    () => rows.filter((row) => matchesChequeBankFilter(row, bankFilter)),
-    [bankFilter, rows],
+    () => rows.filter((row) => matchesChequeBankFilter(row, bankFilter) && (status === 'ALL' || row.status === status)),
+    [bankFilter, rows, status],
   );
+
+  const exportInput = useMemo<ChequeExportInput | null>(() => {
+    if (!listReady || visibleRows.length === 0) return null;
+    const banks = bankOptions.filter((option) => bankFilter.includes(option.id)).map((option) => option.label);
+    if (bankFilter.includes(NOT_DEPOSITED)) banks.push('Not deposited yet');
+    return {
+      companyName: session?.user?.activeCompanyName ?? '',
+      typeFilter: typeLabel(type),
+      bankFilter: banks.join(', ') || 'All',
+      statusFilter: status === 'ALL' ? 'All' : statusLabel(status),
+      date: dubaiToday(),
+      rows: visibleRows.map((row) => ({
+        issueDate: row.issueDate,
+        type: row.type,
+        chequeNumber: row.chequeNumber,
+        party: row.partyName,
+        invoiceNumber: row.documentNumber,
+        bank: bankLabel(row),
+        amountFils: row.amountFils,
+        status: statusLabel(row.status),
+      })),
+    };
+  }, [bankFilter, bankOptions, listReady, session?.user?.activeCompanyName, status, type, visibleRows]);
 
   // A received cheque always names its deposit bank. An issued cheque keeps its own bank unless that account is closed to posting.
   const needsBank = selected?.status === 'PENDING' && outcome === 'CLEAR'
@@ -226,45 +263,65 @@ export default function ChequesPage() {
         <div className="text-sm text-muted-foreground">Bank
           <ChequeBankFilter options={bankOptions} value={bankFilter} onChange={chooseBanks} />
         </div>
+        <label className="text-sm text-muted-foreground">Status
+          <select
+            className="mt-1 flex h-9 w-44 rounded-md border border-border bg-background px-3 text-sm text-foreground"
+            value={status}
+            onChange={(event) => setStatus(CHEQUE_STATUSES.find((item) => item === event.target.value) ?? 'ALL')}
+          >
+            <option value="ALL">All</option>
+            {CHEQUE_STATUSES.map((item) => <option key={item} value={item}>{statusLabel(item)}</option>)}
+          </select>
+        </label>
+        <div className="ml-auto self-end">
+          <ChequeExportMenu input={exportInput} />
+        </div>
       </div>
       <Card>
-        <CardContent className="overflow-auto p-0">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-border text-left text-muted-foreground">
-                <th className="whitespace-nowrap px-3 py-2 font-medium">Issue date</th>
-                <th className="px-3 py-2 font-medium">Type</th>
-                <th className="px-3 py-2 font-medium">Cheque No</th>
-                <th className="px-3 py-2 font-medium">Party</th>
-                <th className="px-3 py-2 font-medium">Invoice No</th>
-                <th className="px-3 py-2 font-medium">Bank</th>
-                <th className="px-3 py-2 text-right font-medium">Amount</th>
-                <th className="px-3 py-2 font-medium">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {!listReady ? (
-                <tr><td className="px-3 py-4 text-muted-foreground" colSpan={8}>Loading…</td></tr>
-              ) : visibleRows.length === 0 ? (
-                <tr><td className="px-3 py-4 text-muted-foreground" colSpan={8}>{rows.length === 0 ? 'No cheques yet.' : 'No cheques for this bank.'}</td></tr>
-              ) : visibleRows.map((row) => (
-                <tr
-                  key={row.id}
-                  className="cursor-pointer border-b border-border/70 hover:bg-muted/40"
-                  onClick={() => openCheque(row)}
-                >
-                  <td className="whitespace-nowrap px-3 py-2">{formatDate(row.issueDate)}</td>
-                  <td className="px-3 py-2"><MoneyDirectionBadge type={row.type} /></td>
-                  <td className="px-3 py-2">{row.chequeNumber}</td>
-                  <td className="px-3 py-2">{row.partyName}</td>
-                  <td className="px-3 py-2">{row.documentNumber}</td>
-                  <td className={`px-3 py-2 ${row.bankName ? '' : 'text-muted-foreground'}`}>{bankLabel(row)}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.amountFils)}</td>
-                  <td className="px-3 py-2">{statusLabel(row.status)}</td>
+        <CardContent className="p-0">
+          <ListTable>
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border text-left text-muted-foreground">
+                  <th className="list-tuck whitespace-nowrap px-3 py-2 font-medium">Issue date</th>
+                  <th className="px-3 py-2 font-medium">Type</th>
+                  <th data-list-title="" className="px-3 py-2 font-medium">Cheque No</th>
+                  <th className="px-3 py-2 font-medium">Party</th>
+                  <th className="px-3 py-2 font-medium">Invoice No</th>
+                  <th className="px-3 py-2 font-medium">Bank</th>
+                  <th className="px-3 py-2 text-right font-medium">Amount</th>
+                  <th className="px-3 py-2 font-medium">Status</th>
+                  <RowActionsHead />
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {!listReady ? (
+                  <tr><td className="px-3 py-4 text-muted-foreground" colSpan={9}>Loading…</td></tr>
+                ) : visibleRows.length === 0 ? (
+                  <tr><td className="px-3 py-4 text-muted-foreground" colSpan={9}>{rows.length === 0 ? 'No cheques yet.' : 'No cheques for these filters.'}</td></tr>
+                ) : visibleRows.map((row) => (
+                  <tr
+                    key={row.id}
+                    className="cursor-pointer border-b border-border/70 hover:bg-muted/40"
+                    {...openOnDoubleClick(() => openCheque(row))}
+                  >
+                    <td className="list-tuck whitespace-nowrap px-3 py-2">{formatDate(row.issueDate)}</td>
+                    <td className="px-3 py-2"><MoneyDirectionBadge type={row.type} /></td>
+                    <td className="px-3 py-2">
+                      {row.chequeNumber}
+                      <TuckedCells items={[{ label: 'Issue date', value: formatDate(row.issueDate) }]} />
+                    </td>
+                    <td className="px-3 py-2">{row.partyName}</td>
+                    <td className="px-3 py-2">{row.documentNumber}</td>
+                    <td className={`px-3 py-2 ${row.bankName ? '' : 'text-muted-foreground'}`}>{bankLabel(row)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.amountFils)}</td>
+                    <td className="px-3 py-2">{statusLabel(row.status)}</td>
+                    <RowActionsCell actions={[{ label: 'View', icon: Eye, onClick: () => openCheque(row) }]} />
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </ListTable>
         </CardContent>
       </Card>
 

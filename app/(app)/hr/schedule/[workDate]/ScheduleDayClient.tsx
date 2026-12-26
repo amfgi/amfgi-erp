@@ -1,7 +1,7 @@
 'use client';
 
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { useStore } from 'react-redux';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
@@ -25,7 +25,6 @@ import {
   TableRow,
 } from '@/components/ui/shadcn/table';
 import CreateEmployeeModal from '@/components/hr/CreateEmployeeModal';
-import { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
 import { EmployeeMetaSelect } from '@/components/hr/EmployeeMetaSelect';
 import ScheduleSearchSelect from '@/components/hr/ScheduleSearchSelect';
 import { ScheduleWorkerPoolCard } from '@/components/hr/ScheduleWorkerPoolCard';
@@ -54,7 +53,6 @@ import {
 } from '@/lib/hr/scheduleVerticalListDrag';
 import { isCoarsePointerDevice } from '@/lib/utils/coarsePointer';
 import type { EmployeeTypeTimingSetting } from '@/lib/hr/employeeTypeSettings';
-import { resolveDefaultHrCompanyId } from '@/lib/hr/hrCompanyPreference';
 import { parseWorkforceProfile } from '@/lib/hr/workforceProfile';
 import {
   fetchEmployeesByIds,
@@ -1282,13 +1280,9 @@ function applyScheduleViewPrefs(
 
 export default function HrScheduleDayPage() {
   const params = useParams();
-  const router = useRouter();
-  const searchParams = useSearchParams();
   const workDate = String(params.workDate ?? '');
-  const linkedCompanyId = searchParams.get('companyId')?.trim() ?? '';
   const { data: session, status: sessionStatus } = useSession();
-  const { options: companyOptions } = useHrAccessibleCompanies();
-  const [selectedCompanyId, setSelectedCompanyId] = useState(linkedCompanyId);
+  const selectedCompanyId = session?.user?.activeCompanyId ?? '';
   const [schedule, setSchedule] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -1388,34 +1382,6 @@ export default function HrScheduleDayPage() {
   const canEdit = isSA || perms.includes('hr.schedule.edit');
   const canEditJob = isSA || perms.includes('job.edit');
   const canCreateEmployee = isSA || perms.includes('hr.employee.create');
-
-  useEffect(() => {
-    if (linkedCompanyId) setSelectedCompanyId(linkedCompanyId);
-  }, [linkedCompanyId]);
-
-  useEffect(() => {
-    if (companyOptions.length === 0) return;
-    setSelectedCompanyId((current) => {
-      if (current && companyOptions.some((option) => option.id === current)) return current;
-      return resolveDefaultHrCompanyId(
-        companyOptions.map((option) => option.id),
-        session?.user?.activeCompanyId,
-      );
-    });
-  }, [companyOptions, session?.user?.activeCompanyId]);
-
-  useEffect(() => {
-    if (companyOptions.length > 0 && !selectedCompanyId) return;
-    const params = new URLSearchParams();
-    if (selectedCompanyId.trim()) params.set('companyId', selectedCompanyId.trim());
-    const next = params.toString();
-    const current =
-      typeof window !== 'undefined' ? new URLSearchParams(window.location.search).toString() : searchParams.toString();
-    const href = next ? `/hr/schedule/${workDate}?${next}` : `/hr/schedule/${workDate}`;
-    if (next !== current) {
-      router.replace(href, { scroll: false });
-    }
-  }, [companyOptions.length, router, searchParams, selectedCompanyId, workDate]);
 
   // Employees and jobs are company-scoped: their composite FKs and the server-side
   // reference checks reject any record from a different company (HTTP 422 on save).
@@ -2635,7 +2601,7 @@ export default function HrScheduleDayPage() {
 
   const createSchedule = async () => {
     if (!selectedCompanyId) {
-      toast.error('Select a company');
+      toast.error('Choose a company in the sidebar');
       return;
     }
     const res = await fetch('/api/hr/schedule', {
@@ -4454,7 +4420,7 @@ export default function HrScheduleDayPage() {
         ? String((schedule as { companyId?: string | null }).companyId ?? '')
         : '');
     if (!companyId) {
-      toast.error('Select a company for schedule printing.');
+      toast.error('Choose a company in the sidebar for schedule printing.');
       return;
     }
     const printJobId = `schedule-print-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -6216,7 +6182,6 @@ export default function HrScheduleDayPage() {
 				onClose={() => setPendingWorkerCreate(null)}
 				initialFullName={pendingWorkerCreate?.suggestedName ?? ''}
 				defaultEmployeeType='LABOUR_WORKER'
-				defaultCompanyId={selectedCompanyId}
 				onCreated={handleWorkerEmployeeCreated}
 			/>
 

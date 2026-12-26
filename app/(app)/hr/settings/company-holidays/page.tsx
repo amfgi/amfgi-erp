@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-import HrCompanySearchSelect, { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
 import { Button } from '@/components/ui/shadcn/button';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
@@ -19,10 +19,11 @@ import {
   type WorkforceEmployeeType,
   type WorkforceVisaHolding,
 } from '@/lib/hr/workforceProfile';
-import { resolveDefaultHrCompanyId, writeHrPreferredCompanyId } from '@/lib/hr/hrCompanyPreference';
 import { readApiJson } from '@/lib/utils/readApiResponse';
 
 import { DateField } from '@/components/ui/DateField';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 interface PayTypeOption {
   id: string;
   name: string;
@@ -450,8 +451,7 @@ function HolidayFormModal({
 export default function HrCompanyHolidaysPage() {
   const { data: session } = useSession();
   const currentYear = new Date().getFullYear();
-  const { options: companyOptions } = useHrAccessibleCompanies();
-  const [companyId, setCompanyId] = useState('');
+  const companyId = session?.user?.activeCompanyId ?? '';
   const [year, setYear] = useState(currentYear);
   const [list, setList] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
@@ -465,22 +465,6 @@ export default function HrCompanyHolidaysPage() {
   const perms = (session?.user?.permissions ?? []) as string[];
   const canView = isSA || perms.includes('hr.payroll.settings');
   const canEdit = canView;
-
-  useEffect(() => {
-    if (companyOptions.length === 0) return;
-    setCompanyId((current) => {
-      if (current && companyOptions.some((option) => option.id === current)) return current;
-      return resolveDefaultHrCompanyId(
-        companyOptions.map((option) => option.id),
-        session?.user?.activeCompanyId,
-      );
-    });
-  }, [companyOptions, session?.user?.activeCompanyId]);
-
-  const handleCompanyChange = (nextCompanyId: string) => {
-    setCompanyId(nextCompanyId);
-    writeHrPreferredCompanyId(nextCompanyId || null);
-  };
 
   const load = useCallback(async () => {
     if (!canView || !companyId) {
@@ -571,7 +555,7 @@ export default function HrCompanyHolidaysPage() {
   const onCreate = async (form: HolidayFormState) => {
     if (!canEdit || saving) return;
     if (!companyId) {
-      toast.error('Select a company');
+      toast.error('Choose a company in the sidebar');
       return;
     }
     setSaving(true);
@@ -647,9 +631,6 @@ export default function HrCompanyHolidaysPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-end gap-2">
-          <div className="w-full min-w-[220px] max-w-xs">
-            <HrCompanySearchSelect value={companyId} onChange={handleCompanyChange} required label="Company" />
-          </div>
           <div className="flex items-center gap-2">
             <label className={labelClass}>Year</label>
             <Input
@@ -697,17 +678,17 @@ export default function HrCompanyHolidaysPage() {
         {loading ? (
           <p className="px-4 py-10 text-center text-sm text-muted-foreground">Loading…</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[860px] border-collapse text-left text-sm">
+          <ListTable>
+            <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-border bg-muted/50 text-xs font-medium uppercase tracking-wide text-muted-foreground">
                   <th className="px-4 py-3">Date</th>
-                  <th className="px-4 py-3">Name</th>
+                  <th data-list-title="" className="px-4 py-3">Name</th>
                   <th className="px-4 py-3">Payroll</th>
                   <th className="px-4 py-3">Applies to</th>
                   <th className="px-4 py-3">Salary structures &amp; OT</th>
                   <th className="px-4 py-3">Notes</th>
-                  {canEdit ? <th className="w-36 px-4 py-3">Actions</th> : null}
+                  {canEdit ? <RowActionsHead /> : null}
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -719,7 +700,11 @@ export default function HrCompanyHolidaysPage() {
                   </tr>
                 ) : (
                   list.map((row) => (
-                    <tr key={row.id} className="transition-colors hover:bg-muted/30">
+                    <tr
+                      key={row.id}
+                      className={cn('transition-colors hover:bg-muted/30', canEdit && 'cursor-pointer')}
+                      {...(canEdit ? openOnDoubleClick(() => setEditing(row)) : undefined)}
+                    >
                       <td className="px-4 py-3 tabular-nums text-foreground">{formatHolidayDate(row.holidayDate)}</td>
                       <td className="px-4 py-3 font-medium text-foreground">{row.name}</td>
                       <td className="px-4 py-3 text-xs text-muted-foreground">
@@ -737,35 +722,19 @@ export default function HrCompanyHolidaysPage() {
                       </td>
                       <td className="px-4 py-3 text-xs text-muted-foreground">{row.notes || '—'}</td>
                       {canEdit ? (
-                        <td className="px-4 py-3">
-                          <div className="flex flex-wrap gap-2">
-                            <Button
-                              type="button"
-                              variant="link"
-                              size="sm"
-                              className="h-auto p-0"
-                              onClick={() => setEditing(row)}
-                            >
-                              Edit
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="link"
-                              size="sm"
-                              className={cn('h-auto p-0 text-destructive')}
-                              onClick={() => void onDelete(row.id)}
-                            >
-                              Delete
-                            </Button>
-                          </div>
-                        </td>
+                        <RowActionsCell
+                          actions={[
+                            { label: 'Edit', icon: Pencil, onClick: () => setEditing(row) },
+                            { label: 'Delete', icon: Trash2, tone: 'danger', onClick: () => void onDelete(row.id) },
+                          ]}
+                        />
                       ) : null}
                     </tr>
                   ))
                 )}
               </tbody>
             </table>
-          </div>
+          </ListTable>
         )}
       </div>
     </div>

@@ -1,11 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { Download, Eye, Trash2, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
 import { formatExtraFileSize } from '@/lib/hr/employeeExtraFiles';
 import { formatDate } from '@/lib/utils/formatters';
 import { readApiJson } from '@/lib/utils/readApiResponse';
@@ -134,7 +135,7 @@ export default function EmployeeExtraFiles({ employeeId, canView, canCreate, can
         ) : null}
       </div>
 
-      <div className="overflow-hidden rounded-2xl border border-white/10">
+      <div className="overflow-hidden rounded-2xl border border-white/10 bg-popover">
         <table className="w-full border-separate border-spacing-0 text-left text-sm">
           <thead>
             <tr>
@@ -146,9 +147,7 @@ export default function EmployeeExtraFiles({ employeeId, canView, canCreate, can
                   {heading}
                 </th>
               ))}
-              <th className="sticky top-0 z-10 border-b border-white/10 bg-slate-950 px-4 py-3 text-xs font-medium uppercase text-slate-500">
-                Actions
-              </th>
+              <RowActionsHead className="sticky top-0 z-10 border-b border-white/10 bg-slate-950" />
             </tr>
           </thead>
           <tbody>
@@ -166,7 +165,11 @@ export default function EmployeeExtraFiles({ employeeId, canView, canCreate, can
               </tr>
             ) : (
               files.map((file) => (
-                <tr key={file.id}>
+                <tr
+                  key={file.id}
+                  className="cursor-pointer hover:bg-white/5"
+                  {...openOnDoubleClick(() => setViewing(file))}
+                >
                   <td className="border-t border-white/5 px-4 py-3 font-medium text-white">{file.fileName}</td>
                   <td className="border-t border-white/5 px-4 py-3 font-mono text-xs uppercase text-slate-300">
                     {file.extension}
@@ -174,21 +177,14 @@ export default function EmployeeExtraFiles({ employeeId, canView, canCreate, can
                   <td className="border-t border-white/5 px-4 py-3 text-xs text-slate-400">
                     {formatDate(file.createdAt)}
                   </td>
-                  <td className="border-t border-white/5 px-4 py-3">
-                    <div className="flex flex-wrap gap-2">
-                      <Button type="button" size="sm" variant="secondary" onClick={() => setViewing(file)}>
-                        View
-                      </Button>
-                      <Button type="button" size="sm" variant="outline" onClick={() => void download(file)}>
-                        Download
-                      </Button>
-                      {canDelete ? (
-                        <Button type="button" size="sm" variant="destructive" onClick={() => setPendingDelete(file)}>
-                          Delete
-                        </Button>
-                      ) : null}
-                    </div>
-                  </td>
+                  <RowActionsCell
+                    className="border-t border-white/5"
+                    actions={[
+                      { label: 'View', icon: Eye, onClick: () => setViewing(file) },
+                      { label: 'Download', icon: Download, onClick: () => void download(file) },
+                      canDelete && { label: 'Delete', icon: Trash2, tone: 'danger', onClick: () => setPendingDelete(file) },
+                    ]}
+                  />
                 </tr>
               ))
             )}

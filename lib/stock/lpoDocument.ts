@@ -565,7 +565,7 @@ export function lpoFileName(document: Pick<LpoDocument, 'fileName' | 'supplier'>
 
 // ---------------------------------------------------------------- linking a material
 
-export type LpoMaterialPick = { id: string; name: string; unit: string; warehouseId?: string | null; unitPrice: string };
+export type LpoMaterialPick = { id: string; name: string; unit: string; quantityUomId?: string; warehouseId?: string | null; unitPrice: string };
 
 /**
  * Links a row to the material picked from the suggestions. The typed first line becomes the material
@@ -586,7 +586,7 @@ export function linkLpoMaterial(document: LpoDocument, rowId: string, material: 
       materialId: material.id,
       materialName: material.name,
       description,
-      quantityUomId: '',
+      quantityUomId: material.quantityUomId ?? '',
       unit: material.unit,
       unitPrice: row.unitPrice.trim() ? row.unitPrice : material.unitPrice,
     };

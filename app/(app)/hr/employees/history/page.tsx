@@ -3,8 +3,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { Eye } from 'lucide-react';
 
-import HrCompanySearchSelect, { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
 import { AttendanceDeductionReport, type AttendanceReportHandle } from '@/components/hr/AttendanceDeductionSheet';
 import { attendanceReportFileName } from '@/lib/hr/attendanceDeductionReport';
 import Modal from '@/components/ui/Modal';
@@ -20,10 +20,11 @@ import {
 } from '@/lib/hr/employeeHistorySections';
 import type { AppSessionUser } from '@/lib/hr/requireCompanySession';
 import { canHrVisaView } from '@/lib/hr/visaPermissions';
-import { resolveDefaultHrCompanyId, writeHrPreferredCompanyId } from '@/lib/hr/hrCompanyPreference';
 import { P } from '@/lib/permissions';
 
 import { DateField } from '@/components/ui/DateField';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 type EmployeeOption = {
   id: string;
   label: string;
@@ -66,8 +67,7 @@ export default function EmployeeHistoryPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { data: session } = useSession();
-  const { options: companyOptions } = useHrAccessibleCompanies();
-  const [companyId, setCompanyId] = useState(searchParams.get('companyId')?.trim() ?? '');
+  const companyId = session?.user?.activeCompanyId ?? '';
   const employeeIdFromUrl = searchParams.get('employeeId')?.trim() ?? '';
   const fromDateFromUrl = searchParams.get('from')?.trim() ?? '';
   const toDateFromUrl = searchParams.get('to')?.trim() ?? '';
@@ -119,17 +119,6 @@ export default function EmployeeHistoryPage() {
   const oneDate = Boolean(fromDate) !== Boolean(toDate);
 
   useEffect(() => {
-    if (companyOptions.length === 0) return;
-    setCompanyId((current) => {
-      if (current && companyOptions.some((option) => option.id === current)) return current;
-      return resolveDefaultHrCompanyId(
-        companyOptions.map((option) => option.id),
-        session?.user?.activeCompanyId
-      );
-    });
-  }, [companyOptions, session?.user?.activeCompanyId]);
-
-  useEffect(() => {
     if (!companyId) return;
     previousCompany.current = companyId;
     if (companyJustChanged) {
@@ -156,7 +145,7 @@ export default function EmployeeHistoryPage() {
     const urlEmployee = searchParams.get('employeeId')?.trim() ?? '';
     if (employeeId && employeeId !== urlEmployee) return;
     const params = new URLSearchParams(searchParams.toString());
-    params.set('companyId', companyId);
+    params.delete('companyId');
     if (!employeeId || companyJustChanged) params.delete('employeeId');
     if (fromDate && toDate && !dateError) {
       params.set('from', fromDate);
@@ -174,7 +163,7 @@ export default function EmployeeHistoryPage() {
   function selectEmployee(id: string) {
     setEmployeeId(id);
     const params = new URLSearchParams(searchParams.toString());
-    if (companyId) params.set('companyId', companyId);
+    params.delete('companyId');
     if (id) params.set('employeeId', id);
     else params.delete('employeeId');
     if (fromDate && toDate && !dateError) {
@@ -368,18 +357,7 @@ export default function EmployeeHistoryPage() {
         </div>
       </div>
       <div className="flex flex-col gap-4 rounded-xl border border-white/10 bg-slate-900/35 p-4">
-      <div className="grid items-end gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1.3fr)_minmax(0,0.7fr)_minmax(0,0.7fr)_auto]">
-        <HrCompanySearchSelect
-          value={companyId}
-          onChange={(next) => {
-            if (next !== companyId) {
-              setEmployeeId('');
-              setReport(null);
-            }
-            setCompanyId(next);
-            writeHrPreferredCompanyId(next || null);
-          }}
-        />
+      <div className="grid items-end gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,0.7fr)_minmax(0,0.7fr)_auto]">
         <label className="flex flex-col gap-2 text-[11px] font-medium uppercase tracking-wide text-slate-500">
           Employee
           <SearchSelect
@@ -446,11 +424,11 @@ export default function EmployeeHistoryPage() {
       {error ? <p className="text-xs text-red-300">{error}</p> : null}
       {loading ? <p className="text-xs text-slate-400">Loading history...</p> : null}
       {!employeeId ? (
-        <section className="overflow-hidden rounded-xl border border-white/10 bg-slate-900/35">
+        <section className="overflow-clip rounded-xl border border-white/10 bg-slate-900/35">
           <div className="border-b border-white/10 px-4 py-3">
             <h2 className="text-sm font-semibold text-white">Employees</h2>
             <p className="mt-1 text-xs text-slate-400">
-              Click a row, or search above, to open that employee&apos;s history.
+              Double-click a row, or search above, to open that employee&apos;s history.
             </p>
           </div>
           {!companyId || employeesLoading ? (
@@ -458,15 +436,16 @@ export default function EmployeeHistoryPage() {
           ) : employees.length === 0 ? (
             <p className="px-4 py-6 text-xs text-slate-400">No employees in this company.</p>
           ) : (
-            <div className="max-h-[calc(100vh-16rem)] overflow-auto">
+            <ListTable className="max-h-[calc(100vh-16rem)] bg-popover">
               <table className="w-full border-collapse text-left text-sm">
-                <thead className="sticky top-0 bg-slate-950">
+                <thead className="sticky top-0 z-10 bg-slate-950">
                   <tr>
                     {['Name', 'Code', 'Designation', 'Department', 'Status', ...(canSeeAbsence ? ['No of Absent'] : [])].map((header) => (
                       <th key={header} className="border-b border-white/10 px-4 py-2 text-[11px] font-medium uppercase tracking-wide text-slate-500">
                         {header}
                       </th>
                     ))}
+                    <RowActionsHead className="border-b border-white/10" />
                   </tr>
                 </thead>
                 <tbody>
@@ -475,7 +454,7 @@ export default function EmployeeHistoryPage() {
                       key={employee.id}
                       data-nav-href={`/hr/employees/${employee.id}`}
                       className="cursor-pointer border-b border-white/5 text-slate-200 hover:bg-white/5"
-                      onClick={() => selectEmployee(employee.id)}
+                      {...openOnDoubleClick(() => selectEmployee(employee.id))}
                     >
                       <td className="px-4 py-2.5 font-medium text-white">{employee.fullName}</td>
                       <td className="px-4 py-2.5">{employee.employeeCode || '—'}</td>
@@ -487,11 +466,12 @@ export default function EmployeeHistoryPage() {
                           {dateError || oneDate ? '—' : absenceLoading || !absenceCounts ? '…' : (absenceCounts[employee.id] ?? 0)}
                         </td>
                       ) : null}
+                      <RowActionsCell actions={[{ label: 'View', icon: Eye, onClick: () => selectEmployee(employee.id) }]} />
                     </tr>
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ListTable>
           )}
         </section>
       ) : null}

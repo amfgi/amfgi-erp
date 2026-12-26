@@ -9,6 +9,7 @@ import {
   countMaterialBlockingLinks,
   permanentlyDeleteMaterial,
 } from '@/lib/materials/permanentlyDeleteMaterial';
+import { saveTradeUnits } from '@/lib/materials/materialUnits';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
 import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
 import { materialLedgerStatus, saveChangedMaterialLedgerChoices } from '@/lib/accounting/materialLedgers';
@@ -63,6 +64,8 @@ const UpdateSchema = z.object({
   incomeAccountId: optionalAccountId(),
   cogsAccountId: optionalAccountId(),
   inventoryAccountId: optionalAccountId(),
+  buyingUnitId: z.string().min(1).nullable().optional(),
+  sellingUnitId: z.string().min(1).nullable().optional(),
 });
 
 function optionalAccountId() {
@@ -213,7 +216,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
             })
           : null;
 
-      const { incomeAccountId, cogsAccountId, inventoryAccountId, ...materialInput } = parsed.data;
+      const { incomeAccountId, cogsAccountId, inventoryAccountId, buyingUnitId, sellingUnitId, ...materialInput } = parsed.data;
       await tx.material.update({
         where: { id },
         data: {
@@ -314,6 +317,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
         }
       }
 
+      await saveTradeUnits(tx, id, { buyingUnitId, sellingUnitId });
     });
   } catch (e: unknown) {
     if (e instanceof AccountingError) return errorResponse(e.message, e.status);

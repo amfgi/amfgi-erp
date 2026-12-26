@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { Eye } from 'lucide-react';
 
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
@@ -11,11 +12,12 @@ import {
   getDateRangeForPreset,
   type DateRangePreset,
 } from '@/lib/reports/dateRangePresets';
-import { MATERIAL_TRANSACTION_REPORT_TYPE_OPTIONS } from '@/lib/materials/materialTransactionReport';
+import { compareStockMovement, MATERIAL_TRANSACTION_REPORT_TYPE_OPTIONS } from '@/lib/materials/materialTransactionReport';
 import { cn } from '@/lib/utils';
 import { useLazyGetMaterialTransactionReportQuery } from '@/store/hooks';
 
 import { DateField } from '@/components/ui/DateField';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
 type MaterialSummary = {
   id: string;
   name: string;
@@ -106,7 +108,7 @@ export default function MaterialQuickReportModal({
     });
   };
 
-  const rows = data?.rows ?? [];
+  const rows = useMemo(() => [...(data?.rows ?? [])].sort(compareStockMovement), [data]);
   const filteredRows = useMemo(
     () => (typeFilter === 'all' ? rows : rows.filter((row) => row.kind === typeFilter)),
     [rows, typeFilter],
@@ -256,11 +258,13 @@ export default function MaterialQuickReportModal({
                         <th className="px-3 py-2.5 text-right text-xs font-medium uppercase tracking-wide text-muted-foreground">
                           Value
                         </th>
+                        <RowActionsHead />
                       </tr>
                     </thead>
                     <tbody>
                       {filteredRows.map((row) => {
                         const isSelected = selectedRowId === row.id;
+                        const href = row.href;
                         return (
                         <tr
                           key={row.id}
@@ -272,20 +276,23 @@ export default function MaterialQuickReportModal({
                             row.href ? 'cursor-pointer' : '',
                           )}
                           onClick={() => setSelectedRowId(row.id)}
-                          onDoubleClick={() => {
-                            if (row.href) openEntryLink(row.href);
-                          }}
+                          {...(href ? openOnDoubleClick(() => openEntryLink(href)) : undefined)}
                         >
                           <td className="px-3 py-2.5 whitespace-nowrap text-foreground">{row.date}</td>
                           <td className="px-3 py-2.5 text-foreground">{row.kindLabel}</td>
                           <td className="px-3 py-2.5 text-foreground">{row.jobNumber ?? '—'}</td>
-                          <td className="px-3 py-2.5 text-foreground">{row.partyName ?? '—'}</td>
+                          <td className="px-3 py-2.5 text-foreground">{(row.kind === 'transfer' ? row.detail : null) ?? row.partyName ?? '—'}</td>
                           <td className="px-3 py-2.5 text-right tabular-nums text-foreground">
                             {formatQty(row.quantity)} {row.unit}
                           </td>
                           <td className="px-3 py-2.5 text-right tabular-nums text-foreground">
                             {formatMoney(row.value, currencyCode)}
                           </td>
+                          <RowActionsCell
+                            actions={[
+                              href && { label: 'View', icon: Eye, onClick: () => openEntryLink(href) },
+                            ]}
+                          />
                         </tr>
                         );
                       })}

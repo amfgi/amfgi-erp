@@ -111,7 +111,7 @@ export default function JobProfitabilityPage() {
     const query = search.trim().toLowerCase();
     return rows.filter((row) => {
       if (status !== 'all' && row.status !== status) return false;
-      if (focus === 'over_budget' && row.materialCostVariance <= 0.005) return false;
+      if (focus === 'over_budget' && (row.materialCostVariance ?? 0) <= 0.005) return false;
       if (focus === 'unbudgeted' && row.unbudgetedMaterialCount <= 0) return false;
       if (focus === 'reconcile' && row.reconcileCost <= 0.005) return false;
       if (!query) return true;
@@ -150,11 +150,11 @@ export default function JobProfitabilityPage() {
       [
         row.customerName,
         row.parentJobNumber,
-        row.variationJobNumber,
+        row.isParentJob ? '' : row.variationJobNumber,
         row.status,
-        row.budgetMaterialCost.toFixed(2),
+        row.budgetMaterialCost == null ? '' : row.budgetMaterialCost.toFixed(2),
         row.netMaterialCost.toFixed(2),
-        row.materialCostVariance.toFixed(2),
+        row.materialCostVariance == null ? '' : row.materialCostVariance.toFixed(2),
         row.unbudgetedMaterialCost.toFixed(2),
         row.reconcileCost.toFixed(2),
         row.variationJobWorkValue == null ? '' : row.variationJobWorkValue.toFixed(2),
@@ -256,7 +256,8 @@ export default function JobProfitabilityPage() {
           </div>
         </div>
         <p className="mt-3 text-xs text-muted-foreground">
-          Net cost = stock out minus returns. Reconcile cost is a subset of issued cost.
+          Net cost = stock out minus returns. Reconcile cost is a subset of issued cost. Delivery note material is on the
+          parent job, so it has its own row; the budget stays on the variation rows.
         </p>
       </section>
 
@@ -317,29 +318,33 @@ export default function JobProfitabilityPage() {
                               {row.parentJobNumber}
                             </Link>
                           </p>
-                          <p className="text-muted-foreground">
-                            Variation:{' '}
-                            <Link
-                              href={`/customers/jobs/${row.variationJobId}`}
-                              className="font-medium text-primary underline-offset-4 hover:underline"
-                            >
-                              {row.variationJobNumber}
-                            </Link>
-                          </p>
+                          {row.isParentJob ? (
+                            <p className="text-muted-foreground">Material on the parent job itself</p>
+                          ) : (
+                            <p className="text-muted-foreground">
+                              Variation:{' '}
+                              <Link
+                                href={`/customers/jobs/${row.variationJobId}`}
+                                className="font-medium text-primary underline-offset-4 hover:underline"
+                              >
+                                {row.variationJobNumber}
+                              </Link>
+                            </p>
+                          )}
                           {row.variationDescription ? (
                             <p className="line-clamp-2 text-muted-foreground">{row.variationDescription}</p>
                           ) : null}
                         </div>
                       </td>
                       <td className="px-3 py-2.5 align-middle">{jobStatusBadge(row.status)}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.budgetMaterialQuantity)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{row.budgetMaterialQuantity == null ? '-' : formatQty(row.budgetMaterialQuantity)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatMoney(row.budgetMaterialCost)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.netMaterialQuantity)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatMoney(row.netMaterialCost)}</td>
                       <td
                         className={cn(
                           'px-3 py-2.5 text-right tabular-nums',
-                          row.materialCostVariance > 0.005
+                          (row.materialCostVariance ?? 0) > 0.005
                             ? 'text-amber-700 dark:text-amber-300'
                             : 'text-emerald-700 dark:text-emerald-300',
                         )}
@@ -349,7 +354,7 @@ export default function JobProfitabilityPage() {
                       <td
                         className={cn(
                           'px-3 py-2.5 text-right tabular-nums',
-                          row.materialCostVariance > 0.005
+                          (row.materialCostVariance ?? 0) > 0.005
                             ? 'text-amber-700 dark:text-amber-300'
                             : 'text-muted-foreground',
                         )}

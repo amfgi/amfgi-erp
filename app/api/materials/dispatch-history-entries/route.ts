@@ -208,7 +208,7 @@ export async function GET(req: Request) {
 
         totalNetQuantity += netQuantity;
 
-        const key = txn.materialId;
+        const key = `${txn.materialId}:${txn.warehouse?.id ?? ''}`;
         const unitCost = resolveTransactionFifoUnitCost(txn);
         const lineCost = resolveTransactionNetLineCost(txn, netQuantity);
         totalValuation += lineCost;

@@ -117,7 +117,7 @@ export default function InventoryByWarehousePage() {
   const rows = data?.rows ?? [];
   const totalRows = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(totalRows / pageSize));
-  const pageStart = totalRows === 0 ? 0 : (page - 1) * pageSize + 1;
+  const pageStart = totalRows === 0 ? 0 : (page - 1) * pageSize;
   const pageEnd = Math.min(page * pageSize, totalRows);
 
   async function downloadStocklist(format: 'excel' | 'pdf') {

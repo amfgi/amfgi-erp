@@ -4,7 +4,6 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
 import AttendanceEntryGrid, {
   ATTENDANCE_DAY_SHEET_GRID_PREFERENCE_KEY,
   type AttendanceGridAssignmentMeta,
@@ -22,7 +21,6 @@ import {
   type LeaveTypeOption,
 } from '@/lib/hr/attendanceDraftStatus';
 import { employeeSortLabel } from '@/lib/hr/employeeListQuery';
-import { resolveDefaultHrCompanyId } from '@/lib/hr/hrCompanyPreference';
 import {
   fetchJobById,
   jobToSearchItem,
@@ -649,10 +647,8 @@ export default function AttendanceCreatePage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { data: session } = useSession();
-  const { options: companyOptions } = useHrAccessibleCompanies();
-  const linkedCompanyId = searchParams.get('companyId')?.trim() ?? '';
   const workDate = searchParams.get('workDate') || todayYmd();
-  const [companyId, setCompanyId] = useState(linkedCompanyId);
+  const companyId = session?.user?.activeCompanyId ?? '';
   const [employees, setEmployees] = useState<EmployeeRow[]>([]);
   const [onLeaveEmployees, setOnLeaveEmployees] = useState<EmployeeRow[]>([]);
   const [assignments, setAssignments] = useState<AssignmentRow[]>([]);
@@ -706,25 +702,8 @@ export default function AttendanceCreatePage() {
   const [canRedo, setCanRedo] = useState(false);
 
   useEffect(() => {
-    if (linkedCompanyId) setCompanyId(linkedCompanyId);
-  }, [linkedCompanyId]);
-
-  useEffect(() => {
-    if (companyOptions.length === 0) return;
-    setCompanyId((current) => {
-      if (current && companyOptions.some((option) => option.id === current)) return current;
-      return resolveDefaultHrCompanyId(
-        companyOptions.map((option) => option.id),
-        session?.user?.activeCompanyId,
-      );
-    });
-  }, [companyOptions, session?.user?.activeCompanyId]);
-
-  useEffect(() => {
-    if (companyOptions.length > 0 && !companyId) return;
     const params = new URLSearchParams();
     params.set('workDate', workDate);
-    if (companyId.trim()) params.set('companyId', companyId.trim());
     const next = params.toString();
     const current =
       typeof window !== 'undefined' ? new URLSearchParams(window.location.search).toString() : searchParams.toString();
@@ -732,7 +711,7 @@ export default function AttendanceCreatePage() {
     if (next !== current) {
       router.replace(href, { scroll: false });
     }
-  }, [companyId, companyOptions.length, router, searchParams, workDate]);
+  }, [router, searchParams, workDate]);
 
   useEffect(() => {
     draftsRef.current = drafts;
@@ -1694,7 +1673,6 @@ export default function AttendanceCreatePage() {
             href={(() => {
               const params = new URLSearchParams();
               if (workDate.trim()) params.set('workDate', workDate.trim());
-              if (companyId.trim()) params.set('companyId', companyId.trim());
               const query = params.toString();
               return query ? `/hr/attendance?${query}` : '/hr/attendance';
             })()}
@@ -1716,7 +1694,6 @@ export default function AttendanceCreatePage() {
             const scheduleHref = (() => {
               const params = new URLSearchParams();
               params.set('workDate', workDate);
-              if (companyId.trim()) params.set('companyId', companyId.trim());
               return `/hr/schedule?${params.toString()}`;
             })();
             return (
@@ -1786,7 +1763,6 @@ export default function AttendanceCreatePage() {
             href={(() => {
               const params = new URLSearchParams();
               params.set('workDate', workDate);
-              if (companyId.trim()) params.set('companyId', companyId.trim());
               return `/hr/attendance?${params.toString()}`;
             })()}
             className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }))}

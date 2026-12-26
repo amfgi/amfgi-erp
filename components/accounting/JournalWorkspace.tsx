@@ -3,17 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
-import {
-  Bookmark,
-  Copy,
-  Paperclip,
-  Printer,
-  RotateCcw,
-  Save,
-  Search,
-  Trash2,
-  FilePlus,
-} from 'lucide-react';
+import { Bookmark, Copy, Eye, FilePlus, Paperclip, Printer, RotateCcw, Save, Search, Trash2 } from 'lucide-react';
 
 import { HoverTooltip } from '@/components/ui/HoverTooltip';
 import Modal from '@/components/ui/Modal';
@@ -30,6 +20,8 @@ import { journalLineName } from '@/lib/accounting/journalParty';
 import { journalEditBlockReason, journalReverseBlockReason, systemJournalSource } from '@/lib/accounting/journalEditability';
 
 import { DateField } from '@/components/ui/DateField';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 type AccountOption = { id: string; name: string; parentId: string | null; isActive: boolean };
 type PartyOption = { id: string; name: string; isActive: boolean };
 type Attachment = { id: string; fileName: string };
@@ -662,42 +654,46 @@ export default function JournalWorkspace() {
           <Button type="button" onClick={() => void openNewJournal()}>New general journal</Button>
         </div>
         <Card>
-          <CardContent className="overflow-auto p-0">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-border text-left text-muted-foreground">
-                  <th className="px-3 py-2 font-medium">Entry</th>
-                  <th className="px-3 py-2 font-medium">Date</th>
-                  <th className="px-3 py-2 font-medium">Status</th>
-                  <th className="px-3 py-2 font-medium">Accounts</th>
-                  <th className="px-3 py-2 text-right font-medium">Total amount</th>
-                </tr>
-              </thead>
-              <tbody>
-                {!journalListReady ? (
-                  <tr>
-                    <td className="px-3 py-6 text-muted-foreground" colSpan={5}>Loading…</td>
+          <CardContent className="p-0">
+            <ListTable>
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border text-left text-muted-foreground">
+                    <th className="px-3 py-2 font-medium">Entry</th>
+                    <th className="px-3 py-2 font-medium">Date</th>
+                    <th className="px-3 py-2 font-medium">Status</th>
+                    <th className="px-3 py-2 font-medium">Accounts</th>
+                    <th className="px-3 py-2 text-right font-medium">Total amount</th>
+                    <RowActionsHead />
                   </tr>
-                ) : journalRows.length === 0 ? (
-                  <tr>
-                    <td className="px-3 py-6 text-muted-foreground" colSpan={5}>No journals yet.</td>
-                  </tr>
-                ) : journalRows.map((row) => (
-                  <tr key={row.id} className="cursor-pointer border-b border-border/70 hover:bg-muted/60" onClick={() => openEntry(row.id)}>
-                    <td className="px-3 py-2 font-medium">
-                      <span className="flex items-center gap-2">
-                        {row.entryNumber}
-                        <SystemJournalBadge entry={row} />
-                      </span>
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2">{dateInputValue(row.entryDate)}</td>
-                    <td className="px-3 py-2">{row.status === 'SAVED' ? 'Saved' : 'Draft'}</td>
-                    <td className="px-3 py-2">{accountLabel(row) || '—'}</td>
-                    <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{formatMoney(journalTotalFils(row))}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {!journalListReady ? (
+                    <tr>
+                      <td className="px-3 py-6 text-muted-foreground" colSpan={6}>Loading…</td>
+                    </tr>
+                  ) : journalRows.length === 0 ? (
+                    <tr>
+                      <td className="px-3 py-6 text-muted-foreground" colSpan={6}>No journals yet.</td>
+                    </tr>
+                  ) : journalRows.map((row) => (
+                    <tr key={row.id} className="cursor-pointer border-b border-border/70 hover:bg-muted/60" {...openOnDoubleClick(() => openEntry(row.id))}>
+                      <td className="px-3 py-2 font-medium">
+                        <span className="flex items-center gap-2">
+                          {row.entryNumber}
+                          <SystemJournalBadge entry={row} />
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2">{dateInputValue(row.entryDate)}</td>
+                      <td className="px-3 py-2">{row.status === 'SAVED' ? 'Saved' : 'Draft'}</td>
+                      <td className="px-3 py-2">{accountLabel(row) || '—'}</td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{formatMoney(journalTotalFils(row))}</td>
+                      <RowActionsCell actions={[{ label: 'View', icon: Eye, onClick: () => openEntry(row.id) }]} />
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </ListTable>
           </CardContent>
         </Card>
       </div>

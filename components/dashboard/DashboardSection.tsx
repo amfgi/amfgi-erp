@@ -1,33 +1,32 @@
-import Link from 'next/link';
 import type { ReactNode } from 'react';
 
-import { buttonVariants } from '@/components/ui/shadcn/button';
+import { DashboardTipLink, type DashboardTipText } from '@/components/dashboard/DashboardTip';
+import { materialCard, materialHeading, materialLink } from '@/components/materials/materialStyles';
 import { cn } from '@/lib/utils';
 
+/** One card of the dashboard: a heading, an optional link at the right, and its content. */
 export function DashboardSection({
   title,
-  description,
-  href,
-  linkLabel,
+  note,
+  link,
   children,
 }: {
   title: string;
-  description?: string;
-  href?: string;
-  linkLabel?: string;
+  note?: string;
+  link?: { href: string; label: string; tip: DashboardTipText };
   children: ReactNode;
 }) {
   return (
-    <section className="space-y-4">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">{title}</h2>
-          {description ? <p className="mt-1 text-sm text-muted-foreground">{description}</p> : null}
-        </div>
-        {href && linkLabel ? (
-          <Link href={href} className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'w-fit')}>
-            {linkLabel}
-          </Link>
+    <section className={cn(materialCard, 'min-w-0 p-5 sm:p-6')}>
+      <div className="mb-2 flex items-baseline justify-between gap-3">
+        <h2 className={materialHeading}>
+          {title}
+          {note ? <span className="ml-1.5 font-normal text-muted-foreground">{note}</span> : null}
+        </h2>
+        {link ? (
+          <DashboardTipLink href={link.href} tip={link.tip} align="end" className={cn(materialLink, 'shrink-0')}>
+            {link.label}
+          </DashboardTipLink>
         ) : null}
       </div>
       {children}

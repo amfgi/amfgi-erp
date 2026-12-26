@@ -7,6 +7,8 @@ import toast from 'react-hot-toast';
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
 import { Skeleton } from '@/components/ui/shadcn/skeleton';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 import { EXTRA_FILE_MAX_COUNT, formatExtraFileSize } from '@/lib/hr/employeeExtraFiles';
 import { supplierUploadCountError } from '@/lib/suppliers/supplierFolders';
 import { formatDate } from '@/lib/utils/formatters';
@@ -195,7 +197,7 @@ export default function WarehouseTransferFiles({ transferId, canEdit }: Props) {
         ) : null}
       </div>
 
-      <div className="overflow-x-auto rounded-lg border border-border">
+      <ListTable className="rounded-lg border border-border bg-popover">
         <table className="w-full text-left text-sm">
           <thead className="bg-muted/50 text-[11px] uppercase tracking-wide text-muted-foreground">
             <tr>
@@ -203,7 +205,7 @@ export default function WarehouseTransferFiles({ transferId, canEdit }: Props) {
               <th className="px-3 py-2 font-medium">Type</th>
               <th className="px-3 py-2 font-medium">Size</th>
               <th className="px-3 py-2 font-medium">Uploaded</th>
-              <th className="px-3 py-2 font-medium"> </th>
+              <RowActionsHead />
             </tr>
           </thead>
           <tbody>
@@ -223,32 +225,33 @@ export default function WarehouseTransferFiles({ transferId, canEdit }: Props) {
               </tr>
             ) : (
               files.map((file) => (
-                <tr key={file.id} className="border-t border-border">
+                <tr
+                  key={file.id}
+                  className="cursor-pointer border-t border-border hover:bg-muted/40"
+                  {...openOnDoubleClick(() => void openPreview(file))}
+                >
                   <td className="max-w-[16rem] truncate px-3 py-2 font-medium">{file.fileName}</td>
                   <td className="px-3 py-2 font-mono text-xs uppercase">{file.extension}</td>
                   <td className="px-3 py-2 text-xs text-muted-foreground">{formatExtraFileSize(file.sizeBytes)}</td>
                   <td className="px-3 py-2 text-xs text-muted-foreground">{formatDate(file.createdAt)}</td>
-                  <td className="px-3 py-2">
-                    <div className="flex justify-end gap-1">
-                      <Button type="button" size="icon" variant="ghost" aria-label={`Preview ${file.fileName}`} onClick={() => void openPreview(file)}>
-                        <Eye className="size-4" />
-                      </Button>
-                      <Button type="button" size="icon" variant="ghost" aria-label={`Download ${file.fileName}`} onClick={() => void download(file)}>
-                        <Download className="size-4" />
-                      </Button>
-                      {canEdit ? (
-                        <Button type="button" size="icon" variant="ghost" aria-label={`Delete ${file.fileName}`} onClick={() => { setDeleteError(''); setPendingDelete(file); }}>
-                          <Trash2 className="size-4" />
-                        </Button>
-                      ) : null}
-                    </div>
-                  </td>
+                  <RowActionsCell
+                    actions={[
+                      { label: 'View', icon: Eye, onClick: () => void openPreview(file) },
+                      { label: 'Download', icon: Download, onClick: () => void download(file) },
+                      canEdit && {
+                        label: 'Delete',
+                        icon: Trash2,
+                        tone: 'danger',
+                        onClick: () => { setDeleteError(''); setPendingDelete(file); },
+                      },
+                    ]}
+                  />
                 </tr>
               ))
             )}
           </tbody>
         </table>
-      </div>
+      </ListTable>
 
       <Modal
         isOpen={uploadOpen}

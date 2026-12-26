@@ -115,6 +115,8 @@ export type HrAttendanceOverviewParams = {
 
 export interface HrLeaveStats {
   pendingCount: number;
+  /** The first few waiting for a decision, earliest leave first. Dates are YYYY-MM-DD. */
+  pendingRequests: Array<{ id: string; employeeName: string; startDate: string; endDate: string }>;
   approvedThisMonth: number;
   onLeaveToday: number;
   employeesOnLeaveStatus: number;

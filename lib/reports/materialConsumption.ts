@@ -7,6 +7,7 @@ import {
   type MaterialLabelMode,
   type MonthlyJobConsumptionRow,
 } from '@/lib/reports/monthlyJobSummary';
+import { sumQuantityByUnit } from '@/lib/utils/quantityByUnit';
 
 export type MaterialConsumptionOptions = {
   companyId: string;
@@ -25,7 +26,7 @@ export type MaterialConsumptionReport = {
   rows: MaterialConsumptionRow[];
   totals: {
     materialCount: number;
-    netQty: number;
+    qtyByUnit: Array<{ unit: string; quantity: number }>;
     netCost: number;
   };
 };
@@ -86,14 +87,11 @@ export async function getMaterialConsumptionReport(
     hasNonZeroNetQty(row.netQty),
   );
 
-  const totals = rows.reduce(
-    (acc, row) => {
-      acc.netQty += row.netQty;
-      acc.netCost += row.netCost;
-      return acc;
-    },
-    { materialCount: rows.length, netQty: 0, netCost: 0 },
-  );
+  const totals = {
+    materialCount: rows.length,
+    qtyByUnit: sumQuantityByUnit(rows.map((row) => ({ unit: row.unit, quantity: row.netQty }))),
+    netCost: rows.reduce((sum, row) => sum + row.netCost, 0),
+  };
 
   return {
     from: options.from?.trim() || null,
@@ -131,7 +129,10 @@ export function buildMaterialConsumptionWorkbook(report: MaterialConsumptionRepo
       ]);
     }
     sheetRows.push([]);
-    sheetRows.push(['Totals', '', qty(report.totals.netQty), '', money(report.totals.netCost)]);
+    for (const total of report.totals.qtyByUnit) {
+      sheetRows.push(['Total qty', total.unit, qty(total.quantity), '', '']);
+    }
+    sheetRows.push(['Total cost', '', '', '', money(report.totals.netCost)]);
   }
 
   const sheet = XLSX.utils.aoa_to_sheet(sheetRows);

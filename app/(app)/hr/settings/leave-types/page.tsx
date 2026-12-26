@@ -2,17 +2,17 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-import HrCompanySearchSelect, { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
 import HrPageChrome from '@/components/hr/HrPageChrome';
 import Modal from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/shadcn/badge';
 import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
+import { openOnDoubleClick, RowActions } from '@/components/ui/RowActions';
 import type { LeaveAllocationBasis, LeavePayTier, LeaveTypeRules } from '@/lib/hr/leaveTypeRules';
 import { LEAVE_ALLOCATION_BASIS_OPTIONS, summarizeLeaveRules } from '@/lib/hr/leaveTypeRules';
-import { resolveDefaultHrCompanyId, writeHrPreferredCompanyId } from '@/lib/hr/hrCompanyPreference';
 import { readApiJson } from '@/lib/utils/readApiResponse';
 
 type LeaveTypeRow = {
@@ -46,8 +46,7 @@ export default function LeaveTypesSettingsPage() {
   const { data: session } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const canManage = session?.user?.isSuperAdmin || perms.includes('hr.payroll.settings');
-  const { options: companyOptions } = useHrAccessibleCompanies();
-  const [companyId, setCompanyId] = useState('');
+  const companyId = session?.user?.activeCompanyId ?? '';
 
   const [rows, setRows] = useState<LeaveTypeRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -66,22 +65,6 @@ export default function LeaveTypesSettingsPage() {
   const [rolloverUnusedLeave, setRolloverUnusedLeave] = useState(true);
   const [hideFromEmployeePortal, setHideFromEmployeePortal] = useState(false);
   const [payTiers, setPayTiers] = useState<LeavePayTier[]>([]);
-
-  useEffect(() => {
-    if (companyOptions.length === 0) return;
-    setCompanyId((current) => {
-      if (current && companyOptions.some((option) => option.id === current)) return current;
-      return resolveDefaultHrCompanyId(
-        companyOptions.map((option) => option.id),
-        session?.user?.activeCompanyId,
-      );
-    });
-  }, [companyOptions, session?.user?.activeCompanyId]);
-
-  const handleCompanyChange = (nextCompanyId: string) => {
-    setCompanyId(nextCompanyId);
-    writeHrPreferredCompanyId(nextCompanyId || null);
-  };
 
   const load = useCallback(async () => {
     if (!companyId) {
@@ -162,7 +145,7 @@ export default function LeaveTypesSettingsPage() {
       return;
     }
     if (!companyId) {
-      toast.error('Select a company');
+      toast.error('Choose a company in the sidebar');
       return;
     }
     setSaving(true);
@@ -244,9 +227,6 @@ export default function LeaveTypesSettingsPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-end gap-3">
-          <div className="w-full min-w-[220px] max-w-xs">
-            <HrCompanySearchSelect value={companyId} onChange={handleCompanyChange} required label="Company" />
-          </div>
           <Button onClick={openCreateModal} disabled={!companyId}>Add leave type</Button>
         </div>
       </div>
@@ -262,7 +242,11 @@ export default function LeaveTypesSettingsPage() {
         ) : (
           <div className="divide-y">
             {rows.map((row) => (
-              <div key={row.id} className="flex flex-wrap items-start justify-between gap-2 px-4 py-3">
+              <div
+                key={row.id}
+                className="flex cursor-pointer items-start justify-between gap-2 px-4 py-3 hover:bg-muted/40"
+                {...openOnDoubleClick(() => startEdit(row))}
+              >
                 <div className="min-w-0">
                   <p className="font-medium">{row.name}</p>
                   <p className="text-xs text-muted-foreground font-mono">{row.code}</p>
@@ -271,17 +255,17 @@ export default function LeaveTypesSettingsPage() {
                   ) : null}
                   <p className="mt-1 text-xs text-muted-foreground">{summarizeLeaveRules(row.rules ?? {})}</p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                   {!row.isActive ? <Badge variant="outline">Inactive</Badge> : null}
                   {row.rules?.hideFromEmployeePortal ? (
                     <Badge variant="outline">Hidden from portal</Badge>
                   ) : null}
-                  <Button size="sm" variant="outline" onClick={() => startEdit(row)}>
-                    Edit
-                  </Button>
-                  <Button size="sm" variant="ghost" disabled={saving} onClick={() => void remove(row)}>
-                    Delete
-                  </Button>
+                  <RowActions
+                    actions={[
+                      { label: 'Edit', icon: Pencil, onClick: () => startEdit(row) },
+                      { label: 'Delete', icon: Trash2, tone: 'danger', disabled: saving, onClick: () => void remove(row) },
+                    ]}
+                  />
                 </div>
               </div>
             ))}

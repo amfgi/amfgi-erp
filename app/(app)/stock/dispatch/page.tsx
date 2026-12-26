@@ -4,6 +4,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'rea
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { Eye } from 'lucide-react';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
 
@@ -540,6 +541,7 @@ export default function DispatchPage() {
       {
         key: 'date',
         header: 'Date',
+        tuck: 'medium',
         render: (entry) => (
           <span className="whitespace-nowrap text-sm text-foreground">{formatDateTime(entry.dispatchDate)}</span>
         ),
@@ -570,6 +572,7 @@ export default function DispatchPage() {
       {
         key: 'signed',
         header: 'Signed copy',
+        tuck: 'medium',
         className: 'hidden lg:table-cell',
         render: (entry) => {
           if (!entry.isDeliveryNote) return <span className="text-xs text-muted-foreground">—</span>;
@@ -583,6 +586,7 @@ export default function DispatchPage() {
       {
         key: 'materials',
         header: 'Lines',
+        tuck: 'medium',
         className: 'text-right',
         render: (entry) =>
           entry.isDeliveryNote && entry.materialsCount === 0 ? (
@@ -756,6 +760,7 @@ export default function DispatchPage() {
           selectedRowId={selectedRowId}
           onRowClick={(entry) => handleRowClick(entry)}
           onRowDoubleClick={(entry) => handleRowDoubleClick(entry)}
+          rowActions={(entry) => [{ label: 'View', icon: Eye, onClick: () => handleRowDoubleClick(entry) }]}
           onRowContextMenu={(entry, e) => {
             setSelectedRowId(entry.id);
             openContextMenu(e.clientX, e.clientY, buildRowContextMenu(entry), entryEditHref(entry));

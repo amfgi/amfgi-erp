@@ -73,7 +73,9 @@ import {
 } from '@/lib/sales/proformaDocument';
 import { productLabel, visibleMaterialName } from '@/lib/materials/materialNames';
 import { padImageUrl, plainText } from '@/lib/sales/quotationDocument';
+import { priceAfterUnitChange, tradeUom } from '@/lib/materials/materialUnits';
 import type { MaterialSelectItem } from '@/lib/stock/pagedSelectSearch';
+import type { Material } from '@/store/hooks';
 
 const OPTIONAL_LABELS: Record<(typeof OPTIONAL_COLUMNS)[number], string> = {
   sl: 'SL. No',
@@ -230,6 +232,7 @@ export function ProformaSheet({
   jobPayments = [],
   jobItems = [],
   searchMaterials,
+  resolveMaterialById,
   units,
   stock,
 }: {
@@ -250,6 +253,8 @@ export function ProformaSheet({
   jobItems?: ProformaJobPrefill['items'];
   /** Material list search for the Product column, like a search box. */
   searchMaterials?: (query: string) => Promise<MaterialSelectItem[]>;
+  /** Finds a row's material, so its sale price can follow a changed unit. */
+  resolveMaterialById?: (id: string) => Promise<MaterialSelectItem | null>;
   /** The system's units. A typed unit is saved as the system writes it, and only when the system has it. */
   units?: string[];
   /** Set on an invoice: shows which items posting takes out of stock. */
@@ -264,6 +269,17 @@ export function ProformaSheet({
   const searchSeq = useRef(0);
   /** Unit prices filled in from a material's sale price, by row. */
   const filledPrice = useRef<Record<string, string>>({});
+  const seenMaterials = useRef(new Map<string, Material>());
+  const linkedMaterials = readOnly ? '' : [...new Set(document.rows.flatMap((row) => row.materialId ?? []))].join(',');
+  useEffect(() => {
+    if (!resolveMaterialById || !linkedMaterials) return;
+    for (const id of linkedMaterials.split(',')) {
+      if (seenMaterials.current.has(id)) continue;
+      void resolveMaterialById(id).then((item) => {
+        if (item) seenMaterials.current.set(id, item.material);
+      }).catch(() => undefined);
+    }
+  }, [linkedMaterials, resolveMaterialById]);
   const savedSections = useSheetSections(!readOnly);
   /** A section or Info box being saved for later, waiting for its name. */
   const [saving, setSaving] = useState<{ title: string; body: string; place: SheetSectionPlace } | null>(null);
@@ -416,13 +432,15 @@ export function ProformaSheet({
   function pickMaterial(rowId: string, item: MaterialSelectItem, search: string) {
     stopLookUp();
     setSuggest(null);
+    seenMaterials.current.set(item.material.id, item.material);
     const current = editor.documentRef.current;
     act({
       ...current,
       rows: current.rows.map((row) => {
         if (row.id !== rowId) return row;
-        // The material's own unit, written the way the system's unit list writes it.
-        const unit = item.material.unit ? matchUnit(item.material.unit, units ?? []) || item.material.unit : row.unit;
+        // The unit the material is sold in, written the way the system's unit list writes it.
+        const sellingUnit = tradeUom(item.material, 'selling')?.unitName ?? item.material.unit;
+        const unit = sellingUnit ? matchUnit(sellingUnit, units ?? []) || sellingUnit : row.unit;
         const unitPrice = pickedUnitPrice(row.unitPrice, filledPrice.current[rowId], item.material.salePrice);
         if (unitPrice !== row.unitPrice) filledPrice.current[rowId] = unitPrice;
         return { ...withPickedMaterial(row, item.material, search), unit, unitPrice };
@@ -466,7 +484,9 @@ export function ProformaSheet({
       return next;
     });
     const unit = matched ?? '';
-    if (unit !== row.unit) setRow(row.id, { unit }, 'unit');
+    if (unit === row.unit) return;
+    const material = row.materialId ? seenMaterials.current.get(row.materialId) : undefined;
+    setRow(row.id, material ? { unit, unitPrice: priceAfterUnitChange(material, row.unitPrice, unit) } : { unit }, 'unit');
   }
 
   function setInfoBox(boxId: string, patch: Partial<ProformaInfoBox>, key: string) {

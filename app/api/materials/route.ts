@@ -1,6 +1,7 @@
 import { auth }              from '@/auth';
 import { prisma } from '@/lib/db/prisma';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
+import { createPackingUnits, packingUnitsProblem, saveTradeUnits } from '@/lib/materials/materialUnits';
 import { serializeMaterialUoms } from '@/lib/utils/materialUom';
 import type { MaterialUomWithUnit } from '@/lib/utils/materialUom';
 import { decimalToNumber, decimalToNumberOrZero } from '@/lib/utils/decimal';
@@ -135,6 +136,13 @@ const MaterialSchema = z.object({
   incomeAccountId: optionalAccountId(),
   cogsAccountId: optionalAccountId(),
   inventoryAccountId: optionalAccountId(),
+  packingUnits: z.array(z.object({
+    unitId: z.string().min(1),
+    parentUnitId: z.string().min(1).optional(),
+    factorToParent: z.number().finite().positive(),
+  })).max(20).optional(),
+  buyingUnitId: z.string().min(1).optional(),
+  sellingUnitId: z.string().min(1).optional(),
 });
 
 function optionalAccountId() {
@@ -271,6 +279,19 @@ export async function POST(req: Request) {
     }
   }
 
+  const packingUnits = parsed.data.packingUnits ?? [];
+  if (packingUnits.length > 0) {
+    const units = await prisma.unit.findMany({ where: { companyId, isActive: true }, select: { id: true, name: true } });
+    const problem = packingUnits.some((row) => !units.some((unit) => unit.id === row.unitId))
+      ? 'Unit not found for this company'
+      : packingUnitsProblem(units.find((unit) => unit.name === parsed.data.unit.trim())?.id, packingUnits);
+    if (problem) return errorResponse(problem, 422);
+  }
+  const packed = new Set(packingUnits.map((row) => row.unitId));
+  if ([parsed.data.buyingUnitId, parsed.data.sellingUnitId].some((unitId) => unitId && !packed.has(unitId))) {
+    return errorResponse('The buying or selling unit is not one of this material\'s units', 422);
+  }
+
   let material;
   try {
     material = await prisma.$transaction(async (tx) => {
@@ -296,6 +317,9 @@ export async function POST(req: Request) {
       incomeAccountId: _incomeAccountId,
       cogsAccountId: _cogsAccountId,
       inventoryAccountId: _inventoryAccountId,
+      packingUnits: _packingUnits,
+      buyingUnitId,
+      sellingUnitId,
       ...materialInput
     } = parsed.data;
 
@@ -346,6 +370,9 @@ export async function POST(req: Request) {
         },
       });
     }
+
+    await createPackingUnits(tx, { companyId, materialId: mat.id, rows: packingUnits });
+    await saveTradeUnits(tx, mat.id, { buyingUnitId, sellingUnitId });
 
     const openingStock = decimalToNumberOrZero(parsed.data.currentStock);
     const openingUnitCost = decimalToNumber(parsed.data.unitCost) ?? null;

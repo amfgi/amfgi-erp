@@ -4,7 +4,21 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import { ArrowRight, BookmarkPlus, Check, ChevronDown, Download, FilePenLine, Files, PackageCheck, Save, ScrollText, X } from 'lucide-react';
+import {
+  ArrowRight,
+  BookmarkPlus,
+  Check,
+  ChevronDown,
+  Download,
+  Eye,
+  FilePen,
+  FilePenLine,
+  Files,
+  PackageCheck,
+  Save,
+  ScrollText,
+  X,
+} from 'lucide-react';
 import toast from 'react-hot-toast';
 import { formatDateTime } from '@/lib/utils/formatters';
 
@@ -46,6 +60,7 @@ import {
 import type { SalesAttachment, SalesRevision } from '@/store/api/endpoints/sales';
 
 import { DateField } from '@/components/ui/DateField';
+import { openOnDoubleClick, RowActions } from '@/components/ui/RowActions';
 const INPUT_CLASS =
   'mt-1.5 w-full rounded-md border border-border bg-background px-4 py-3 text-sm text-foreground outline-none transition placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-60';
 const LABEL_CLASS = 'text-xs font-semibold uppercase tracking-wide text-muted-foreground';
@@ -1354,7 +1369,11 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
               ) : (
                 <div className="flex flex-col gap-2">
                     {revisionsQuery.data.map((revision) => (
-                      <div key={revision.id} className="flex flex-col gap-3 rounded-xl border border-border bg-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div
+                        key={revision.id}
+                        className="flex cursor-pointer items-start justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 hover:bg-muted/40 sm:items-center"
+                        {...openOnDoubleClick(() => setViewChoice(revision))}
+                      >
                         <dl className="grid min-w-0 flex-1 grid-cols-1 gap-3 sm:grid-cols-3">
                           <div className="min-w-0">
                             <dt className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Number</dt>
@@ -1369,16 +1388,12 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
                             <dd className="mt-0.5 text-sm tabular-nums">{revisionMoney(revisionGrandTotal(revision))}</dd>
                           </div>
                         </dl>
-                        <div className="flex shrink-0 gap-2 self-start sm:self-center">
-                          {quotationEditable ? (
-                            <Button type="button" variant="outline" size="sm" onClick={() => setReviseFrom(revision)}>
-                              Revise
-                            </Button>
-                          ) : null}
-                          <Button type="button" variant="outline" size="sm" onClick={() => setViewChoice(revision)}>
-                            View
-                          </Button>
-                        </div>
+                        <RowActions
+                          actions={[
+                            { label: 'View', icon: Eye, onClick: () => setViewChoice(revision) },
+                            quotationEditable && { label: 'Revise', icon: FilePen, onClick: () => setReviseFrom(revision) },
+                          ]}
+                        />
                       </div>
                     ))}
                 </div>

@@ -3,6 +3,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { Eye } from 'lucide-react';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
 import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
@@ -24,6 +25,7 @@ import { useSingleFlight } from '@/hooks/useSingleFlight';
 import { exportJobVariationsToXlsx } from '@/lib/import-export/exportJobVariations';
 import { exportParentJobsToXlsx } from '@/lib/import-export/exportParentJobs';
 import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
+import { openOnDoubleClick, RowActions } from '@/components/ui/RowActions';
 import { invalidateJobCaches } from '@/lib/jobs/jobCacheInvalidation';
 import { useJobLiveUpdate } from '@/lib/jobs/jobLiveUpdate';
 import {
@@ -528,14 +530,14 @@ export default function CustomerJobsPage() {
           ) : (
             <>
               <div
-                className="hidden border-b border-border bg-muted/40 px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground xl:grid xl:grid-cols-[minmax(11rem,0.75fr)_minmax(0,1.25fr)_minmax(12rem,0.95fr)_9.5rem_minmax(9rem,1fr)]"
+                className="hidden border-b border-border bg-muted/40 px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground xl:grid xl:grid-cols-[minmax(11rem,0.75fr)_minmax(0,1.25fr)_minmax(12rem,0.95fr)_9.5rem_3rem]"
                 aria-hidden
               >
                 <span>Job</span>
                 <span>Customer & details</span>
                 <span>Site & schedule</span>
                 <span>Status</span>
-                <span className="text-right">Actions</span>
+                <span className="sr-only">Actions</span>
               </div>
               <div className="divide-y divide-border">
                 {displayJobs.map((job) => {
@@ -558,7 +560,7 @@ export default function CustomerJobsPage() {
                       role="button"
                       tabIndex={0}
                       onClick={() => setSelectedJobId(job.id)}
-                      onDoubleClick={() => router.push(`/customers/jobs/${job.id}`)}
+                      {...openOnDoubleClick(() => router.push(`/customers/jobs/${job.id}`))}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') router.push(`/customers/jobs/${job.id}`);
                         if (e.key === ' ') {
@@ -568,13 +570,13 @@ export default function CustomerJobsPage() {
                       }}
                       onContextMenu={(e) => handleJobContextMenu(job, e)}
                       className={cn(
-                        'grid cursor-pointer grid-cols-1 gap-3 px-4 py-3 transition-colors hover:bg-muted/50 xl:grid-cols-[minmax(11rem,0.75fr)_minmax(0,1.25fr)_minmax(12rem,0.95fr)_9.5rem_minmax(9rem,1fr)] xl:items-center xl:gap-0',
+                        'relative grid cursor-pointer grid-cols-1 gap-3 px-4 py-3 transition-colors hover:bg-muted/50 xl:grid-cols-[minmax(11rem,0.75fr)_minmax(0,1.25fr)_minmax(12rem,0.95fr)_9.5rem_3rem] xl:items-center xl:gap-0',
                         isVariation && !selectedJobId && 'bg-muted/15',
                         selectedJobId === job.id &&
                           'bg-primary/10 ring-1 ring-inset ring-primary/30 hover:bg-primary/15',
                       )}
                     >
-                      <div className="flex min-w-0 items-start gap-3">
+                      <div className="flex min-w-0 items-start gap-3 pr-10 xl:pr-0">
                         <span
                           className={cn(
                             'mt-1 h-8 w-1 shrink-0 rounded-full',
@@ -628,12 +630,10 @@ export default function CustomerJobsPage() {
                         </Badge>
                       </div>
 
-                      <div className="flex items-center justify-end gap-2 text-xs text-muted-foreground xl:border-l xl:border-border xl:pl-4">
-                        <span className="hidden xl:inline">Double-click ledger · right-click more</span>
-                        <span aria-hidden className="text-muted-foreground">
-                          →
-                        </span>
-                      </div>
+                      <RowActions
+                        className="absolute right-2 top-2 xl:static"
+                        actions={[{ label: 'View', icon: Eye, href: `/customers/jobs/${job.id}` }]}
+                      />
                     </div>
                   );
                 })}

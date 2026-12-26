@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
+import { Ban, Eye, Globe, RotateCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import { Badge } from '@/components/ui/shadcn/badge';
@@ -11,6 +12,7 @@ import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/sh
 import { Input } from '@/components/ui/shadcn/input';
 import { Select } from '@/components/ui/shadcn/select';
 import Modal from '@/components/ui/Modal';
+import { openOnDoubleClick, RowActions } from '@/components/ui/RowActions';
 import { canAccessSettingsApi } from '@/lib/auth/settingsAccess';
 import { cn } from '@/lib/utils';
 import { formatDateTime } from '@/lib/utils/formatters';
@@ -372,19 +374,17 @@ export default function SettingsApiPage() {
                     {cred.revokedAt ? (
                       <RevokedBadge />
                     ) : (
-                      <div className="flex flex-wrap gap-2">
-                        <Button type="button" size="sm" variant="outline" onClick={() => openDomainModal(cred)}>
-                          Domains
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="destructive"
-                          onClick={() => void handleRevokeApiCredential(cred.id)}
-                        >
-                          Revoke
-                        </Button>
-                      </div>
+                      <RowActions
+                        actions={[
+                          { label: 'Allowed domains', icon: Globe, onClick: () => openDomainModal(cred) },
+                          {
+                            label: 'Revoke',
+                            icon: Ban,
+                            tone: 'danger',
+                            onClick: () => void handleRevokeApiCredential(cred.id),
+                          },
+                        ]}
+                      />
                     )}
                   </div>
                 ))
@@ -440,31 +440,32 @@ export default function SettingsApiPage() {
                 <p className="text-sm text-muted-foreground">No integration logs yet.</p>
               ) : (
                 integrationLogs.map((log) => (
-                  <div key={log.id} className="rounded-lg border border-border bg-muted/20 p-4">
-                    <p className="text-xs text-muted-foreground">
-                      {formatDateTime(log.createdAt)} | {log.status.toUpperCase()} | HTTP{' '}
-                      {log.httpStatus ?? '-'}
-                    </p>
-                    <p className="mt-1 text-xs text-muted-foreground">{log.entityKey || '-'}</p>
-                    {log.errorMessage ? (
-                      <p className="mt-1 break-all text-xs text-destructive">{log.errorMessage}</p>
-                    ) : null}
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <Button type="button" size="sm" variant="outline" onClick={() => setSelectedLogId(log.id)}>
-                        Details
-                      </Button>
-                      {log.status !== 'success' && log.status !== 'retry_success' ? (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => void retryIntegrationLog(log.id)}
-                          disabled={retryingLogId === log.id}
-                        >
-                          {retryingLogId === log.id ? 'Retrying…' : 'Retry'}
-                        </Button>
+                  <div
+                    key={log.id}
+                    className="flex cursor-pointer items-start justify-between gap-3 rounded-lg border border-border bg-muted/20 p-4 hover:bg-muted/40"
+                    {...openOnDoubleClick(() => setSelectedLogId(log.id))}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs text-muted-foreground">
+                        {formatDateTime(log.createdAt)} | {log.status.toUpperCase()} | HTTP{' '}
+                        {log.httpStatus ?? '-'}
+                      </p>
+                      <p className="mt-1 text-xs text-muted-foreground">{log.entityKey || '-'}</p>
+                      {log.errorMessage ? (
+                        <p className="mt-1 break-all text-xs text-destructive">{log.errorMessage}</p>
                       ) : null}
                     </div>
+                    <RowActions
+                      actions={[
+                        { label: 'View', icon: Eye, onClick: () => setSelectedLogId(log.id) },
+                        log.status !== 'success' && log.status !== 'retry_success' && {
+                          label: 'Retry',
+                          icon: RotateCw,
+                          busy: retryingLogId === log.id,
+                          onClick: () => void retryIntegrationLog(log.id),
+                        },
+                      ]}
+                    />
                   </div>
                 ))
               )}

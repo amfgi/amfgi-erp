@@ -1,13 +1,15 @@
 'use client';
 
-import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { ArrowLeft, BookOpen, MoreHorizontal, Pencil } from 'lucide-react';
+import { useState, type MouseEvent, type ReactNode } from 'react';
+import { ArrowLeft, BookOpen, Eye, HandCoins, MoreHorizontal, Pencil } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 
 import InvoiceDocumentModal from '@/components/sales/InvoiceDocumentModal';
 import { Badge, StatusBadge, type BadgeVariant } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/shadcn/button';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
 import type { CustomerJob, CustomerJobInvoiceRow } from '@/components/customers/CustomerJobs';
+import { ListTable } from '@/components/ui/ListTable';
 import type { JobMoney } from '@/lib/customers/customerJobMoney';
 import { cn } from '@/lib/utils';
 import { formatCurrency, formatDate } from '@/lib/utils/formatters';
@@ -108,10 +110,6 @@ export default function CustomerJobDetail({
     ['Type', job.projectType],
     ['Quantity or area', job.projectQtyArea],
   ].filter((fact): fact is [string, string] => Boolean(fact[1]));
-
-  const openOnEnter = (href: string | null) => (event: KeyboardEvent) => {
-    if (href && event.key === 'Enter') router.push(href);
-  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -224,8 +222,8 @@ export default function CustomerJobDetail({
           {invoices.length === 0 ? (
             <p className="mt-2 text-sm text-muted-foreground">No invoice or proforma for this job yet.</p>
           ) : (
-            <div className="mt-3 overflow-x-auto rounded-xl border border-border">
-              <table className="w-full min-w-[560px] text-left text-sm">
+            <ListTable className="mt-3 rounded-xl border border-border">
+              <table className="w-full text-left text-sm">
                 <thead className={HEAD}>
                   <tr>
                     <th className="px-3 py-2 font-medium">Invoice</th>
@@ -233,7 +231,7 @@ export default function CustomerJobDetail({
                     <th className="px-3 py-2 text-right font-medium">Received</th>
                     <th className="px-3 py-2 text-right font-medium">Due</th>
                     <th className="px-3 py-2 font-medium">Status</th>
-                    <th className="px-3 py-2"><span className="sr-only">Actions</span></th>
+                    <RowActionsHead />
                   </tr>
                 </thead>
                 <tbody>
@@ -243,9 +241,9 @@ export default function CustomerJobDetail({
                     return (
                       <tr
                         key={invoice.id}
-                        {...(href ? { role: 'link', tabIndex: 0, 'data-nav-href': href, 'aria-label': `Open ${invoice.reference}`, onClick: () => router.push(href) } : {})}
-                        onKeyDown={openOnEnter(href)}
-                        className={cn('border-t border-border transition-colors', href && 'cursor-pointer hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none')}
+                        data-nav-href={href ?? undefined}
+                        {...(href ? openOnDoubleClick(() => router.push(href)) : undefined)}
+                        className={cn('border-t border-border transition-colors', href && 'cursor-pointer hover:bg-muted/50')}
                       >
                         <td className="px-3 py-2">
                           <p className="whitespace-nowrap font-medium">{invoice.reference}</p>
@@ -258,29 +256,22 @@ export default function CustomerJobDetail({
                         <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{invoice.counted ? money(invoice.share.paidFils) : '—'}</td>
                         <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{invoice.counted ? money(invoice.share.openFils) : '—'}</td>
                         <td className="whitespace-nowrap px-3 py-2"><Badge label={invoice.status} variant={invoiceVariant(invoice.status)} /></td>
-                        <td className="px-3 py-1.5 text-right">
-                          {canReceive && invoice.share.openFils > 0 ? (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              className="h-7 px-3"
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                setReceiveId(invoice.id);
-                              }}
-                              onKeyDown={(event) => event.stopPropagation()}
-                            >
-                              Receive
-                            </Button>
-                          ) : null}
-                        </td>
+                        <RowActionsCell
+                          actions={[
+                            href && { label: 'View', icon: Eye, href },
+                            canReceive && invoice.share.openFils > 0 && {
+                              label: 'Receive payment',
+                              icon: HandCoins,
+                              onClick: () => setReceiveId(invoice.id),
+                            },
+                          ]}
+                        />
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
-            </div>
+            </ListTable>
           )}
           {shared ? (
             <p className="mt-2 text-xs text-muted-foreground">
@@ -294,8 +285,8 @@ export default function CustomerJobDetail({
         <section className="rounded-2xl border border-border bg-card p-4 shadow-sm">
           <h3 className={HEADING}>Variations</h3>
           <p className="mt-0.5 text-xs text-muted-foreground">Each has its own figures. They are not in the figures above.</p>
-          <div className="mt-3 overflow-x-auto rounded-xl border border-border">
-            <table className="w-full min-w-[480px] text-left text-sm">
+          <ListTable className="mt-3 rounded-xl border border-border">
+            <table className="w-full text-left text-sm">
               <thead className={HEAD}>
                 <tr>
                   <th className="px-3 py-2 font-medium">Variation</th>
@@ -303,31 +294,27 @@ export default function CustomerJobDetail({
                   {jobMoney ? <th className="px-3 py-2 text-right font-medium">Received</th> : null}
                   {jobMoney ? <th className="px-3 py-2 text-right font-medium">Due</th> : null}
                   <th className="px-3 py-2 font-medium">Status</th>
+                  <RowActionsHead />
                 </tr>
               </thead>
               <tbody>
                 {variations.map(({ job: item, money: figures }) => (
                   <tr
                     key={item.id}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`Show ${item.jobNumber}`}
-                    onClick={() => onSelect(item.id)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') onSelect(item.id);
-                    }}
-                    className="cursor-pointer border-t border-border transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none"
+                    {...openOnDoubleClick(() => onSelect(item.id))}
+                    className="cursor-pointer border-t border-border transition-colors hover:bg-muted/50"
                   >
                     <td className="px-3 py-2 font-medium">{item.jobNumber}</td>
                     {canViewTotals ? <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{item.totalFils == null ? '—' : money(item.totalFils)}</td> : null}
                     {figures ? <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{money(figures.receivedFils)}</td> : null}
                     {figures ? <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{money(figures.dueFils)}</td> : null}
                     <td className="px-3 py-2"><StatusBadge status={item.status} /></td>
+                    <RowActionsCell actions={[{ label: 'View', icon: Eye, onClick: () => onSelect(item.id) }]} />
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+          </ListTable>
         </section>
       ) : null}
 

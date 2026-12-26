@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import SearchSelect from '@/components/ui/SearchSelect';
@@ -9,6 +10,8 @@ import { Button } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
 import { Select } from '@/components/ui/shadcn/select';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 import {
   contraExplanation,
   oppositeSide,
@@ -230,8 +233,22 @@ export default function AccountsSettings() {
     setEditorKind('group');
   }
 
+  function editGroup(row: StatementGroupRow) {
+    setGroupForm(row);
+    setConfirmReportsOn(false);
+    setConfirmNormalSide(false);
+    setEditorKind('group');
+  }
+
   function openNewType() {
     setTypeForm(emptyType);
+    setConfirmContra(false);
+    setConfirmGroup(false);
+    setEditorKind('type');
+  }
+
+  function editType(row: AccountTypeRow) {
+    setTypeForm({ id: row.id, name: row.name, statementGroupId: row.statementGroupId, increaseSide: row.increaseSide, isActive: row.isActive });
     setConfirmContra(false);
     setConfirmGroup(false);
     setEditorKind('type');
@@ -257,60 +274,86 @@ export default function AccountsSettings() {
 
       {tab === 'groups' ? (
         <Card>
-          <CardContent className="overflow-auto p-0">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-border text-left text-muted-foreground">
-                  <th className="px-3 py-2 font-medium">Name</th>
-                  <th className="px-3 py-2 font-medium">Normal side</th>
-                  <th className="px-3 py-2 font-medium">Reports on</th>
-                  <th className="px-3 py-2" />
-                </tr>
-              </thead>
-              <tbody>
-                {groups.map((row) => (
-                  <tr key={row.id} className="border-b border-border/70">
-                    <td className="px-3 py-2">{row.name}</td>
-                    <td className="px-3 py-2">{row.normalSide === 'DEBIT' ? 'Debit' : 'Credit'}</td>
-                    <td className="px-3 py-2">{reportsLabel(row.reportsOn)}</td>
-                    <td className="px-3 py-2 text-right">
-                      <Button type="button" variant="ghost" size="sm" onClick={() => { setGroupForm(row); setConfirmReportsOn(false); setConfirmNormalSide(false); setEditorKind('group'); }}>Edit</Button>
-                      <Button type="button" variant="ghost" size="sm" onClick={() => setDeleteTarget({ kind: 'group', id: row.id, name: row.name })}>Delete</Button>
-                    </td>
+          <CardContent className="p-0">
+            <ListTable>
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border text-left text-muted-foreground">
+                    <th className="px-3 py-2 font-medium">Name</th>
+                    <th className="px-3 py-2 font-medium">Normal side</th>
+                    <th className="px-3 py-2 font-medium">Reports on</th>
+                    <RowActionsHead />
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {groups.map((row) => (
+                    <tr
+                      key={row.id}
+                      className="cursor-pointer border-b border-border/70 hover:bg-muted/40"
+                      {...openOnDoubleClick(() => editGroup(row))}
+                    >
+                      <td className="px-3 py-2">{row.name}</td>
+                      <td className="px-3 py-2">{row.normalSide === 'DEBIT' ? 'Debit' : 'Credit'}</td>
+                      <td className="px-3 py-2">{reportsLabel(row.reportsOn)}</td>
+                      <RowActionsCell
+                        actions={[
+                          { label: 'Edit', icon: Pencil, onClick: () => editGroup(row) },
+                          {
+                            label: 'Delete',
+                            icon: Trash2,
+                            tone: 'danger',
+                            onClick: () => setDeleteTarget({ kind: 'group', id: row.id, name: row.name }),
+                          },
+                        ]}
+                      />
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </ListTable>
           </CardContent>
         </Card>
       ) : (
         <Card>
-          <CardContent className="overflow-auto p-0">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-border text-left text-muted-foreground">
-                  <th className="px-3 py-2 font-medium">Name</th>
-                  <th className="px-3 py-2 font-medium">Group</th>
-                  <th className="px-3 py-2 font-medium">Money in</th>
-                  <th className="px-3 py-2 font-medium">Money out</th>
-                  <th className="px-3 py-2" />
-                </tr>
-              </thead>
-              <tbody>
-                {types.map((row) => (
-                  <tr key={row.id} className="border-b border-border/70">
-                    <td className="px-3 py-2">{row.name}{row.isActive ? '' : ' (inactive)'}</td>
-                    <td className="px-3 py-2">{row.statementGroup?.name}</td>
-                    <td className="px-3 py-2">{row.increaseSide === 'DEBIT' ? 'Debit' : 'Credit'}</td>
-                    <td className="px-3 py-2">{oppositeSide(row.increaseSide) === 'DEBIT' ? 'Debit' : 'Credit'}</td>
-                    <td className="px-3 py-2 text-right">
-                      <Button type="button" variant="ghost" size="sm" onClick={() => { setTypeForm({ id: row.id, name: row.name, statementGroupId: row.statementGroupId, increaseSide: row.increaseSide, isActive: row.isActive }); setConfirmContra(false); setConfirmGroup(false); setEditorKind('type'); }}>Edit</Button>
-                      <Button type="button" variant="ghost" size="sm" onClick={() => setDeleteTarget({ kind: 'type', id: row.id, name: row.name })}>Delete</Button>
-                    </td>
+          <CardContent className="p-0">
+            <ListTable>
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border text-left text-muted-foreground">
+                    <th className="px-3 py-2 font-medium">Name</th>
+                    <th className="px-3 py-2 font-medium">Group</th>
+                    <th className="px-3 py-2 font-medium">Money in</th>
+                    <th className="px-3 py-2 font-medium">Money out</th>
+                    <RowActionsHead />
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {types.map((row) => (
+                    <tr
+                      key={row.id}
+                      className="cursor-pointer border-b border-border/70 hover:bg-muted/40"
+                      {...openOnDoubleClick(() => editType(row))}
+                    >
+                      <td className="px-3 py-2">{row.name}{row.isActive ? '' : ' (inactive)'}</td>
+                      <td className="px-3 py-2">{row.statementGroup?.name}</td>
+                      <td className="px-3 py-2">{row.increaseSide === 'DEBIT' ? 'Debit' : 'Credit'}</td>
+                      <td className="px-3 py-2">{oppositeSide(row.increaseSide) === 'DEBIT' ? 'Debit' : 'Credit'}</td>
+                      <RowActionsCell
+                        actions={[
+                          { label: 'Edit', icon: Pencil, onClick: () => editType(row) },
+                          {
+                            label: 'Delete',
+                            icon: Trash2,
+                            tone: 'danger',
+                            onClick: () => setDeleteTarget({ kind: 'type', id: row.id, name: row.name }),
+                          },
+                        ]}
+                      />
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </ListTable>
           </CardContent>
         </Card>
       )}

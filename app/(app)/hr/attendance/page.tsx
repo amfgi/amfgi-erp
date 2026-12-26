@@ -1,13 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { Eye } from 'lucide-react';
 import toast from 'react-hot-toast';
 
-import HrCompanySearchSelect, { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
-import { resolveDefaultHrCompanyId, writeHrPreferredCompanyId } from '@/lib/hr/hrCompanyPreference';
 import { formatWeekdayDate } from '@/lib/utils/formatters';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Badge } from '@/components/ui/shadcn/badge';
@@ -25,6 +24,8 @@ import { cn } from '@/lib/utils';
 import { useGetHrAttendanceOverviewQuery } from '@/store/api/endpoints/hr';
 
 import { DateField } from '@/components/ui/DateField';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 function currentMonthYmd() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -50,17 +51,15 @@ function formatDateLabel(value: string | Date) {
   return formatWeekdayDate(ymd) || ymd;
 }
 
-function scheduleListHref(workDateYmd: string, companyId: string) {
+function scheduleListHref(workDateYmd: string) {
   const params = new URLSearchParams();
   params.set('workDate', workDateYmd);
-  if (companyId.trim()) params.set('companyId', companyId.trim());
   return `/hr/schedule?${params.toString()}`;
 }
 
-function attendanceCreateHref(workDateYmd: string, companyId: string) {
+function attendanceCreateHref(workDateYmd: string) {
   const params = new URLSearchParams();
   params.set('workDate', workDateYmd);
-  if (companyId.trim()) params.set('companyId', companyId.trim());
   return `/hr/attendance/create?${params.toString()}`;
 }
 
@@ -109,10 +108,8 @@ export default function HrAttendancePage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const linkedMonth = monthFromSearchParams(searchParams);
-  const linkedCompanyId = searchParams.get('companyId')?.trim() ?? '';
   const { data: session } = useSession();
-  const { options: companyOptions } = useHrAccessibleCompanies();
-  const [companyId, setCompanyId] = useState(linkedCompanyId);
+  const companyId = session?.user?.activeCompanyId ?? '';
   const [month, setMonth] = useState(() => linkedMonth || currentMonthYmd());
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [pickerDate, setPickerDate] = useState(todayYmd());
@@ -124,31 +121,9 @@ export default function HrAttendancePage() {
   const canView = isSA || perms.includes('hr.attendance.view');
   const canEdit = isSA || perms.includes('hr.attendance.edit');
 
-  const setCompanyFilter = useCallback((nextCompanyId: string) => {
-    setCompanyId(nextCompanyId);
-    writeHrPreferredCompanyId(nextCompanyId || null);
-  }, []);
-
   useEffect(() => {
-    if (linkedCompanyId) setCompanyId(linkedCompanyId);
-  }, [linkedCompanyId]);
-
-  useEffect(() => {
-    if (companyOptions.length === 0) return;
-    setCompanyId((current) => {
-      if (current && companyOptions.some((option) => option.id === current)) return current;
-      return resolveDefaultHrCompanyId(
-        companyOptions.map((option) => option.id),
-        session?.user?.activeCompanyId,
-      );
-    });
-  }, [companyOptions, session?.user?.activeCompanyId]);
-
-  useEffect(() => {
-    if (companyOptions.length > 0 && !companyId) return;
     const params = new URLSearchParams();
     if (month.trim()) params.set('month', month.trim());
-    if (companyId.trim()) params.set('companyId', companyId.trim());
     const next = params.toString();
     const current =
       typeof window !== 'undefined' ? new URLSearchParams(window.location.search).toString() : searchParams.toString();
@@ -156,7 +131,7 @@ export default function HrAttendancePage() {
     if (next !== current) {
       router.replace(href, { scroll: false });
     }
-  }, [companyId, companyOptions.length, month, router, searchParams]);
+  }, [month, router, searchParams]);
 
   useEffect(() => {
     if (linkedMonth) setMonth(linkedMonth);
@@ -170,13 +145,13 @@ export default function HrAttendancePage() {
   } = useGetHrAttendanceOverviewQuery({ month, companyId }, { skip: !canView || !companyId });
 
   const goToAttendanceSheet = (dateYmd: string) => {
-    router.push(attendanceCreateHref(dateYmd, companyId));
+    router.push(attendanceCreateHref(dateYmd));
     setNoScheduleDate(null);
   };
 
   const openAttendanceSheetWithScheduleCheck = async (dateYmd: string) => {
     if (!companyId) {
-      toast.error('Select a company');
+      toast.error('Choose a company in the sidebar');
       return;
     }
     setCheckingSchedule(true);
@@ -209,7 +184,7 @@ export default function HrAttendancePage() {
 
   const deleteAttendanceByDate = async (dateYmd: string) => {
     if (!companyId) {
-      toast.error('Select a company');
+      toast.error('Choose a company in the sidebar');
       return;
     }
     if (!window.confirm(`Delete all attendance entries for ${dateYmd}?`)) return;
@@ -270,7 +245,7 @@ export default function HrAttendancePage() {
         ) : null}
       </header>
 
-        <section className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
+        <section className="overflow-clip rounded-lg border border-border bg-card shadow-sm">
         <div className="flex flex-col gap-4 border-b border-border px-5 py-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0 space-y-1">
             <h2 className="text-lg font-semibold text-foreground">Attendance days</h2>
@@ -279,13 +254,6 @@ export default function HrAttendancePage() {
             </p>
           </div>
           <div className="flex shrink-0 flex-col gap-3 sm:flex-row sm:items-end">
-            <HrCompanySearchSelect
-              value={companyId}
-              onChange={setCompanyFilter}
-              required
-              label="Company"
-              className="min-w-56"
-            />
             <div className="flex shrink-0 flex-col gap-1.5 sm:items-end">
               <label htmlFor="attendance-overview-month" className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                 Month
@@ -303,11 +271,11 @@ export default function HrAttendancePage() {
 
         {!companyId ? (
           <div className="px-6 py-12 text-center text-sm text-muted-foreground">
-            Select a company to load attendance overview.
+            Choose a company in the sidebar to load attendance overview.
           </div>
         ) : loading && !overview ? (
-          <div className="overflow-x-auto">
-            <table className="min-w-[800px] w-full text-left text-sm">
+          <ListTable>
+            <table className="w-full text-left text-sm">
               <thead className="border-b border-border bg-muted/50">
                 <tr>
                   <th className={thClass}>Work date</th>
@@ -315,20 +283,21 @@ export default function HrAttendancePage() {
                   <th className={thClass}>Assignment groups</th>
                   <th className={thClass}>Attendance rows</th>
                   <th className={thClass}>Status</th>
+                  <RowActionsHead />
                 </tr>
               </thead>
               <tbody>
-                <TableSkeleton rows={6} columns={5} />
+                <TableSkeleton rows={6} columns={6} />
               </tbody>
             </table>
-          </div>
+          </ListTable>
         ) : days.length === 0 ? (
           <div className="px-6 py-12 text-center text-sm text-muted-foreground">
             No pending schedules or saved attendance for {formatMonthLabel(month)}.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="min-w-[800px] w-full text-left text-sm">
+          <ListTable>
+            <table className="w-full text-left text-sm">
               <thead className="border-b border-border bg-muted/50">
                 <tr>
                   <th className={thClass}>Work date</th>
@@ -336,6 +305,7 @@ export default function HrAttendancePage() {
                   <th className={thClass}>Assignment groups</th>
                   <th className={thClass}>Attendance rows</th>
                   <th className={thClass}>Status</th>
+                  <RowActionsHead />
                 </tr>
               </thead>
               <tbody>
@@ -363,12 +333,15 @@ export default function HrAttendancePage() {
                       <td className={tdClass}>
                         <AttendanceStatusBadge variant={isPending ? 'pending' : 'saved'} />
                       </td>
+                      <RowActionsCell
+                        actions={[canOpenSheet && { label: 'View', icon: Eye, href: attendanceCreateHref(dateYmd) }]}
+                      />
                     </>
                   );
 
                   const rowClassName = cn(
                     'border-b border-border transition-colors hover:bg-muted/40',
-                    hasRowActions && 'cursor-context-menu',
+                    canOpenSheet ? 'cursor-pointer' : hasRowActions && 'cursor-context-menu',
                   );
 
                   if (!hasRowActions) {
@@ -382,20 +355,29 @@ export default function HrAttendancePage() {
                   return (
                     <ContextMenu key={`${day.kind}-${dateYmd}`}>
                       <ContextMenuTrigger asChild>
-                        <tr className={rowClassName} data-radix-context-menu-trigger="" title="Right-click for actions">
+                        <tr
+                          className={rowClassName}
+                          data-radix-context-menu-trigger=""
+                          title="Right-click for actions"
+                          {...(
+                            canOpenSheet
+                              ? openOnDoubleClick(() => router.push(attendanceCreateHref(dateYmd)))
+                              : undefined
+                          )}
+                        >
                           {rowCells}
                         </tr>
                       </ContextMenuTrigger>
                       <ContextMenuContent>
                         {canOpenSheet ? (
-                          <ContextMenuItem onSelect={() => router.push(attendanceCreateHref(dateYmd, companyId))}>
+                          <ContextMenuItem onSelect={() => router.push(attendanceCreateHref(dateYmd))}>
                             Open
                           </ContextMenuItem>
                         ) : null}
                         {canOpenSheet ? (
                           <ContextMenuItem
                             onSelect={() => {
-                              window.open(attendanceCreateHref(dateYmd, companyId), '_blank', 'noopener,noreferrer');
+                              window.open(attendanceCreateHref(dateYmd), '_blank', 'noopener,noreferrer');
                             }}
                           >
                             Open in new tab
@@ -422,7 +404,7 @@ export default function HrAttendancePage() {
                 })}
               </tbody>
             </table>
-          </div>
+          </ListTable>
         )}
       </section>
 
@@ -478,7 +460,7 @@ export default function HrAttendancePage() {
                 onClick={() => {
                   const ymd = noScheduleDate;
                   setNoScheduleDate(null);
-                  router.push(scheduleListHref(ymd, companyId));
+                  router.push(scheduleListHref(ymd));
                 }}
               >
                 <span className="sm:hidden">Create schedule</span>

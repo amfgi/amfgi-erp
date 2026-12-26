@@ -340,6 +340,17 @@ export async function POST(req: Request) {
           materialId: line.materialId,
           warehouseId: line.warehouseId,
         });
+        const warehouseStockRow = await tx.materialWarehouseStock.findUnique({
+          where: {
+            companyId_materialId_warehouseId: {
+              companyId,
+              materialId: line.materialId,
+              warehouseId: effectiveWarehouse.warehouseId,
+            },
+          },
+          select: { currentStock: true },
+        });
+        const currentWarehouseStock = decimalToNumberOrZero(warehouseStockRow?.currentStock);
         let batches = await tx.stockBatch.findMany({
           where: {
             companyId,
@@ -350,18 +361,18 @@ export async function POST(req: Request) {
           orderBy: { receivedDate: 'asc' },
         });
 
-        const currentStock = decimalToNumberOrZero(material.currentStock);
-        if (batches.length === 0 && currentStock > 0) {
+        // If no batches exist but warehouse stock > 0, create an opening batch for that warehouse.
+        if (batches.length === 0 && currentWarehouseStock > 0) {
           const unitCost = decimalToNumberOrZero(material.unitCost);
-          const totalCost = currentStock * unitCost;
+          const totalCost = currentWarehouseStock * unitCost;
           const openingBatch = await tx.stockBatch.create({
             data: {
               companyId,
               materialId: line.materialId,
               warehouseId: effectiveWarehouse.warehouseId,
               batchNumber: `OPENING-${line.materialId}-${Date.now()}`,
-              quantityReceived: currentStock,
-              quantityAvailable: currentStock,
+              quantityReceived: currentWarehouseStock,
+              quantityAvailable: currentWarehouseStock,
               unitCost,
               totalCost,
               receivedDate: new Date('2020-01-01'),
@@ -372,8 +383,10 @@ export async function POST(req: Request) {
           batches = [openingBatch];
         }
 
-        if (!material.allowNegativeConsumption && currentStock < baseQuantity) {
-          throw new Error(`Insufficient stock for ${material.name}. Available: ${currentStock.toFixed(3)} ${material.unit}`);
+        if (!material.allowNegativeConsumption && currentWarehouseStock < baseQuantity) {
+          throw new Error(
+            `Insufficient stock for ${material.name} in ${effectiveWarehouse.warehouseName}. Available: ${currentWarehouseStock.toFixed(3)} ${material.unit}`
+          );
         }
 
         const fallbackUnitCost = decimalToNumberOrZero(material.unitCost);

@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Eye, Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { formatDate as formatCalendarDate, formatDateTime as formatCalendarDateTime } from '@/lib/utils/formatters';
 
@@ -21,6 +22,8 @@ import { readApiJson } from '@/lib/utils/readApiResponse';
 import type { PayCalculationMode } from '@/lib/hr/payroll/types';
 
 import { DateField } from '@/components/ui/DateField';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 type PayType = {
   id: string;
   name: string;
@@ -582,7 +585,7 @@ export default function EmployeeCompensationPanel({
         {sortedPackages.length === 0 ? (
           <p className="text-sm text-muted-foreground">No compensation records.</p>
         ) : (
-          <div className="overflow-x-auto rounded-lg border border-border">
+          <ListTable className="rounded-lg border border-border bg-popover">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -593,12 +596,16 @@ export default function EmployeeCompensationPanel({
                   <TableHead className="text-right">Total / mo</TableHead>
                   <TableHead className="text-right">WPS transfer</TableHead>
                   <TableHead>Recorded</TableHead>
-                  <TableHead className="w-[160px]" />
+                  <RowActionsHead />
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {sortedPackages.map((pkg) => (
-                  <TableRow key={pkg.id}>
+                  <TableRow
+                    key={pkg.id}
+                    className="cursor-pointer"
+                    {...openOnDoubleClick(() => setDetailPackage(pkg))}
+                  >
                     <TableCell className="tabular-nums whitespace-nowrap">
                       <div className="font-medium">{formatDate(pkg.effectiveFrom)}</div>
                       <div className="text-xs text-muted-foreground">{pkg.payType.name}</div>
@@ -622,34 +629,24 @@ export default function EmployeeCompensationPanel({
                     <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
                       {formatDateTime(pkg.createdAt)}
                     </TableCell>
-                    <TableCell>
-                      <div className="flex justify-end gap-1">
-                        <Button size="sm" variant="ghost" onClick={() => setDetailPackage(pkg)}>
-                          Details
-                        </Button>
-                        {canEditPackage ? (
-                          <Button size="sm" variant="ghost" onClick={() => openEditForm(pkg)}>
-                            Edit
-                          </Button>
-                        ) : null}
-                        {canDelete ? (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="text-destructive hover:text-destructive"
-                            disabled={deletingId === pkg.id}
-                            onClick={() => void removePackage(pkg)}
-                          >
-                            {deletingId === pkg.id ? '…' : 'Delete'}
-                          </Button>
-                        ) : null}
-                      </div>
-                    </TableCell>
+                    <RowActionsCell
+                      actions={[
+                        { label: 'View', icon: Eye, onClick: () => setDetailPackage(pkg) },
+                        canEditPackage && { label: 'Edit', icon: Pencil, onClick: () => openEditForm(pkg) },
+                        canDelete && {
+                        label: 'Delete',
+                        icon: Trash2,
+                        tone: 'danger',
+                        busy: deletingId === pkg.id,
+                        onClick: () => void removePackage(pkg),
+                      },
+                      ]}
+                    />
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
-          </div>
+          </ListTable>
         )}
       </div>
 

@@ -422,8 +422,19 @@ export async function getLeaveManagementStats(prisma: PrismaClient, companyId: s
   );
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
 
-  const [pendingCount, approvedThisMonth, onLeaveToday, employeesOnLeaveStatus] = await Promise.all([
+  const [pendingCount, pendingRequests, approvedThisMonth, onLeaveToday, employeesOnLeaveStatus] = await Promise.all([
     prisma.leaveRequest.count({ where: { companyId, status: 'PENDING' } }),
+    prisma.leaveRequest.findMany({
+      where: { companyId, status: 'PENDING' },
+      orderBy: [{ startDate: 'asc' }, { submittedAt: 'asc' }],
+      take: 3,
+      select: {
+        id: true,
+        startDate: true,
+        endDate: true,
+        employee: { select: { fullName: true, preferredName: true } },
+      },
+    }),
     prisma.leaveRequest.count({
       where: { companyId, status: 'APPROVED', reviewedAt: { gte: monthStart } },
     }),
@@ -440,6 +451,13 @@ export async function getLeaveManagementStats(prisma: PrismaClient, companyId: s
 
   return {
     pendingCount,
+    /** The first few, for the dashboard. */
+    pendingRequests: pendingRequests.map((row) => ({
+      id: row.id,
+      employeeName: row.employee.preferredName?.trim() || row.employee.fullName,
+      startDate: row.startDate.toISOString().slice(0, 10),
+      endDate: row.endDate.toISOString().slice(0, 10),
+    })),
     approvedThisMonth,
     onLeaveToday,
     employeesOnLeaveStatus,

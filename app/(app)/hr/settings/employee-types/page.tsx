@@ -1,13 +1,11 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
 
-import HrCompanySearchSelect, { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
 import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
 import { WORKFORCE_EMPLOYEE_TYPE_OPTIONS, type WorkforceEmployeeType } from '@/lib/hr/workforceProfile';
-import { resolveDefaultHrCompanyId, writeHrPreferredCompanyId } from '@/lib/hr/hrCompanyPreference';
 import { cn } from '@/lib/utils';
 import toast from 'react-hot-toast';
 import { useGetHrEmployeeTypeSettingsQuery } from '@/store/api/endpoints/hr';
@@ -24,31 +22,13 @@ const cellInputClass = cn(
 
 export default function EmployeeTypeSettingsPage() {
   const { data: session } = useSession();
-  const { options: companyOptions } = useHrAccessibleCompanies();
-  const [companyId, setCompanyId] = useState('');
+  const companyId = session?.user?.activeCompanyId ?? '';
   const [overrides, setOverrides] = useState<Partial<SettingsMap>>({});
   const [saving, setSaving] = useState(false);
   const { data, isLoading, refetch } = useGetHrEmployeeTypeSettingsQuery(
     companyId ? { companyId } : undefined,
     { skip: !companyId },
   );
-
-  useEffect(() => {
-    if (companyOptions.length === 0) return;
-    setCompanyId((current) => {
-      if (current && companyOptions.some((option) => option.id === current)) return current;
-      return resolveDefaultHrCompanyId(
-        companyOptions.map((option) => option.id),
-        session?.user?.activeCompanyId,
-      );
-    });
-  }, [companyOptions, session?.user?.activeCompanyId]);
-
-  const handleCompanyChange = (nextCompanyId: string) => {
-    setCompanyId(nextCompanyId);
-    writeHrPreferredCompanyId(nextCompanyId || null);
-    setOverrides({});
-  };
 
   const settings = useMemo<SettingsMap | null>(() => {
     if (!data) return null;
@@ -77,7 +57,7 @@ export default function EmployeeTypeSettingsPage() {
   const save = async () => {
     if (!settings) return;
     if (!companyId) {
-      toast.error('Select a company');
+      toast.error('Choose a company in the sidebar');
       return;
     }
     setSaving(true);
@@ -133,9 +113,6 @@ export default function EmployeeTypeSettingsPage() {
           </p>
         </div>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <div className="w-full max-w-xs">
-            <HrCompanySearchSelect value={companyId} onChange={handleCompanyChange} required label="Company" />
-          </div>
           <Button type="button" size="sm" onClick={() => void save()} disabled={saving || !companyId}>
             {saving ? 'Saving…' : 'Save settings'}
           </Button>

@@ -4,12 +4,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
+import { Check, Eye, Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import { cn } from '@/lib/utils';
 import { formatDate, formatDateTime } from '@/lib/utils/formatters';
 import Modal from '@/components/ui/Modal';
+import { openOnDoubleClick, RowActions, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
 import SearchSelect from '@/components/ui/SearchSelect';
 import Spinner from '@/components/ui/Spinner';
 import { useBreadcrumbLabel } from '@/components/layout/BreadcrumbLabel';
@@ -2505,7 +2507,14 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
           </div>
           <div className="mt-4 space-y-2">
             {costingSnapshots.map((snapshot: JobCostingSnapshotMeta) => (
-              <div key={snapshot.id} className="flex flex-col gap-2 rounded-2xl border border-border bg-muted/40 px-4 py-3 dark:border-border dark:bg-muted/30 sm:flex-row sm:items-center sm:justify-between">
+              <div
+                key={snapshot.id}
+                className={cn(
+                  'flex cursor-pointer flex-col gap-2 rounded-2xl border bg-muted/40 px-4 py-3 hover:bg-muted/60 dark:bg-muted/30 sm:flex-row sm:items-center sm:justify-between',
+                  selectedSnapshotId === snapshot.id ? 'border-primary' : 'border-border',
+                )}
+                {...openOnDoubleClick(() => setSelectedSnapshotId(snapshot.id))}
+              >
                 <div>
                   <p className="font-medium text-foreground">
                     {snapshotDisplayTitle(snapshot)}
@@ -2538,42 +2547,31 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                     <div>{formatMoney(snapshot.totalQuotedMaterialCost)}</div>
                     <div>{formatDays(snapshot.totalEstimatedCompletionDays)}</div>
                   </div>
-                  {canEdit ? (
-                    <>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={approvingSnapshot || snapshot.status === 'APPROVED'}
-                        onClick={() => approveAsBaseline(snapshot.id)}
-                      >
-                        {snapshot.status === 'APPROVED' ? 'Approved' : 'Approve'}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={renamingSnapshot}
-                        onClick={() => openRenameSnapshot(snapshot)}
-                      >
-                        Rename
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="text-destructive hover:text-destructive"
-                        disabled={deletingSnapshot}
-                        onClick={() => openDeleteSnapshot(snapshot)}
-                      >
-                        Delete
-                      </Button>
-                    </>
-                  ) : null}
-                  <Button
-                    size="sm"
-                    variant={selectedSnapshotId === snapshot.id ? 'secondary' : 'ghost'}
-                    onClick={() => setSelectedSnapshotId(snapshot.id)}
-                  >
-                    View
-                  </Button>
+                  <RowActions
+                    actions={[
+                      { label: 'View', icon: Eye, onClick: () => setSelectedSnapshotId(snapshot.id) },
+                      canEdit && {
+                        label: snapshot.status === 'APPROVED' ? 'Approved' : 'Approve',
+                        icon: Check,
+                        tone: 'success',
+                        disabled: approvingSnapshot || snapshot.status === 'APPROVED',
+                        onClick: () => approveAsBaseline(snapshot.id),
+                      },
+                      canEdit && {
+                        label: 'Rename',
+                        icon: Pencil,
+                        disabled: renamingSnapshot,
+                        onClick: () => openRenameSnapshot(snapshot),
+                      },
+                      canEdit && {
+                        label: 'Delete',
+                        icon: Trash2,
+                        tone: 'danger',
+                        disabled: deletingSnapshot,
+                        onClick: () => openDeleteSnapshot(snapshot),
+                      },
+                    ]}
+                  />
                 </div>
               </div>
             ))}
@@ -2608,8 +2606,15 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
         </div>
         <div className="divide-y divide-border dark:divide-border">
           {(jobItemsData?.items ?? []).map((item) => (
-            <div key={item.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-              <div>
+            <div
+              key={item.id}
+              className={cn(
+                'flex items-start justify-between gap-3 px-5 py-4 sm:items-center',
+                canEdit && 'cursor-pointer hover:bg-muted/40',
+              )}
+              {...(canEdit ? openOnDoubleClick(() => openEditBudgetItemModal(item)) : undefined)}
+            >
+              <div className="min-w-0">
                 <p className="font-semibold text-foreground">{item.name}</p>
                 <p className="mt-1 text-sm text-muted-foreground">
                   {item.formulaLibrary?.name ??
@@ -2632,23 +2637,18 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                 </div>
               </div>
               {canEdit ? (
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => openEditBudgetItemModal(item)}
-                  >
-                    Edit
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={deletingItem}
-                    onClick={() => removeBudgetItem(item.id, item.name)}
-                  >
-                    Delete
-                  </Button>
-                </div>
+                <RowActions
+                  actions={[
+                    { label: 'Edit', icon: Pencil, onClick: () => openEditBudgetItemModal(item) },
+                    {
+                      label: 'Delete',
+                      icon: Trash2,
+                      tone: 'danger',
+                      disabled: deletingItem,
+                      onClick: () => removeBudgetItem(item.id, item.name),
+                    },
+                  ]}
+                />
               ) : null}
             </div>
           ))}
@@ -3170,7 +3170,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                         <th className="px-3 py-2.5 text-right">Qty</th>
                         <th className="px-3 py-2.5">Unit</th>
                         <th className="px-3 py-2.5">Note</th>
-                        {canEdit ? <th className="px-3 py-2.5 text-right"> </th> : null}
+                        {canEdit ? <RowActionsHead /> : null}
                       </tr>
                     </thead>
                     <tbody>
@@ -3183,17 +3183,17 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                           <td className="px-3 py-2.5 text-muted-foreground">{entry.trackerUnit ?? '—'}</td>
                           <td className="px-3 py-2.5 text-muted-foreground">{entry.note || '—'}</td>
                           {canEdit ? (
-                            <td className="px-3 py-2.5 text-right">
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => removeProgressEntry(entry)}
-                                disabled={deletingProgressEntry}
-                              >
-                                Delete
-                              </Button>
-                            </td>
+                            <RowActionsCell
+                              actions={[
+                                {
+                                  label: 'Delete',
+                                  icon: Trash2,
+                                  tone: 'danger',
+                                  disabled: deletingProgressEntry,
+                                  onClick: () => removeProgressEntry(entry),
+                                },
+                              ]}
+                            />
                           ) : null}
                         </tr>
                       ))}

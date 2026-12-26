@@ -5,6 +5,7 @@ import {
   resolveTransactionFifoUnitCost,
   resolveTransactionNetLineCost,
 } from '@/lib/stock/transactionFifoUnitCost';
+import { dubaiToday } from '@/lib/stock/asOfStock';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { formatDate } from '@/lib/utils/formatters';
 
@@ -32,10 +33,17 @@ export type MaterialTransactionReportRow = {
   value: number;
   href: string | null;
   notePreview: string | null;
-  /** Which way the stock went. Null when the entry it undid was deleted too, so nothing is left to count. */
-  direction: 'in' | 'out' | null;
-  /** What a reversal did to a receipt, such as "Receipt GR-1 cancelled". */
-  receiptNote: string | null;
+  /**
+   * Which way the company's stock went. "moved" is a transfer between its own warehouses, which changes nothing.
+   * Null is an entry with nothing to show: the other half of a move, or the undo of an entry that was deleted too.
+   */
+  direction: 'in' | 'out' | 'moved' | null;
+  /** What a reversal did to a receipt, or where a transfer went. */
+  detail: string | null;
+  /** When the entry was made. Puts the entries of one day in order. */
+  enteredAt?: string;
+  /** The company's stock once this entry was in. Filled by addRunningStock. */
+  stockAfter?: number | null;
 };
 
 export const MATERIAL_TRANSACTION_REPORT_TYPE_OPTIONS: Array<{
@@ -61,6 +69,7 @@ type ReportTransaction = {
   totalCost: unknown;
   averageCost: unknown;
   date: Date;
+  createdAt?: Date;
   notes: string | null;
   isDeliveryNote: boolean;
   deliveryNoteId: string | null;
@@ -109,6 +118,7 @@ type EntryAccumulator = {
   value: number;
   href: string | null;
   notePreview: string | null;
+  enteredAt?: string;
   anchorTxn: ReportTransaction;
 };
 
@@ -116,8 +126,13 @@ function toDateOnly(date: Date) {
   return date.toISOString().slice(0, 10);
 }
 
+/** Entries dated by hand are at midnight UTC, others hold the moment they were made. Dubai gives both their own day. */
+function reportDay(date: Date) {
+  return dubaiToday(date);
+}
+
 function formatReportDate(date: Date) {
-  return formatDate(date);
+  return formatDate(reportDay(date));
 }
 
 function notePreview(notes: string | null | undefined) {
@@ -246,7 +261,7 @@ function stockInKind(txn: ReportTransaction): {
   kind: MaterialTransactionReportKind;
   kindLabel: string;
 } {
-  if (txn.sourceModule === 'production') {
+  if (txn.sourceModule === 'production' || txn.sourceModule === 'factory-production') {
     return { kind: 'production', kindLabel: 'Production' };
   }
   return { kind: 'purchase', kindLabel: 'Purchase' };
@@ -262,16 +277,29 @@ function otherEntryKind(txn: ReportTransaction): {
   if (txn.type === 'ADJUSTMENT') {
     return { kind: 'adjustment', kindLabel: 'Adjustment' };
   }
+  if (txn.type === 'RETURN') return { kind: 'dispatch', kindLabel: 'Return' };
   return { kind: 'reversal', kindLabel: 'Reversal' };
 }
 
-function entryDirection(txn: ReportTransaction, quantity: number): 'in' | 'out' | null {
-  if (txn.type === 'REVERSAL') return /^Reversal of (STOCK_OUT|RETURN)\b/.test(txn.notes ?? '') ? null : 'out';
+/** Between the company's own warehouses. A transfer to another company has no reference and does change the stock. */
+function isWarehouseMove(txn: ReportTransaction) {
+  if (txn.type !== 'TRANSFER_IN' && txn.type !== 'TRANSFER_OUT') return false;
+  return Boolean(txn.referenceType || txn.warehouseTransferId || txn.deliveryNoteId);
+}
+
+function entryDirection(txn: ReportTransaction, quantity: number): MaterialTransactionReportRow['direction'] {
+  if (txn.type === 'REVERSAL') return txn.notes?.startsWith('Reversal of') ? null : 'out';
+  if (isWarehouseMove(txn)) return txn.type === 'TRANSFER_OUT' ? 'moved' : null;
   const leaves = txn.type === 'STOCK_OUT' || txn.type === 'TRANSFER_OUT';
   return leaves === (quantity < 0) ? 'in' : 'out';
 }
 
-function reversedReceiptNote(txn: ReportTransaction) {
+function entryDetail(txn: ReportTransaction) {
+  if (isWarehouseMove(txn)) {
+    const places = [txn.warehouse?.name, txn.counterpartCompany?.trim()];
+    if (txn.type === 'TRANSFER_IN') places.reverse();
+    return places.filter(Boolean).join(' → ') || null;
+  }
   if (txn.type !== 'REVERSAL') return null;
   const match = txn.notes?.match(/^Receipt (cancellation|adjustment) for (.+?) - batch /);
   return match ? `Receipt ${match[2]} ${match[1] === 'cancellation' ? 'cancelled' : 'adjusted'}` : null;
@@ -326,6 +354,8 @@ export function isOpeningStockBatch(
   batch: Pick<OpeningStockBatch, 'batchNumber' | 'supplier' | 'receiptNumber' | 'notes'>,
 ) {
   if (batch.receiptNumber?.trim()) return false;
+  // Has its own adjustment entry, whatever reason was typed on it.
+  if (batch.batchNumber.trim().toUpperCase().startsWith('ADJ-')) return false;
 
   const supplier = batch.supplier?.trim().toLowerCase() ?? '';
   const notes = batch.notes?.trim().toLowerCase() ?? '';
@@ -351,7 +381,7 @@ export function buildOpeningStockReportRows(
       kind: 'opening_stock' as const,
       kindLabel: 'Opening stock',
       date: formatReportDate(batch.receivedDate),
-      sortDate: toDateOnly(batch.receivedDate),
+      sortDate: reportDay(batch.receivedDate),
       jobNumber: null,
       partyName: batch.warehouse?.name?.trim() || batch.supplier?.trim() || null,
       quantity: decimalToNumberOrZero(batch.quantityReceived),
@@ -359,8 +389,9 @@ export function buildOpeningStockReportRows(
       value: decimalToNumberOrZero(batch.totalCost),
       href: `/stock/materials/${material.id}`,
       notePreview: notePreview(batch.notes),
-      direction: 'in' as const,
-      receiptNote: null,
+      // Made to give a batch to stock that was already counted, so it adds nothing.
+      direction: batch.notes?.trim().startsWith('Auto-created opening balance') ? null : ('in' as const),
+      detail: null,
     }))
     .sort((a, b) => b.sortDate.localeCompare(a.sortDate));
 }
@@ -372,6 +403,36 @@ export function mergeMaterialTransactionReportRows(
   return [...transactionRows, ...openingStockRows].sort(
     (a, b) => b.sortDate.localeCompare(a.sortDate) || a.kindLabel.localeCompare(b.kindLabel),
   );
+}
+
+type MovementOrder = Pick<MaterialTransactionReportRow, 'sortDate' | 'direction' | 'enteredAt'> & { kind: string };
+
+/** Newest first. Within a day opening stock is the oldest, and the rest are in the order they were entered. */
+export function compareStockMovement(a: MovementOrder, b: MovementOrder) {
+  const place = (row: MovementOrder) => (row.direction === 'in' ? 2 : row.direction === 'moved' ? 1 : 0);
+  return (
+    b.sortDate.localeCompare(a.sortDate) ||
+    Number(a.kind === 'opening_stock') - Number(b.kind === 'opening_stock') ||
+    (b.enteredAt ?? '').localeCompare(a.enteredAt ?? '') ||
+    place(a) - place(b)
+  );
+}
+
+/**
+ * Works back from the stock on hand, so the newest entry always agrees with it. `difference` is what is left
+ * before the first entry: anything but zero means the entries do not explain the whole stock.
+ */
+export function addRunningStock(rows: MaterialTransactionReportRow[], stockOnHand: number) {
+  const round = (value: number) => Number(value.toFixed(3)) || 0;
+  const stockAfter = new Map<string, number>();
+  let stock = stockOnHand;
+  for (const row of [...rows].sort(compareStockMovement)) {
+    if (row.direction === null) continue;
+    stockAfter.set(row.id, round(stock));
+    if (row.direction === 'in') stock -= Math.abs(row.quantity);
+    if (row.direction === 'out') stock += Math.abs(row.quantity);
+  }
+  return { stockAfter, difference: round(stock) };
 }
 
 export async function loadOpeningStockBatches(
@@ -501,10 +562,16 @@ function stockInGroupKey(txn: ReportTransaction) {
   return `stock-in:${txn.id}`;
 }
 
+/** A return made on the day of its dispatch is taken off it. Any other return came back later, so it is its own entry. */
+function isNettedReturn(txn: ReportTransaction) {
+  if (txn.type !== 'RETURN' || !txn.parentTransactionId) return false;
+  return !txn.parent || reportDay(txn.parent.date) === reportDay(txn.date);
+}
+
 function buildReturnsByParent(transactions: ReportTransaction[]) {
   const returnsByParent = new Map<string, { qty: number; cost: number }>();
   for (const txn of transactions) {
-    if (txn.type !== 'RETURN' || !txn.parentTransactionId) continue;
+    if (!txn.parentTransactionId || !isNettedReturn(txn)) continue;
     const qty = decimalToNumberOrZero(txn.quantity);
     const cost = transactionValue(txn);
     const current = returnsByParent.get(txn.parentTransactionId) ?? { qty: 0, cost: 0 };
@@ -540,6 +607,7 @@ function upsertEntry(
   options?: MaterialTransactionReportOptions,
 ) {
   const unit = txn.material?.unit ?? '';
+  const enteredAt = txn.createdAt?.toISOString();
   const existing = grouped.get(key);
   if (!existing) {
     grouped.set(key, {
@@ -554,9 +622,15 @@ function upsertEntry(
       value: patch.value,
       href: materialTransactionHref(txn, options?.purchaseReceiptByNumber),
       notePreview: notePreview(txn.notes),
+      enteredAt,
       anchorTxn: txn,
     });
     return;
+  }
+
+  // Several records on one line: what came in counts from its first record, what left from its last.
+  if (enteredAt && existing.enteredAt && (txn.type === 'STOCK_IN') === (enteredAt < existing.enteredAt)) {
+    existing.enteredAt = enteredAt;
   }
 
   existing.quantity += patch.quantity;
@@ -579,7 +653,7 @@ export function buildMaterialTransactionReportRows(
   const grouped = new Map<string, EntryAccumulator>();
 
   for (const txn of transactions) {
-    if (txn.type === 'RETURN') continue;
+    if (isNettedReturn(txn)) continue;
 
     if (txn.type === 'STOCK_OUT') {
       const net = stockOutNet(txn, returnsByParent);
@@ -633,7 +707,7 @@ export function buildMaterialTransactionReportRows(
       kind: entry.kind,
       kindLabel: entry.kindLabel,
       date: formatReportDate(entry.sortDate),
-      sortDate: toDateOnly(entry.sortDate),
+      sortDate: reportDay(entry.sortDate),
       jobNumber: entry.jobNumber,
       partyName: entry.partyName,
       quantity: entry.quantity,
@@ -642,7 +716,8 @@ export function buildMaterialTransactionReportRows(
       href: entry.href,
       notePreview: entry.notePreview,
       direction: entryDirection(entry.anchorTxn, entry.quantity),
-      receiptNote: reversedReceiptNote(entry.anchorTxn),
+      detail: entryDetail(entry.anchorTxn),
+      enteredAt: entry.enteredAt,
     }))
     .sort((a, b) => b.sortDate.localeCompare(a.sortDate) || a.kindLabel.localeCompare(b.kindLabel));
 }
@@ -656,7 +731,7 @@ export function mapMaterialTransactionReportRow(txn: ReportTransaction): Materia
       kind: 'dispatch',
       kindLabel: materialTransactionKindLabel(txn),
       date: formatReportDate(txn.date),
-      sortDate: toDateOnly(txn.date),
+      sortDate: reportDay(txn.date),
       jobNumber: txn.job?.jobNumber ?? null,
       partyName: materialTransactionPartyName(txn),
       quantity: decimalToNumberOrZero(txn.quantity),
@@ -665,7 +740,7 @@ export function mapMaterialTransactionReportRow(txn: ReportTransaction): Materia
       href: materialTransactionHref(txn),
       notePreview: notePreview(txn.notes),
       direction: entryDirection(txn, decimalToNumberOrZero(txn.quantity)),
-      receiptNote: reversedReceiptNote(txn),
+      detail: entryDetail(txn),
     }
   );
 }
@@ -691,6 +766,7 @@ export const materialTransactionReportSelect = {
   totalCost: true,
   averageCost: true,
   date: true,
+  createdAt: true,
   notes: true,
   isDeliveryNote: true,
   deliveryNoteId: true,

@@ -6,7 +6,7 @@ import { prisma } from '@/lib/db/prisma';
 import { highestIssuedLocalPurchaseOrderSerial, readDocumentSerialSettings } from '@/lib/sales/nextDocumentSerial';
 import { formatDocumentNumber, salesYearCode } from '@/lib/sales/format';
 import { nextSerialFromHighest } from '@/lib/sales/documentSerialSettings';
-import { summarizeLpoLines, type LpoReceivedSlice } from '@/lib/stock/lpoBalance';
+import { lpoChangeProblem, summarizeLpoLines, type LpoReceivedSlice } from '@/lib/stock/lpoBalance';
 import { readVatHundredths } from '@/lib/accounting/companyVat';
 import { epsilonToFils, hundredthsToDecimalString, vatFils } from '@/lib/accounting/vatRate';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
@@ -242,10 +242,6 @@ async function slicesInLpoUom(companyId: string, lpoId?: string) {
   return { received, billed };
 }
 
-function activeReceived(slices: LpoReceivedSlice[] | undefined) {
-  return (slices ?? []).some((slice) => !slice.cancelled && slice.quantity > 0);
-}
-
 /** Company details for the LPO sheet, with the letterhead and TRN saved in company settings. */
 export function lpoCompany(company: {
   id: string;
@@ -331,7 +327,8 @@ function present(
     filled: summary.filled,
     status: summary.filled ? 'processed' as const : 'unprocessed' as const,
     partReceived: !summary.filled && summary.lines.some((line) => line.receivedQty > 0),
-    editable: !receivedAgainstOrder,
+    editable: !summary.filled,
+    hasReceipt: receivedAgainstOrder,
     company: lpoCompany(record.company),
     lines: record.lines.map((line) => {
       const balance = balanceByMaterial.get(line.materialId);
@@ -476,10 +473,8 @@ export async function createLocalPurchaseOrder(companyId: string, rawInput: LpoW
 }
 
 export async function updateLocalPurchaseOrder(companyId: string, id: string, rawInput: LpoWriteInput) {
-  const current = await prisma.localPurchaseOrder.findFirst({ where: { id, companyId }, select: { id: true } });
-  if (!current) throw new LpoError('Local purchase order not found', 404);
-  const grouped = await slicesInLpoUom(companyId, id);
-  if (activeReceived(grouped.received.get(id))) {
+  const current = await loadDetail(companyId, id);
+  if (!current.editable) {
     throw new LpoError('This LPO has already been received and can no longer be edited', 409);
   }
   const { input, document } = fromSheet(rawInput);
@@ -491,6 +486,13 @@ export async function updateLocalPurchaseOrder(companyId: string, id: string, ra
   if (!supplier) throw new LpoError('Supplier is required');
   const lpoNumber = cleanText(input.lpoNumber);
   if (!lpoNumber) throw new LpoError('LPO number is required');
+  if (current.hasReceipt) {
+    if (supplier.id !== current.supplierId) throw new LpoError('Goods are already received against this LPO, so its supplier cannot change', 409);
+    if (lpoNumber !== current.lpoNumber) throw new LpoError('Goods are already received against this LPO, so its number cannot change', 409);
+    const usedByMaterial = new Map(current.lines.map((line) => [line.materialId, Math.max(line.receivedQty, line.billedQty)]));
+    const problem = lpoChangeProblem(current.lines, lines, (materialId) => usedByMaterial.get(materialId) ?? 0);
+    if (problem) throw new LpoError(problem, 409);
+  }
   await assertNumberFree(companyId, lpoNumber, id);
   // Read before the transaction: the live server has one database connection, and the transaction holds it.
   const taxAmount = await storedTaxAmount(companyId, Boolean(input.includeTax), lines);

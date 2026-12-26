@@ -80,14 +80,20 @@ export default function MaterialConsumptionTable({
               ))}
             </tbody>
             <tfoot>
+              {report.totals.qtyByUnit.map((total) => (
+                <tr key={total.unit} className="border-t border-border bg-muted/40">
+                  <td className="px-4 py-3 text-sm font-semibold text-foreground">Total qty</td>
+                  <td className="px-4 py-3 text-muted-foreground">{total.unit || '—'}</td>
+                  <td className="px-4 py-3 text-right text-sm font-semibold tabular-nums text-foreground">
+                    {formatQty(total.quantity)}
+                  </td>
+                  <td colSpan={2} />
+                </tr>
+              ))}
               <tr className="border-t border-border bg-muted/40">
-                <td className="px-4 py-3 text-sm font-semibold text-foreground" colSpan={2}>
-                  Totals
+                <td className="px-4 py-3 text-sm font-semibold text-foreground" colSpan={4}>
+                  Total cost
                 </td>
-                <td className="px-4 py-3 text-right text-sm font-semibold tabular-nums text-foreground">
-                  {formatQty(report.totals.netQty)}
-                </td>
-                <td className="px-4 py-3" />
                 <td className="px-4 py-3 text-right text-sm font-semibold tabular-nums text-foreground">
                   {formatMoney(report.totals.netCost)}
                 </td>

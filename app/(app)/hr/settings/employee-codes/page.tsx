@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
 
-import HrCompanySearchSelect, { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
 import { CatalogSearchSelect } from '@/components/hr/CatalogSearchSelect';
 import Modal from '@/components/ui/Modal';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
@@ -17,7 +16,6 @@ import {
   type EmployeeCodeSettings,
   previewEmployeeCodeExample,
 } from '@/lib/hr/employeeCodeSettings';
-import { resolveDefaultHrCompanyId, writeHrPreferredCompanyId } from '@/lib/hr/hrCompanyPreference';
 import { readApiJson } from '@/lib/utils/readApiResponse';
 
 const labelClass = 'text-[11px] font-medium uppercase tracking-wide text-muted-foreground';
@@ -39,8 +37,7 @@ type RenumberRow = {
 
 export default function EmployeeCodeSettingsPage() {
   const { data: session } = useSession();
-  const { options: companyOptions } = useHrAccessibleCompanies();
-  const [companyId, setCompanyId] = useState('');
+  const companyId = session?.user?.activeCompanyId ?? '';
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [settings, setSettings] = useState<EmployeeCodeSettings>(DEFAULT_EMPLOYEE_CODE_SETTINGS);
@@ -78,17 +75,6 @@ export default function EmployeeCodeSettingsPage() {
     (option) => option.value === settings.countingStyle,
   )?.description;
 
-  useEffect(() => {
-    if (companyOptions.length === 0) return;
-    setCompanyId((current) => {
-      if (current && companyOptions.some((option) => option.id === current)) return current;
-      return resolveDefaultHrCompanyId(
-        companyOptions.map((option) => option.id),
-        session?.user?.activeCompanyId,
-      );
-    });
-  }, [companyOptions, session?.user?.activeCompanyId]);
-
   const load = async (targetCompanyId: string) => {
     if (!targetCompanyId || !canView) return;
     setLoading(true);
@@ -122,11 +108,6 @@ export default function EmployeeCodeSettingsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reload when company changes
   }, [companyId, canView]);
 
-  const handleCompanyChange = (nextCompanyId: string) => {
-    setCompanyId(nextCompanyId);
-    writeHrPreferredCompanyId(nextCompanyId || null);
-  };
-
   const update = <K extends keyof EmployeeCodeSettings>(key: K, value: EmployeeCodeSettings[K]) => {
     setSettings((prev) => ({ ...prev, [key]: value }));
   };
@@ -134,7 +115,7 @@ export default function EmployeeCodeSettingsPage() {
   const save = async () => {
     if (!canEdit || saving) return;
     if (!companyId) {
-      toast.error('Select a company');
+      toast.error('Choose a company in the sidebar');
       return;
     }
     setSaving(true);
@@ -168,7 +149,7 @@ export default function EmployeeCodeSettingsPage() {
   const loadPreview = async () => {
     if (!canEdit || previewing || settingsDirty) return;
     if (!companyId) {
-      toast.error('Select a company');
+      toast.error('Choose a company in the sidebar');
       return;
     }
     setPreviewOpen(true);
@@ -241,9 +222,6 @@ export default function EmployeeCodeSettingsPage() {
           </p>
         </div>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <div className="w-full max-w-xs">
-            <HrCompanySearchSelect value={companyId} onChange={handleCompanyChange} required label="Company" />
-          </div>
           {canEdit ? (
             <Button type="button" size="sm" onClick={() => void save()} disabled={saving || !companyId || loading}>
               {saving ? 'Saving…' : 'Save settings'}

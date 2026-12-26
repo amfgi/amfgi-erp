@@ -63,6 +63,7 @@ export interface Material {
   currentStock: number;
   reorderLevel?: number | null;
   unitCost?: number;
+  /** Per selling unit. */
   salePrice?: number | null;
   netWeight?: number | null;
   grossWeight?: number | null;
@@ -74,6 +75,9 @@ export interface Material {
   incomeAccountId?: string | null;
   cogsAccountId?: string | null;
   inventoryAccountId?: string | null;
+  /** The packing unit it is bought or sold in. Null is the base unit. */
+  buyingUomId?: string | null;
+  sellingUomId?: string | null;
   incomeAccountName?: string | null;
   cogsAccountName?: string | null;
   inventoryAccountName?: string | null;
@@ -135,6 +139,16 @@ type ClearableMaterialField = 'description' | 'category' | 'warehouse' | 'extern
 /** null clears the field; leaving it out keeps what is saved. */
 export type MaterialUpdateInput = Partial<Omit<Material, ClearableMaterialField>> & {
   [Field in ClearableMaterialField]?: string | null;
+} & {
+  /** The unit, by its id in Settings > Units, of the packing it is bought or sold in. Null is the base unit. */
+  buyingUnitId?: string | null;
+  sellingUnitId?: string | null;
+};
+
+export type MaterialCreateInput = Partial<Material> & {
+  buyingUnitId?: string;
+  sellingUnitId?: string;
+  packingUnits?: Array<{ unitId: string; parentUnitId?: string; factorToParent: number }>;
 };
 
 interface CrossCompanyMaterial {
@@ -226,7 +240,7 @@ export const materialsApi = appApi.injectEndpoints({
       transformResponse: (r: { data: { income: MaterialLedgerChoice[]; cost: MaterialLedgerChoice[]; inventory: MaterialLedgerChoice[] } }) => r.data,
     }),
 
-    createMaterial: builder.mutation<Material, Partial<Material>>({
+    createMaterial: builder.mutation<Material, MaterialCreateInput>({
       query: (body) => ({
         url: '/materials',
         method: 'POST',
@@ -440,6 +454,7 @@ export const materialsApi = appApi.injectEndpoints({
         dateRangeLabel: string;
         from: string | null;
         to: string | null;
+        stockDifference: number;
         rows: Array<{
           id: string;
           kind: string;
@@ -453,8 +468,10 @@ export const materialsApi = appApi.injectEndpoints({
           value: number;
           href: string | null;
           notePreview: string | null;
-          direction: 'in' | 'out' | null;
-          receiptNote: string | null;
+          direction: 'in' | 'out' | 'moved' | null;
+          detail: string | null;
+          enteredAt?: string;
+          stockAfter: number | null;
         }>;
       },
       { materialId: string; from?: string; to?: string }
@@ -477,6 +494,7 @@ export const materialsApi = appApi.injectEndpoints({
           dateRangeLabel: string;
           from: string | null;
           to: string | null;
+          stockDifference: number;
           rows: Array<{
             id: string;
             kind: string;
@@ -490,8 +508,10 @@ export const materialsApi = appApi.injectEndpoints({
             value: number;
             href: string | null;
             notePreview: string | null;
-            direction: 'in' | 'out' | null;
-            receiptNote: string | null;
+            direction: 'in' | 'out' | 'moved' | null;
+            detail: string | null;
+            enteredAt?: string;
+            stockAfter: number | null;
           }>;
         };
       }) => r.data,

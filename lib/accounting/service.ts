@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { Prisma, type AccountNormalSide, type FinancialStatementSection } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { loadAccountPathName, loadAccountPathNames } from '@/lib/accounting/accountPath';
+import { runningBalances } from '@/lib/accounting/ledgerColumns';
 import { filsToDecimalString, isContraType, isCostOfGoodsStructureKey, isPostingTypeKey, isProtectedAccountKey, parseMoney, sharedPostingParentProblem } from '@/lib/accounting/rules';
 import { memoText } from '@/lib/accounting/ledgerMemo';
 import { loadLedgerMemos } from '@/lib/accounting/loadLedgerMemos';
@@ -359,23 +360,35 @@ export async function accountQuickReport(companyId: string, accountId: string, f
     loadAccountPathNames(prisma, companyId),
     collectDescendantIds(prisma, companyId, accountId),
   ]);
-  const lines = await prisma.journalLine.findMany({
-    where: {
-      companyId,
-      accountId: { in: [accountId, ...descendantIds] },
-      journalEntry: { status: 'SAVED', entryDate: { gte: start, lte: end } },
-    },
-    include: {
-      customer: { select: { name: true } },
-      supplier: { select: { name: true } },
-      journalEntry: {
-        include: {
-          lines: { include: { account: { select: { id: true, name: true } } } },
+  const accountIds = [accountId, ...descendantIds];
+  const [before, lines] = await Promise.all([
+    prisma.journalLine.aggregate({
+      where: {
+        companyId,
+        accountId: { in: accountIds },
+        journalEntry: { status: 'SAVED', entryDate: { lt: start } },
+      },
+      _sum: { debit: true, credit: true },
+    }),
+    prisma.journalLine.findMany({
+      where: {
+        companyId,
+        accountId: { in: accountIds },
+        journalEntry: { status: 'SAVED', entryDate: { gte: start, lte: end } },
+      },
+      include: {
+        customer: { select: { name: true } },
+        supplier: { select: { name: true } },
+        journalEntry: {
+          include: {
+            lines: { include: { account: { select: { id: true, name: true } } } },
+          },
         },
       },
-    },
-    orderBy: [{ journalEntry: { entryDate: 'asc' } }, { journalEntry: { entryNumber: 'asc' } }, { sortOrder: 'asc' }],
-  });
+      orderBy: [{ journalEntry: { entryDate: 'asc' } }, { journalEntry: { entryNumber: 'asc' } }, { sortOrder: 'asc' }],
+    }),
+  ]);
+  const openingFils = netFils(before._sum.debit, before._sum.credit);
   const memos = await loadLedgerMemos(prisma, {
     companyId,
     entries: [...new Map(lines.map((line) => [line.journalEntryId, line.journalEntry])).values()],
@@ -410,6 +423,7 @@ export async function accountQuickReport(companyId: string, accountId: string, f
       amountFils,
     };
   });
+  const balances = runningBalances(openingFils, rows);
   return {
     accountName: paths.get(account.id) ?? account.name,
     typeName: account.accountType.name,
@@ -417,7 +431,9 @@ export async function accountQuickReport(companyId: string, accountId: string, f
     hasSubaccounts: descendantIds.length > 0,
     from,
     to,
-    rows,
+    /** Debit less credit before the From date. */
+    openingFils,
+    rows: rows.map((row, index) => ({ ...row, balanceFils: balances[index] })),
     totalFils: rows.reduce((sum, row) => sum + row.amountFils, 0),
   };
 }

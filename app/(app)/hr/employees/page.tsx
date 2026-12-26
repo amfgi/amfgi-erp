@@ -3,14 +3,13 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState, type MouseEvent, Fragment } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { LayoutGrid, Table2 } from 'lucide-react';
+import { Eye, LayoutGrid, Table2 } from 'lucide-react';
 import { useSession } from 'next-auth/react';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 
 import EmployeeImportModal from '@/components/hr/EmployeeImportModal';
 import EmployeeExportModal from '@/components/hr/EmployeeExportModal';
 import EmployeeDeleteModal from '@/components/hr/EmployeeDeleteModal';
-import HrCompanySearchSelect from '@/components/hr/HrCompanySearchSelect';
 import SearchSelect from '@/components/ui/SearchSelect';
 import { EmployeeAvatar } from '@/components/hr/EmployeeAvatar';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
@@ -21,6 +20,8 @@ import { Input } from '@/components/ui/shadcn/input';
 import { Select } from '@/components/ui/shadcn/select';
 import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
 import { TableSkeleton } from '@/components/ui/skeleton/TableSkeleton';
+import { openOnDoubleClick, RowActions, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 import { DEFAULT_LIST_PAGE_SIZE, parseListLimit } from '@/lib/pagination/serverList';
 import { formatDirectoryCompensationAmount } from '@/lib/import-export/employeeCompensationFields';
 import { canHrCompensationView } from '@/lib/hr/compensationPermissions';
@@ -90,7 +91,6 @@ function buildDirectorySearchParams(input: {
   employeeType: string;
   portal: PortalFilter;
   compensation: CompensationFilter;
-  companyId: string;
   designation: string;
   page: number;
   pageSize: number;
@@ -102,7 +102,6 @@ function buildDirectorySearchParams(input: {
   if (input.status !== 'ALL') params.set('status', input.status);
   if (input.employeeType !== 'ALL') params.set('employeeType', input.employeeType);
   if (input.portal !== 'ALL') params.set('portal', input.portal);
-  if (input.companyId.trim()) params.set('companyId', input.companyId.trim());
   if (input.designation.trim()) params.set('designation', input.designation.trim());
   if (input.includeCompensation && input.compensation !== 'ALL') {
     params.set('compensation', input.compensation);
@@ -260,10 +259,14 @@ function EmployeeGridCard({
 }) {
   return (
     <article
-      className="flex cursor-pointer flex-col overflow-hidden rounded-lg border border-border bg-card transition-colors hover:bg-muted/30"
-      onDoubleClick={() => onOpen(employee.id)}
+      className="relative flex cursor-pointer flex-col overflow-hidden rounded-lg border border-border bg-card transition-colors hover:bg-muted/30"
+      {...openOnDoubleClick(() => onOpen(employee.id))}
       onContextMenu={(event) => onContextMenu(event, employee.id)}
     >
+      <RowActions
+        className="absolute right-2 top-2"
+        actions={[{ label: 'View', icon: Eye, onClick: () => onOpen(employee.id) }]}
+      />
       <div className="flex flex-col items-center border-b border-border bg-muted/20 px-4 pb-4 pt-5 text-center">
         <EmployeeAvatar name={employee.fullName} photoUrl={employee.photoUrl} size="lg" />
         <h3 className="mt-4 line-clamp-2 text-sm font-semibold text-foreground">{employee.fullName}</h3>
@@ -333,7 +336,7 @@ export default function HrEmployeesPage() {
   const [compensation, setCompensation] = useState<CompensationFilter>(() =>
     parseCompensation(searchParams.get('compensation')),
   );
-  const [companyId, setCompanyId] = useState(() => searchParams.get('companyId') ?? '');
+  const companyId = session?.user?.activeCompanyId ?? '';
   const [designation, setDesignation] = useState(() => searchParams.get('designation') ?? '');
   const [pageSize, setPageSizeState] = useState(() =>
     parseListLimit(searchParams.get('pageSize'), HR_EMPLOYEE_PAGE_SIZE_OPTIONS),
@@ -389,11 +392,6 @@ export default function HrEmployeesPage() {
     setPageState(1);
   }, []);
 
-  const setCompanyFilter = useCallback((next: string) => {
-    setCompanyId(next);
-    setPageState(1);
-  }, []);
-
   const setDesignationFilter = useCallback((next: string) => {
     setDesignation(next);
     setPageState(1);
@@ -411,7 +409,6 @@ export default function HrEmployeesPage() {
       employeeType,
       portal,
       compensation,
-      companyId,
       designation,
       page,
       pageSize,
@@ -431,7 +428,6 @@ export default function HrEmployeesPage() {
     employeeType,
     portal,
     compensation,
-    companyId,
     designation,
     page,
     pageSize,
@@ -474,7 +470,7 @@ export default function HrEmployeesPage() {
   const list = employeesPage?.items ?? [];
   const showCompanySections = !companyId.trim();
   const employeeSections = useMemo(() => employeeListBlocks(list), [list]);
-  const directoryColumnCount = canViewCompensation ? 8 : 7;
+  const directoryColumnCount = canViewCompensation ? 9 : 8;
   const totalEmployees = employeesPage?.total ?? 0;
   const employeeTypeChoices = useMemo(
     () => employeesPage?.employeeTypes ?? [],
@@ -568,17 +564,6 @@ export default function HrEmployeesPage() {
             aria-label="Search employees"
             className="h-9 min-w-44 flex-1 basis-52"
           />
-          <div className="w-44 min-w-36">
-            <HrCompanySearchSelect
-              value={companyId}
-              onChange={setCompanyFilter}
-              allowClear
-              label=""
-              className="space-y-0"
-              inputClassName="h-9 shadow-none"
-              placeholder="All companies"
-            />
-          </div>
           <Select
             aria-label="Status"
             className="h-9 w-32"
@@ -668,10 +653,9 @@ export default function HrEmployeesPage() {
             ) : null}
           </div>
         </div>
-        {q.trim() || status !== 'ALL' || selectedEmployeeType !== 'ALL' || portal !== 'ALL' || companyId || designation || (canViewCompensation && compensation !== 'ALL') ? (
+        {q.trim() || status !== 'ALL' || selectedEmployeeType !== 'ALL' || portal !== 'ALL' || designation || (canViewCompensation && compensation !== 'ALL') ? (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             {q.trim() ? <FilterChip label={`Search: ${q.trim()}`} onRemove={() => setSearchQuery('')} /> : null}
-            {companyId ? <FilterChip label="Company" onRemove={() => setCompanyFilter('')} /> : null}
             {status !== 'ALL' ? <FilterChip label={prettyStatus(status)} onRemove={() => setStatusFilter('ALL')} /> : null}
             {selectedEmployeeType !== 'ALL' ? (
               <FilterChip
@@ -701,7 +685,6 @@ export default function HrEmployeesPage() {
               className="h-6 px-2 text-xs"
               onClick={() => {
                 setSearchQuery('');
-                setCompanyFilter('');
                 setStatusFilter('ALL');
                 setEmployeeTypeFilter('ALL');
                 setDesignationFilter('');
@@ -736,7 +719,7 @@ export default function HrEmployeesPage() {
         employee={deleteTarget}
       />
 
-      <section className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
+      <section className="overflow-clip rounded-lg border border-border bg-card shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
           <div>
             <h2 className="text-lg font-semibold text-foreground">Employee directory</h2>
@@ -753,8 +736,8 @@ export default function HrEmployeesPage() {
           viewMode === 'grid' ? (
             <EmployeeGridSkeleton />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="min-w-[900px] w-full text-left text-sm">
+            <ListTable>
+              <table className="w-full text-left text-sm">
                 <thead className="bg-muted/50">
                   <tr>
                   {[
@@ -774,13 +757,14 @@ export default function HrEmployeesPage() {
                         {header}
                       </th>
                     ))}
+                    <RowActionsHead />
                   </tr>
                 </thead>
                 <tbody>
-                  <TableSkeleton rows={6} columns={canViewCompensation ? 8 : 7} />
+                  <TableSkeleton rows={6} columns={directoryColumnCount} />
                 </tbody>
               </table>
-            </div>
+            </ListTable>
           )
         ) : totalEmployees === 0 ? (
           <div className="px-6 py-12 text-center">
@@ -831,8 +815,8 @@ export default function HrEmployeesPage() {
             })}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="min-w-[900px] w-full text-left text-sm">
+          <ListTable>
+            <table className="w-full text-left text-sm">
               <thead className="bg-muted/50">
                 <tr>
                   <th className="px-5 py-3 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
@@ -859,6 +843,7 @@ export default function HrEmployeesPage() {
                   <th className="px-5 py-3 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
                     Mobile number
                   </th>
+                  <RowActionsHead />
                 </tr>
               </thead>
               <tbody className="divide-y divide-border text-muted-foreground">
@@ -892,7 +877,7 @@ export default function HrEmployeesPage() {
                   <tr
                     key={employee.id}
                     className="cursor-pointer align-top transition-colors hover:bg-muted/40"
-                    onDoubleClick={() => openEmployeeProfile(employee.id)}
+                    {...openOnDoubleClick(() => openEmployeeProfile(employee.id))}
                     onContextMenu={(event) => openEmployeeContextMenu(event, employee.id)}
                   >
                     <td className="px-5 py-4">
@@ -933,6 +918,9 @@ export default function HrEmployeesPage() {
                       </span>
                     </td>
                     <td className="px-5 py-4">{employee.phone || 'Not added'}</td>
+                    <RowActionsCell
+                      actions={[{ label: 'View', icon: Eye, onClick: () => openEmployeeProfile(employee.id) }]}
+                    />
                   </tr>
                     ))}
                   </Fragment>
@@ -940,7 +928,7 @@ export default function HrEmployeesPage() {
                 })}
               </tbody>
             </table>
-          </div>
+          </ListTable>
         )}
 
         {totalEmployees > 0 ? (

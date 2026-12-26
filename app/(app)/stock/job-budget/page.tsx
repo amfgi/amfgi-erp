@@ -4,12 +4,15 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useDeferredValue, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { Eye } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Badge } from '@/components/ui/shadcn/badge';
 import { buttonVariants } from '@/components/ui/shadcn/button';
 import type { ContextMenuOption } from '@/components/ui/ContextMenu';
 import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
 import Spinner from '@/components/ui/Spinner';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable, TuckedCells } from '@/components/ui/ListTable';
 import { DEFAULT_LIST_PAGE_SIZE, LIST_PAGE_SIZE_OPTIONS } from '@/lib/pagination/serverList';
 import { cn } from '@/lib/utils';
 import { formatDate } from '@/lib/utils/formatters';
@@ -120,7 +123,7 @@ export default function StockJobBudgetPage() {
   const pageSlice = jobsPage?.items ?? [];
   const totalJobs = jobsPage?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(totalJobs / pageSize));
-  const pageStart = totalJobs === 0 ? 0 : (page - 1) * pageSize + 1;
+  const pageStart = totalJobs === 0 ? 0 : (page - 1) * pageSize;
   const pageEnd = Math.min(page * pageSize, totalJobs);
 
   if (!canView) {
@@ -198,19 +201,20 @@ export default function StockJobBudgetPage() {
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[1080px] text-left text-sm">
+            <ListTable>
+              <table className="w-full text-left text-sm">
                 <thead className="border-b border-border bg-muted/40 text-xs uppercase tracking-wide text-muted-foreground">
                   <tr>
                     <th className="px-4 py-3 font-medium">Job</th>
                     <th className="px-4 py-3 font-medium">Customer / Project</th>
-                    <th className="px-4 py-3 text-right font-medium">Budget Items</th>
-                    <th className="px-4 py-3 text-right font-medium">Trackable</th>
-                    <th className="px-4 py-3 text-right font-medium">Stock Linked</th>
+                    <th className="list-tuck-wide px-4 py-3 text-right font-medium">Budget Items</th>
+                    <th className="list-tuck-wide px-4 py-3 text-right font-medium">Trackable</th>
+                    <th className="list-tuck-wide px-4 py-3 text-right font-medium">Stock Linked</th>
                     <th className="px-4 py-3 text-right font-medium">Progress</th>
                     <th className="px-4 py-3 font-medium">Current Snapshot</th>
                     <th className="px-4 py-3 text-right font-medium">Snapshot Value</th>
-                    <th className="px-4 py-3 text-right font-medium">Est. Days</th>
+                    <th className="list-tuck-wide px-4 py-3 text-right font-medium">Est. Days</th>
+                    <RowActionsHead />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -223,11 +227,11 @@ export default function StockJobBudgetPage() {
                         data-context-menu="true"
                         className="cursor-pointer align-top transition-colors hover:bg-muted/30"
                         onContextMenu={(event) => handleJobContextMenu(job, event)}
-                        onDoubleClick={() => openJobBudget(job.id)}
+                        {...openOnDoubleClick(() => openJobBudget(job.id))}
                       >
                         <td className="px-4 py-3">
                           <div className="min-w-[100px]">
-                            <span className="font-mono text-sm font-semibold text-foreground">
+                            <span className="whitespace-nowrap font-mono text-sm font-semibold text-foreground">
                               {job.jobNumber}
                             </span>
                             {/* <p className="mt-1 truncate text-xs text-muted-foreground">
@@ -240,18 +244,27 @@ export default function StockJobBudgetPage() {
                             <p className="truncate font-medium text-foreground">
                               {job.customerName || 'No customer'}
                             </p>
+                            <TuckedCells
+                              wide
+                              items={[
+                                { label: 'Budget items', value: formatNumber(summary?.budgetItemCount ?? 0) },
+                                { label: 'Trackable', value: formatNumber(summary?.trackableItemCount ?? 0) },
+                                { label: 'Stock linked', value: formatNumber(summary?.stockLinkedTrackableCount ?? 0) },
+                                { label: 'Est. days', value: formatDays(snapshot?.totalEstimatedCompletionDays) },
+                              ]}
+                            />
                             {/* <p className="mt-1 truncate text-xs text-muted-foreground">
                               {job.projectName || job.description || 'No project details'}
                             </p> */}
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-right tabular-nums text-foreground">
+                        <td className="list-tuck-wide px-4 py-3 text-right tabular-nums text-foreground">
                           {formatNumber(summary?.budgetItemCount ?? 0)}
                         </td>
-                        <td className="px-4 py-3 text-right tabular-nums text-foreground">
+                        <td className="list-tuck-wide px-4 py-3 text-right tabular-nums text-foreground">
                           {formatNumber(summary?.trackableItemCount ?? 0)}
                         </td>
-                        <td className="px-4 py-3 text-right tabular-nums text-foreground">
+                        <td className="list-tuck-wide px-4 py-3 text-right tabular-nums text-foreground">
                           {formatNumber(summary?.stockLinkedTrackableCount ?? 0)}
                         </td>
                         <td className="px-4 py-3 text-right">
@@ -286,15 +299,16 @@ export default function StockJobBudgetPage() {
                         <td className="px-4 py-3 text-right tabular-nums font-medium text-foreground">
                           {formatMoney(snapshot?.totalQuotedMaterialCost)}
                         </td>
-                        <td className="px-4 py-3 text-right tabular-nums text-foreground">
+                        <td className="list-tuck-wide px-4 py-3 text-right tabular-nums text-foreground">
                           {formatDays(snapshot?.totalEstimatedCompletionDays)}
                         </td>
+                        <RowActionsCell actions={[{ label: 'View', icon: Eye, onClick: () => openJobBudget(job.id) }]} />
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
-            </div>
+            </ListTable>
             {totalJobs > 0 ? (
               <DirectoryListPagination
                 className="border-t border-border p-4"

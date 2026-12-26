@@ -3,6 +3,7 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
+import { Eye } from 'lucide-react';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import { Input } from '@/components/ui/shadcn/input';
 import { buttonVariants } from '@/components/ui/shadcn/button';
@@ -49,7 +50,7 @@ function SectionShell({
   children: React.ReactNode;
 }) {
   return (
-    <section className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card shadow-sm">
+    <section className="flex min-w-0 flex-col overflow-clip rounded-lg border border-border bg-card shadow-sm">
       <div className="border-b border-border bg-muted/30 px-4 py-3 sm:px-5">
         <h2 className="text-sm font-semibold uppercase tracking-wide text-foreground">{title}</h2>
         {description ? <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{description}</p> : null}
@@ -136,7 +137,7 @@ export default function StockBatchesPage() {
       header: 'Batch',
       sortable: true,
       render: (batch) => (
-        <div className="min-w-[180px]">
+        <div className="min-w-[140px]">
           <div className="font-mono text-sm font-semibold text-emerald-700 dark:text-emerald-300">
             {batch.batchNumber}
           </div>
@@ -153,7 +154,7 @@ export default function StockBatchesPage() {
       header: 'Material',
       sortable: true,
       render: (batch) => (
-        <div className="min-w-[220px]">
+        <div className="min-w-[130px]">
           <div className="font-medium text-foreground">{batch.materialName}</div>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <span>{batch.materialUnit}</span>
@@ -176,10 +177,11 @@ export default function StockBatchesPage() {
     {
       key: 'supplierName',
       header: 'Supplier',
+      tuck: 'wide',
       sortable: true,
       render: (batch) =>
         batch.supplierName ? (
-          <span className="text-sm text-foreground">{batch.supplierName}</span>
+          <span className="text-foreground">{batch.supplierName}</span>
         ) : (
           <span className="text-muted-foreground">Walk-in / not linked</span>
         ),
@@ -191,7 +193,7 @@ export default function StockBatchesPage() {
       render: (batch) => {
         const fill = ratio(batch.quantityAvailable, batch.quantityReceived);
         return (
-          <div className="min-w-[170px]">
+          <div className="min-w-[120px]">
             <div className="flex items-baseline justify-between gap-3">
               <span className="font-semibold text-foreground">
                 {formatQty(batch.quantityAvailable)}
@@ -213,9 +215,10 @@ export default function StockBatchesPage() {
     {
       key: 'unitCost',
       header: 'Base Cost',
+      tuck: 'wide',
       sortable: true,
       render: (batch) => (
-        <div className="min-w-[110px] text-sm text-foreground">
+        <div className="text-foreground">
           {formatMoney(batch.unitCost)}
         </div>
       ),
@@ -223,9 +226,10 @@ export default function StockBatchesPage() {
     {
       key: 'receivedDate',
       header: 'Received',
+      tuck: 'wide',
       sortable: true,
       render: (batch) => (
-        <div className="min-w-[120px] text-sm text-foreground">
+        <div className="whitespace-nowrap text-foreground">
           {formatDate(batch.receivedDate)}
         </div>
       ),
@@ -336,6 +340,7 @@ export default function StockBatchesPage() {
             emptyText="No stock batches found."
             onRowClick={(batch) => setSelectedBatchId(batch.id)}
             onRowDoubleClick={(batch) => setSelectedBatchId(batch.id)}
+            rowActions={(batch) => [{ label: 'View', icon: Eye, onClick: () => setSelectedBatchId(batch.id) }]}
             selectedRowId={selectedBatch?.id ?? null}
             serverPagination={{
               page,
@@ -379,6 +384,15 @@ export default function StockBatchesPage() {
                   {[
                     ['Available', `${formatQty(selectedBatch.quantityAvailable)} ${selectedBatch.materialUnit}`],
                     ['Consumed', `${formatQty(selectedBatch.quantityConsumed)} ${selectedBatch.materialUnit}`],
+                    ...(selectedBatch.quantityMoved > 0
+                      ? [['Moved', `${formatQty(selectedBatch.quantityMoved)} ${selectedBatch.materialUnit}`]]
+                      : []),
+                    ...(selectedBatch.quantityCancelled > 0
+                      ? [['Cancelled', `${formatQty(selectedBatch.quantityCancelled)} ${selectedBatch.materialUnit}`]]
+                      : []),
+                    ...(selectedBatch.quantityAdjusted > 0
+                      ? [['Adjusted', `${formatQty(selectedBatch.quantityAdjusted)} ${selectedBatch.materialUnit}`]]
+                      : []),
                     ['Base unit cost', formatMoney(selectedBatch.unitCost)],
                     ['Batch value', formatMoney(selectedBatch.totalCost)],
                     ['Supplier', selectedBatch.supplierName || 'Not linked'],
@@ -408,7 +422,7 @@ export default function StockBatchesPage() {
                   <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
                     Received on {formatDate(selectedBatch.receivedDate)}
                     {selectedBatch.expiryDate ? ` · expires ${formatDate(selectedBatch.expiryDate)}` : ''}
-                    {selectedBatch.issueLinkCount > 0 ? ` · linked to ${selectedBatch.issueLinkCount} issue transaction${selectedBatch.issueLinkCount === 1 ? '' : 's'}` : ' · not consumed yet'}
+                    {selectedBatch.issueLinkCount > 0 ? ` · linked to ${selectedBatch.issueLinkCount} issue transaction${selectedBatch.issueLinkCount === 1 ? '' : 's'}` : selectedBatch.quantityCancelled > 0 ? ' · receipt cancelled' : ' · not consumed yet'}
                   </p>
                 </div>
 

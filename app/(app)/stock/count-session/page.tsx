@@ -3,10 +3,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
+import { Eye } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 import { cn } from '@/lib/utils';
 import { formatDateTime } from '@/lib/utils/formatters';
 import {
@@ -392,22 +395,23 @@ export default function StockCountSessionPage() {
           ) : null}
         </div>
 
-        <div className="mt-4 overflow-x-auto rounded-lg border border-border">
+        <ListTable className="mt-4 rounded-lg border border-border">
           <table className="min-w-full border-collapse text-sm">
             <thead>
               <tr className="border-b border-border bg-muted/40 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 <th className="px-3 py-3">Updated</th>
-                <th className="px-3 py-3">Title</th>
+                <th data-list-title="" className="px-3 py-3">Title</th>
                 <th className="px-3 py-3">Warehouse</th>
                 <th className="px-3 py-3">Status</th>
                 <th className="px-3 py-3">Variance lines</th>
                 <th className="px-3 py-3">Adjustment</th>
+                <RowActionsHead />
               </tr>
             </thead>
             <tbody>
               {savedSessions.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-muted-foreground">
+                  <td colSpan={7} className="px-4 py-10 text-center text-muted-foreground">
                     No saved count sessions yet.
                   </td>
                 </tr>
@@ -419,7 +423,7 @@ export default function StockCountSessionPage() {
                       'cursor-pointer border-b border-border odd:bg-card even:bg-muted/20 dark:even:bg-muted/10',
                       selectedSessionId === row.id && 'ring-1 ring-ring ring-inset',
                     )}
-                    onClick={() => setSelectedSessionId(row.id)}
+                    {...openOnDoubleClick(() => setSelectedSessionId(row.id))}
                   >
                     <td className="px-3 py-2.5 text-foreground">{formatDateTime(row.updatedAt)}</td>
                     <td className="px-3 py-2.5 font-medium text-foreground">{row.title}</td>
@@ -427,12 +431,15 @@ export default function StockCountSessionPage() {
                     <td className="px-3 py-2.5 text-muted-foreground">{row.status}</td>
                     <td className="px-3 py-2.5 text-muted-foreground">{row.varianceLineCount ?? 0}</td>
                     <td className="px-3 py-2.5 text-muted-foreground">{row.linkedAdjustmentReferenceNumber || '-'}</td>
+                    <RowActionsCell
+                      actions={[{ label: 'View', icon: Eye, onClick: () => setSelectedSessionId(row.id) }]}
+                    />
                   </tr>
                 ))
               )}
             </tbody>
           </table>
-        </div>
+        </ListTable>
       </section>
 
       <section className="rounded-lg border border-border bg-card p-5 shadow-sm">

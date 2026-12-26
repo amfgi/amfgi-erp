@@ -1,6 +1,7 @@
 import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
 import {
+  addRunningStock,
   buildMaterialTransactionReportQuery,
   buildMaterialTransactionReportRows,
   buildOpeningStockReportRows,
@@ -12,6 +13,7 @@ import {
   materialTransactionReportSelect,
 } from '@/lib/materials/materialTransactionReport';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
+import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
@@ -30,17 +32,17 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   try {
     const material = await prisma.material.findFirst({
       where: { id, companyId },
-      select: { id: true, name: true, unit: true, externalItemName: true },
+      select: { id: true, name: true, unit: true, externalItemName: true, currentStock: true },
     });
     if (!material) return errorResponse('Material not found', 404);
 
-    const { dateFilter, dateRangeLabel } = buildMaterialTransactionReportQuery(from, to);
+    const { dateRangeLabel } = buildMaterialTransactionReportQuery(from, to);
 
+    // Every entry is read, also with dates chosen, since the stock after each one depends on the rest.
     const transactions = await prisma.transaction.findMany({
       where: {
         companyId,
         materialId: id,
-        ...(dateFilter ? { date: dateFilter } : {}),
       },
       select: materialTransactionReportSelect,
       orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
@@ -48,19 +50,23 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 
     const [purchaseReceiptByNumber, openingStockBatches, receivedBatches] = await Promise.all([
       loadPurchaseReceiptLookup(prisma, companyId, transactions),
-      loadOpeningStockBatches(prisma, companyId, id, dateFilter),
+      loadOpeningStockBatches(prisma, companyId, id),
       prisma.stockBatch.findMany({
         where: { companyId, materialId: id, receiptNumber: { not: null } },
         select: { receiptNumber: true, quantityReceived: true, totalCost: true },
       }),
     ]);
-    const transactionRows = buildMaterialTransactionReportRows(transactions, {
+    const options = {
       purchaseReceiptByNumber,
       purchaseValueByReceipt: buildPurchaseValueLookup(receivedBatches),
       openingBatchIds: new Set(openingStockBatches.filter(isOpeningStockBatch).map((batch) => batch.id)),
-    });
-    const openingStockRows = buildOpeningStockReportRows(openingStockBatches, material);
-    const rows = mergeMaterialTransactionReportRows(transactionRows, openingStockRows);
+    };
+    const allRows = mergeMaterialTransactionReportRows(
+      buildMaterialTransactionReportRows(transactions, options),
+      buildOpeningStockReportRows(openingStockBatches, material),
+    );
+    const { stockAfter, difference } = addRunningStock(allRows, decimalToNumberOrZero(material.currentStock));
+    const rows = allRows.filter((row) => (!from?.trim() || row.sortDate >= from.trim()) && (!to?.trim() || row.sortDate <= to.trim()));
 
     return successResponse({
       material: {
@@ -72,7 +78,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       dateRangeLabel,
       from: from?.trim() || null,
       to: to?.trim() || null,
-      rows,
+      stockDifference: difference,
+      rows: rows.map((row) => ({ ...row, stockAfter: stockAfter.get(row.id) ?? null })),
     });
   } catch (error) {
     console.error('[material-transaction-report]', error);

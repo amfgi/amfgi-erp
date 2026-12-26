@@ -1,3 +1,5 @@
+import type { DashboardOverview } from '@/lib/dashboard/overview';
+
 import { appApi } from '../appApi';
 
 interface Material {
@@ -97,6 +99,8 @@ export interface StockIntegrityResponse {
 }
 
 export interface JobProfitabilityRow {
+  /** Material issued on the parent job itself. */
+  isParentJob: boolean;
   customerId: string;
   customerName: string;
   parentJobId: string;
@@ -107,8 +111,8 @@ export interface JobProfitabilityRow {
   status: string;
   budgetItemCount: number;
   budgetMaterialCount: number;
-  budgetMaterialQuantity: number;
-  budgetMaterialCost: number;
+  budgetMaterialQuantity: number | null;
+  budgetMaterialCost: number | null;
   issuedMaterialQuantity: number;
   issuedMaterialCost: number;
   returnedMaterialQuantity: number;
@@ -119,7 +123,7 @@ export interface JobProfitabilityRow {
   reconcileCost: number;
   unbudgetedMaterialCount: number;
   unbudgetedMaterialCost: number;
-  materialCostVariance: number;
+  materialCostVariance: number | null;
   budgetVariancePct: number | null;
   variationJobWorkValue: number | null;
   variationLpoValue: number | null;
@@ -404,6 +408,12 @@ export interface StockCountSessionsReportResponse {
 
 export const reportsApi = appApi.injectEndpoints({
   endpoints: (builder) => ({
+    getDashboardOverview: builder.query<DashboardOverview, void>({
+      query: () => '/dashboard/overview',
+      transformResponse: (r: { data: DashboardOverview }) => r.data,
+      providesTags: ['Job', 'Customer', 'Supplier', 'ReceiptEntry'],
+    }),
+
     getStockValuation: builder.query<StockValuationResponse, void>({
       query: () => '/reports/stock-valuation',
       transformResponse: (r: { data: StockValuationResponse }) => r.data,
@@ -610,6 +620,7 @@ export const reportsApi = appApi.injectEndpoints({
 });
 
 export const {
+  useGetDashboardOverviewQuery,
   useGetStockValuationQuery,
   useGetConsumptionQuery,
   useGetJobProfitabilityQuery,

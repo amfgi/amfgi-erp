@@ -1,5 +1,6 @@
 import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
+import { warehouseStockValues } from '@/lib/stock/warehouseValue';
 import { readCompanyOperationalSettings } from '@/lib/utils/companyOperationalSettings';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
@@ -44,7 +45,6 @@ export async function GET() {
         where: { companyId },
         select: {
           materialId: true,
-          warehouseId: true,
           warehouse: {
             select: {
               id: true,
@@ -60,18 +60,12 @@ export async function GET() {
       prisma.materialWarehouseStock.findMany({
         where: { companyId },
         select: {
-          warehouseId: true,
           currentStock: true,
           materialId: true,
           warehouse: {
             select: {
               id: true,
               name: true,
-            },
-          },
-          material: {
-            select: {
-              unitCost: true,
             },
           },
         },
@@ -196,33 +190,20 @@ export async function GET() {
       totalValue: item.totalValue,
     }));
 
-    const warehouseBreakdownMap = new Map<
-      string,
-      { warehouseId: string; warehouseName: string; materialIds: Set<string>; stockValue: number }
-    >();
-
-    for (const row of warehouseStocks) {
-      const warehouseId = row.warehouseId;
-      const warehouseName = row.warehouse.name;
-      const current = warehouseBreakdownMap.get(warehouseId) ?? {
-        warehouseId,
-        warehouseName,
-        materialIds: new Set<string>(),
-        stockValue: 0,
-      };
-      current.materialIds.add(row.materialId);
-      current.stockValue += decimalToNumberOrZero(row.currentStock) * decimalToNumberOrZero(row.material.unitCost);
-      warehouseBreakdownMap.set(warehouseId, current);
-    }
-
-    const warehouseBreakdown = Array.from(warehouseBreakdownMap.values())
-      .map((row) => ({
-        warehouseId: row.warehouseId,
-        warehouseName: row.warehouseName,
-        materialCount: row.materialIds.size,
-        stockValue: row.stockValue,
-      }))
-      .sort((a, b) => b.stockValue - a.stockValue);
+    const warehouseBreakdown = warehouseStockValues({
+      materials: materials.map((mat) => ({ id: mat.id, unitCost: decimalToNumberOrZero(mat.unitCost) })),
+      batches: stockBatches.map((batch) => ({
+        materialId: batch.materialId,
+        warehouse: batch.warehouse,
+        quantityAvailable: decimalToNumberOrZero(batch.quantityAvailable),
+        unitCost: decimalToNumberOrZero(batch.unitCost),
+      })),
+      stocks: warehouseStocks.map((row) => ({
+        materialId: row.materialId,
+        warehouse: row.warehouse,
+        currentStock: decimalToNumberOrZero(row.currentStock),
+      })),
+    });
 
     const operationalSettings = readCompanyOperationalSettings(company?.operationalSettings);
     const preferredMethod = 'FIFO' as const;

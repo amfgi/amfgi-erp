@@ -16,7 +16,6 @@ import {
 import { Badge } from '@/components/ui/shadcn/badge';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/shadcn/card';
 import {
-  canTransferWarehouse,
   canViewJobBudget,
   canViewProductionLog,
   canViewStockCountSession,
@@ -119,7 +118,7 @@ function ValuationPanel({
             </p>
           ) : (
             <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {warehouseBreakdown.slice(0, 6).map((warehouse) => (
+              {warehouseBreakdown.map((warehouse) => (
                 <div
                   key={String(warehouse.warehouseId)}
                   className="flex items-center justify-between gap-3 rounded-md border border-border bg-muted/20 px-3 py-2"
@@ -205,20 +204,20 @@ export default function StockPage() {
   const quickActions = useMemo(() => {
     const actions: { href: string; label: string }[] = [];
     if (canSeeReceipts) {
-      actions.push({ href: '/stock/goods-receipt/receive', label: 'New receipt' });
-      actions.push({ href: '/stock/factory-production/new', label: 'Factory production' });
+      actions.push({ href: '/stock/goods-receipt', label: 'Goods receipt' });
+      actions.push({ href: '/stock/factory-production', label: 'Factory production' });
     }
     if (canSeeDispatch) {
       if (deliveryNoteCreatesDispatch === false) {
-        actions.push({ href: '/stock/dispatch/entry', label: 'New dispatch' });
+        actions.push({ href: '/stock/dispatch', label: 'Dispatch' });
       }
-      actions.push({ href: '/stock/dispatch/delivery-note', label: 'Delivery note' });
+      actions.push({ href: '/stock/dispatch?noteType=delivery', label: 'Delivery note' });
     }
-    if (canTransferWarehouse(perms, isSA)) {
-      actions.push({ href: '/stock/warehouse-transfers/new', label: 'Warehouse transfer' });
+    if (canSeeWarehouseTransfers) {
+      actions.push({ href: '/stock/warehouse-transfers', label: 'Warehouse transfer' });
     }
     return actions;
-  }, [canSeeReceipts, canSeeDispatch, deliveryNoteCreatesDispatch, isSA, perms]);
+  }, [canSeeReceipts, canSeeDispatch, canSeeWarehouseTransfers, deliveryNoteCreatesDispatch]);
 
   const sections: WorkspaceHubSectionData[] = [
     {
@@ -506,7 +505,7 @@ export default function StockPage() {
       <WorkspaceHubQuickActions
         actions={quickActions}
         headingId="stock-quick-actions-heading"
-        description="Start a receive, dispatch, delivery note, or warehouse transfer."
+        description="Open the goods receipt, factory production, dispatch, delivery note, or warehouse transfer list."
       />
 
       <WorkspaceHubSectionsGrid columns={3}>

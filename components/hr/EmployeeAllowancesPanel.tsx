@@ -1,14 +1,17 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
+import { cn } from '@/lib/utils';
 import { readApiJson } from '@/lib/utils/readApiResponse';
 
 import { DateField } from '@/components/ui/DateField';
+import { openOnDoubleClick, RowActions } from '@/components/ui/RowActions';
 type AllowanceType = { id: string; name: string; code: string; isActive: boolean };
 type AllowanceRow = {
   id: string;
@@ -199,9 +202,13 @@ export default function EmployeeAllowancesPanel({
           rows.map((row) => {
             const activeNow = isActiveForMonth(row, previewMonth);
             return (
-              <div key={row.id} className="rounded-md border border-border p-3 text-sm">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
+              <div
+                key={row.id}
+                className={cn('rounded-md border border-border p-3 text-sm', canEdit && 'cursor-pointer hover:bg-muted/40')}
+                {...(canEdit && !saving ? openOnDoubleClick(() => startEdit(row)) : undefined)}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
                     <p className="font-medium">
                       {row.allowanceType.name}{' '}
                       <span className="font-mono text-xs text-muted-foreground">({row.allowanceType.code})</span>
@@ -215,14 +222,12 @@ export default function EmployeeAllowancesPanel({
                     {row.notes ? <p className="mt-1 text-xs text-muted-foreground">{row.notes}</p> : null}
                   </div>
                   {canEdit ? (
-                    <div className="flex gap-1">
-                      <Button size="sm" variant="outline" disabled={saving} onClick={() => startEdit(row)}>
-                        Edit
-                      </Button>
-                      <Button size="sm" variant="ghost" disabled={saving} onClick={() => void remove(row.id)}>
-                        Delete
-                      </Button>
-                    </div>
+                    <RowActions
+                      actions={[
+                        { label: 'Edit', icon: Pencil, disabled: saving, onClick: () => startEdit(row) },
+                        { label: 'Delete', icon: Trash2, tone: 'danger', disabled: saving, onClick: () => void remove(row.id) },
+                      ]}
+                    />
                   ) : null}
                 </div>
               </div>

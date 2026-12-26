@@ -56,7 +56,10 @@ export type LocalPurchaseOrderDetail = {
   filled: boolean;
   status: LocalPurchaseOrderStatus;
   partReceived: boolean;
+  /** Until every line is received. */
   editable: boolean;
+  /** A goods receipt uses it: the supplier and LPO number stay, and it cannot be deleted. */
+  hasReceipt: boolean;
   company: {
     name: string;
     address: string | null;

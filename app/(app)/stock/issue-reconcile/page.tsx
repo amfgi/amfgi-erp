@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useDeferredValue, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { Eye, Pencil, Trash2 } from 'lucide-react';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
 
@@ -12,6 +13,8 @@ import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
 import Modal from '@/components/ui/Modal';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 import { DEFAULT_LIST_PAGE_SIZE, LIST_PAGE_SIZE_OPTIONS } from '@/lib/pagination/serverList';
 import { cn } from '@/lib/utils';
 import { formatDate, formatDateTime } from '@/lib/utils/formatters';
@@ -71,7 +74,7 @@ export default function IssueReconcilePage() {
   const history = historyPage?.history ?? [];
   const historyTotal = historyPage?.historyTotal ?? 0;
   const totalPages = Math.max(1, Math.ceil(historyTotal / pageSize));
-  const pageStart = historyTotal === 0 ? 0 : (page - 1) * pageSize + 1;
+  const pageStart = historyTotal === 0 ? 0 : (page - 1) * pageSize;
   const pageEnd = Math.min(page * pageSize, historyTotal);
 
   useEffect(() => {
@@ -164,7 +167,7 @@ export default function IssueReconcilePage() {
         </Card>
       </section>
 
-      <section className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
+      <section className="overflow-clip rounded-lg border border-border bg-card shadow-sm">
         <div className="border-b border-border px-5 py-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div>
@@ -185,23 +188,27 @@ export default function IssueReconcilePage() {
             </label>
           </div>
         </div>
-        <div className="overflow-x-auto">
+        <ListTable>
           <table className="w-full text-left text-sm">
             <thead className="border-b border-border bg-muted/50 text-xs uppercase tracking-wide text-muted-foreground">
               <tr>
                 <th className="px-4 py-3">Date</th>
-                <th className="px-4 py-3">Material</th>
+                <th data-list-title="" className="px-4 py-3">Material</th>
                 <th className="px-4 py-3">Job</th>
                 <th className="px-4 py-3">Company</th>
                 <th className="px-4 py-3">Qty</th>
                 <th className="px-4 py-3">Average</th>
                 <th className="px-4 py-3">Cost</th>
-                <th className="px-4 py-3 text-right">Actions</th>
+                <RowActionsHead />
               </tr>
             </thead>
             <tbody className="divide-y divide-border text-muted-foreground">
               {history.map((entry) => (
-                <tr key={entry.id} className="transition-colors hover:bg-muted/40">
+                <tr
+                  key={entry.id}
+                  className="cursor-pointer transition-colors hover:bg-muted/40"
+                  {...openOnDoubleClick(() => setViewEntry(entry))}
+                >
                   <td className="px-4 py-3">{formatDate(entry.date)}</td>
                   <td className="px-4 py-3 font-medium text-foreground">{entry.materialName}</td>
                   <td className="px-4 py-3">
@@ -216,19 +223,13 @@ export default function IssueReconcilePage() {
                   </td>
                   <td className="px-4 py-3">{formatMoney(entry.averageCost)}</td>
                   <td className="px-4 py-3">{formatMoney(entry.totalCost)}</td>
-                  <td className="px-4 py-3">
-                    <div className="flex justify-end gap-2">
-                      <Button type="button" size="sm" variant="ghost" onClick={() => setViewEntry(entry)}>
-                        View
-                      </Button>
-                      <Button type="button" size="sm" variant="secondary" onClick={() => setEditEntry(entry)}>
-                        Edit
-                      </Button>
-                      <Button type="button" size="sm" variant="ghost" onClick={() => setWarningEntryId(entry.id)}>
-                        Delete
-                      </Button>
-                    </div>
-                  </td>
+                  <RowActionsCell
+                    actions={[
+                      { label: 'View', icon: Eye, onClick: () => setViewEntry(entry) },
+                      { label: 'Edit', icon: Pencil, onClick: () => setEditEntry(entry) },
+                      { label: 'Delete', icon: Trash2, tone: 'danger', onClick: () => setWarningEntryId(entry.id) },
+                    ]}
+                  />
                 </tr>
               ))}
               {historyAwaiting ? (
@@ -246,7 +247,7 @@ export default function IssueReconcilePage() {
               ) : null}
             </tbody>
           </table>
-        </div>
+        </ListTable>
         {historyTotal > 0 ? (
           <DirectoryListPagination
             className="border-t border-border px-4 py-3"

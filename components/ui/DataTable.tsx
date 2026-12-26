@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead, type RowActionList } from '@/components/ui/RowActions';
+import { ListTable, TuckedCells } from '@/components/ui/ListTable';
 import { LIST_PAGE_SIZE_OPTIONS } from '@/lib/pagination/serverList';
 import { fuzzyMatch } from '@/lib/utils/fuzzyMatch';
 import { TableSkeleton } from './skeleton/TableSkeleton';
@@ -13,6 +15,16 @@ export interface Column<T> {
   sortable?: boolean;
   className?: string;
   hiddenByDefault?: boolean;
+  /** This column names the row on a phone card, when it is not the first one. */
+  title?: boolean;
+  /** Moves under the first column when the list is narrower than about 920px (medium) or 1120px (wide). */
+  tuck?: 'medium' | 'wide';
+}
+
+const TUCK_CLASS = { medium: 'list-tuck', wide: 'list-tuck-wide' };
+
+function cellContent<T>(column: Column<T>, row: T): ReactNode {
+  return column.render ? column.render(row) : String((row as Record<string, unknown>)[column.key] ?? '-');
 }
 
 type PersistedColumnState = {
@@ -35,6 +47,8 @@ interface DataTableProps<T extends { id: string }> {
   onRowContextMenu?: (row: T, e: React.MouseEvent) => void;
   onRowDoubleClick?: (row: T, e: React.MouseEvent) => void;
   onRowClick?: (row: T, e: React.MouseEvent) => void;
+  /** Buttons at the right end of each row. */
+  rowActions?: (row: T) => RowActionList;
   selectedRowId?: string | null;
   /** When set, rows are server-paginated; built-in search and client pagination are disabled. */
   serverPagination?: {
@@ -128,6 +142,7 @@ export default function DataTable<T extends { id: string }>({
   onRowContextMenu,
   onRowDoubleClick,
   onRowClick,
+  rowActions,
   selectedRowId,
   serverPagination,
   serverSort,
@@ -358,6 +373,8 @@ export default function DataTable<T extends { id: string }>({
     return sorted.slice(start, start + pageSize);
   }, [page, pageSize, serverPagination, sorted]);
 
+  const columnCount = visibleColumns.length + (rowActions ? 1 : 0);
+
   const serverTotalPages = serverPagination
     ? Math.max(1, Math.ceil(serverPagination.total / serverPagination.pageSize))
     : 1;
@@ -568,18 +585,20 @@ export default function DataTable<T extends { id: string }>({
         </div>
       ) : null}
 
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900/40">
+      <ListTable cards={visibleColumns.length > 1} className="rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900/40">
         <table className="w-full text-sm text-slate-700 dark:text-slate-300">
           <thead>
             <tr className="border-b border-slate-200 bg-slate-50/90 dark:border-slate-700 dark:bg-slate-800/80">
-              {visibleColumns.map((col) => (
+              {visibleColumns.map((col, index) => (
                 <th
                   key={col.key}
+                  data-sort={col.sortable ? '' : undefined}
+                  data-list-title={col.title ? '' : undefined}
                   className={`px-4 py-3 text-left font-medium text-slate-500 dark:text-slate-400 ${
                     col.sortable
                       ? 'cursor-pointer select-none hover:text-slate-900 dark:hover:text-white'
                       : ''
-                  } ${col.className ?? ''}`}
+                  } ${index > 0 && col.tuck ? TUCK_CLASS[col.tuck] : ''} ${col.className ?? ''}`}
                   onClick={() => col.sortable && handleSort(col.key)}
                 >
                   <span className="flex items-center gap-1">
@@ -597,14 +616,15 @@ export default function DataTable<T extends { id: string }>({
                   </span>
                 </th>
               ))}
+              {rowActions ? <RowActionsHead /> : null}
             </tr>
           </thead>
           <tbody>
             {loading ? (
-              <TableSkeleton rows={5} columns={visibleColumns.length} />
+              <TableSkeleton rows={5} columns={columnCount} />
             ) : sorted.length === 0 ? (
               <tr>
-                <td colSpan={visibleColumns.length} className="py-12 text-center text-slate-500 dark:text-slate-500">
+                <td colSpan={columnCount} className="py-12 text-center text-slate-500 dark:text-slate-500">
                   {emptyText}
                 </td>
               </tr>
@@ -623,23 +643,37 @@ export default function DataTable<T extends { id: string }>({
                     } ${rowInteractive ? 'cursor-pointer' : ''}`}
                     onClick={onRowClick ? (e) => onRowClick(row, e) : undefined}
                     onContextMenu={onRowContextMenu ? (e) => onRowContextMenu(row, e) : undefined}
-                    onDoubleClick={onRowDoubleClick ? (e) => onRowDoubleClick(row, e) : undefined}
+                    {...(onRowDoubleClick && openOnDoubleClick((e) => onRowDoubleClick(row, e)))}
                     data-context-menu={onRowContextMenu ? 'true' : undefined}
                   >
-                    {visibleColumns.map((col) => (
-                      <td key={col.key} className={`px-4 py-3 ${col.className ?? ''}`}>
-                        {col.render
-                          ? col.render(row)
-                          : String((row as Record<string, unknown>)[col.key] ?? '-')}
+                    {visibleColumns.map((col, index) => (
+                      <td
+                        key={col.key}
+                        className={`px-4 py-3 ${index > 0 && col.tuck ? TUCK_CLASS[col.tuck] : ''} ${col.className ?? ''}`}
+                      >
+                        {cellContent(col, row)}
+                        {index === 0
+                          ? (['medium', 'wide'] as const).map((size) => {
+                              const tucked = visibleColumns.filter((item, at) => at > 0 && item.tuck === size);
+                              return tucked.length > 0 ? (
+                                <TuckedCells
+                                  key={size}
+                                  wide={size === 'wide'}
+                                  items={tucked.map((item) => ({ label: item.header, value: cellContent(item, row) }))}
+                                />
+                              ) : null;
+                            })
+                          : null}
                       </td>
                     ))}
+                    {rowActions ? <RowActionsCell actions={rowActions(row)} /> : null}
                   </tr>
                 );
               })
             )}
           </tbody>
         </table>
-      </div>
+      </ListTable>
 
       {serverPagination ? (
         <DirectoryListPagination

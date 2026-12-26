@@ -1,4 +1,4 @@
-import { balanceSide, balanceText, ledgerColumnLabels, ledgerColumnTotals } from '@/lib/accounting/ledgerColumns';
+import { balanceSide, balanceText, ledgerColumnLabels, ledgerColumnTotals, runningBalances } from '@/lib/accounting/ledgerColumns';
 
 describe('ledger columns', () => {
   it('names the columns by the kind of account', () => {
@@ -9,6 +9,12 @@ describe('ledger columns', () => {
   it('totals each side and keeps net as debit less credit', () => {
     expect(ledgerColumnTotals([{ debitFils: 420000, creditFils: 0 }, { debitFils: 0, creditFils: 1260000 }]))
       .toEqual({ debitFils: 420000, creditFils: 1260000, netFils: -840000 });
+  });
+
+  it('carries the balance on from before the first row', () => {
+    const rows = [{ debitFils: 500, creditFils: 0 }, { debitFils: 0, creditFils: 2000 }, { debitFils: 500, creditFils: 0 }];
+    expect(runningBalances(1000, rows)).toEqual([1500, -500, 0]);
+    expect(runningBalances(1000, [])).toEqual([]);
   });
 
   it('shows a balance without a sign', () => {

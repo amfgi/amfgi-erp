@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
 
 import { useSingleFlight } from '@/hooks/useSingleFlight';
@@ -18,7 +19,6 @@ import {
   sortEmployeeExportRecords,
   type EmployeeExportSortKey,
 } from '@/lib/import-export/employeeExportConfig';
-import { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
 import { useEmployeeMetaOptions } from '@/components/hr/useEmployeeMetaOptions';
 import {
   directoryFilterArrayToValue,
@@ -200,8 +200,8 @@ export default function EmployeeExportModal({
   const [includeInstructions, setIncludeInstructions] = useState(true);
   const wasOpenRef = useRef(false);
   const selectedCompanyId = directoryFilters.companyId?.trim() ?? '';
-  const { options: companyOptions } = useHrAccessibleCompanies();
-  const selectedCompanyName = companyOptions.find((company) => company.id === selectedCompanyId)?.label ?? '';
+  const { data: session } = useSession();
+  const selectedCompanyName = selectedCompanyId ? (session?.user?.activeCompanyName ?? '') : '';
 
   const workforceRoleOptions = useMemo(() => {
     const known = WORKFORCE_EMPLOYEE_TYPE_OPTIONS.map((option) => ({

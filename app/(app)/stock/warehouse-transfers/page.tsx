@@ -6,9 +6,7 @@ import { useDeferredValue, useEffect, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { Download, Eye } from 'lucide-react';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
-import { IconButton } from '@/components/stock/LpoRowActions';
 import { useWarehouseTransferPdf } from '@/components/stock/useWarehouseTransferPdf';
-import { TooltipProvider } from '@/components/ui/shadcn/tooltip';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
@@ -155,21 +153,6 @@ export default function WarehouseTransfersPage() {
         </div>
       ),
     },
-    {
-      key: 'actions',
-      header: 'Actions',
-      className: 'sticky right-0 bg-white dark:bg-slate-900',
-      render: (row) => (
-        <div className="flex">
-          <IconButton label="View" onClick={() => router.push(`/stock/warehouse-transfers/${row.id}`)}>
-            <Eye className="size-4" />
-          </IconButton>
-          <IconButton label="Download PDF" disabled={downloadingId !== null} onClick={() => void downloadPdf(row.id)}>
-            <Download className={cn('size-4', downloadingId === row.id && 'animate-pulse')} />
-          </IconButton>
-        </div>
-      ),
-    },
   ];
 
   if (status !== 'loading' && !canView) {
@@ -271,26 +254,34 @@ export default function WarehouseTransfersPage() {
           </Button>
         ) : null}
 
-        <TooltipProvider delayDuration={300}>
-          <DataTable
-            columns={columns}
-            data={transfers}
-            loading={transfersAwaiting}
-            onRowClick={(row) => router.push(`/stock/warehouse-transfers/${row.id}`)}
-            emptyText="No warehouse transfers found."
-            serverPagination={{
-              page,
-              pageSize,
-              total: totalTransfers,
-              pageSizeOptions: WAREHOUSE_TRANSFER_PAGE_SIZE_OPTIONS,
-              onPageChange: setPage,
-              onPageSizeChange: (size) => {
-                setPageSize(size);
-                setPage(1);
-              },
-            }}
-          />
-        </TooltipProvider>
+        <DataTable
+          columns={columns}
+          data={transfers}
+          loading={transfersAwaiting}
+          onRowDoubleClick={(row) => router.push(`/stock/warehouse-transfers/${row.id}`)}
+          rowActions={(row) => [
+            { label: 'View', icon: Eye, href: `/stock/warehouse-transfers/${row.id}` },
+            {
+              label: 'Download PDF',
+              icon: Download,
+              disabled: downloadingId !== null,
+              busy: downloadingId === row.id,
+              onClick: () => void downloadPdf(row.id),
+            },
+          ]}
+          emptyText="No warehouse transfers found."
+          serverPagination={{
+            page,
+            pageSize,
+            total: totalTransfers,
+            pageSizeOptions: WAREHOUSE_TRANSFER_PAGE_SIZE_OPTIONS,
+            onPageChange: setPage,
+            onPageSizeChange: (size) => {
+              setPageSize(size);
+              setPage(1);
+            },
+          }}
+        />
         {pdfHost}
       </section>
     </div>

@@ -9,6 +9,7 @@ import { hasPerm, requirePerm } from '@/lib/hr/requireCompanySession';
 import {
   companyIdWhere,
   isCompanyAccessible,
+  resolveHrCompanyScope,
   resolveHrWriteCompanyId,
 } from '@/lib/hr/hrCompanyScope';
 
@@ -18,7 +19,7 @@ export { hasPerm, requirePerm, companyIdWhere, isCompanyAccessible, resolveHrWri
 export type HrSessionOk = {
   ok: true;
   session: AppSession;
-  /** Companies where the user has the required permission (optionally narrowed by filter). */
+  /** Companies where the user has the required permission (only the active one, when set). */
   companyIds: string[];
   /**
    * Single company when `requireCompanyId` was true or a valid filter was applied.
@@ -35,7 +36,7 @@ export type HrSessionErr = {
 export type RequireHrSessionOptions = {
   /** Permission that scopes which companies are visible/writable. */
   permission: Permission;
-  /** Optional company filter from query/body; must be in the accessible set. */
+  /** Company sent in the query/body; must match the active company when one is set. */
   companyId?: string | null;
   /** When true, a single accessible companyId is required (creates, schedule-by-date). */
   requireCompanyId?: boolean;
@@ -91,9 +92,38 @@ export async function getHrAccessibleCompanyIds(
   return result;
 }
 
+/** The companies in scope for a user, or the error to send back. The sidebar company decides (see `resolveHrCompanyScope`). */
+export function hrCompanyScopeOrError(
+  user: AppSessionUser,
+  accessibleCompanyIds: string[],
+  requestedCompanyId?: string | null,
+  requireCompanyId?: boolean
+): { ok: true; companyIds: string[]; companyId: string | null } | HrSessionErr {
+  const scope = resolveHrCompanyScope({
+    accessibleCompanyIds,
+    activeCompanyId: user.activeCompanyId,
+    requestedCompanyId,
+    requireCompanyId,
+  });
+  if (!scope.ok) {
+    if (scope.reason === 'company_mismatch') {
+      return {
+        ok: false,
+        response: errorResponse('The company in the sidebar has changed. Refresh this page.', 409),
+      };
+    }
+    if (scope.reason === 'company_required') {
+      return { ok: false, response: errorResponse('companyId is required', 400) };
+    }
+    return { ok: false, response: errorResponse('Forbidden', 403) };
+  }
+  return scope;
+}
+
 /**
- * Auth + HR company scope that does **not** require `activeCompanyId`.
- * Data is limited to companies where the user has `permission`.
+ * Auth + HR company scope. Data is limited to the company chosen in the sidebar
+ * (`activeCompanyId`), and the user must have `permission` there. Without an
+ * active company (super-admin "All companies"), every accessible company is in scope.
  */
 export async function requireHrSession(
   options: RequireHrSessionOptions
@@ -103,35 +133,13 @@ export async function requireHrSession(
     return { ok: false, response: errorResponse('Unauthorized', 401) };
   }
 
-  const accessible = await getHrAccessibleCompanyIds(session.user, options.permission);
-  if (accessible.length === 0) {
-    return { ok: false, response: errorResponse('Forbidden', 403) };
-  }
+  const scope = hrCompanyScopeOrError(
+    session.user,
+    await getHrAccessibleCompanyIds(session.user, options.permission),
+    options.companyId,
+    options.requireCompanyId
+  );
+  if (!scope.ok) return scope;
 
-  const filter = options.companyId?.trim() || null;
-  if (filter) {
-    if (!accessible.includes(filter)) {
-      return { ok: false, response: errorResponse('Forbidden', 403) };
-    }
-    return {
-      ok: true,
-      session,
-      companyIds: [filter],
-      companyId: filter,
-    };
-  }
-
-  if (options.requireCompanyId) {
-    return {
-      ok: false,
-      response: errorResponse('companyId is required', 400),
-    };
-  }
-
-  return {
-    ok: true,
-    session,
-    companyIds: accessible,
-    companyId: accessible.length === 1 ? accessible[0] : null,
-  };
+  return { ok: true, session, companyIds: scope.companyIds, companyId: scope.companyId };
 }

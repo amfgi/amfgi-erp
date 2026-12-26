@@ -57,7 +57,8 @@ function sheetOf(order: LocalPurchaseOrderDetail) {
  * The A4 sheet editor for a local purchase order, in the same style as the proforma sheet.
  * Nothing is saved until the user presses Save (or Ctrl+S). Each item row stays
  * linked to a material and warehouse, so receiving goods against the LPO works as before.
- * Once goods are received against it, the LPO is locked and the sheet is read only.
+ * Once some goods are received, the supplier and LPO number stay as they are. Once all are received,
+ * the LPO is locked and the sheet is read only.
  */
 export default function LpoForm() {
   const searchParams = useSearchParams();
@@ -92,6 +93,7 @@ export default function LpoForm() {
 
   const company = existing?.company ?? nextNumber?.company ?? null;
   const editable = canPost && (!existing || existing.editable);
+  const hasReceipt = Boolean(existing?.hasReceipt);
   const warehouses = useMemo(() => warehouseRows.map((warehouse) => ({ id: warehouse.id, name: warehouse.name })), [warehouseRows]);
 
   // An LPO opens once; later refetches only change whether it can still be edited.
@@ -247,7 +249,7 @@ export default function LpoForm() {
 
   const received = Boolean(existing && !existing.editable);
   const statusText = received
-    ? 'Goods have been received against this LPO, so it is locked.'
+    ? 'All goods have been received against this LPO, so it is locked.'
     : !canPost
       ? 'Read only'
       : saving
@@ -256,7 +258,9 @@ export default function LpoForm() {
           ? `Not saved: ${saveError}`
           : dirty
             ? id ? 'Unsaved changes. Press Save (Ctrl+S).' : 'Not saved yet. Press Save (Ctrl+S) when it is ready.'
-            : 'Saved';
+            : hasReceipt
+              ? 'Part received. The supplier and LPO number cannot change, and a quantity cannot go below what was received.'
+              : 'Saved';
   const badge = existing?.status === 'processed' ? 'Received' : existing?.partReceived ? 'Part received' : id ? 'Unprocessed' : 'Draft';
 
   return (
@@ -290,7 +294,7 @@ export default function LpoForm() {
       <div className="grid gap-4 rounded-lg border border-border bg-background p-3 md:grid-cols-[2fr_1fr_1fr]">
         <div>
           <span className={LABEL}>Supplier</span>
-          {editable ? (
+          {editable && !hasReceipt ? (
             <ScheduleSearchSelect<SupplierSelectItem>
               value={supplierId}
               knownItem={supplierKnownItem}
@@ -328,7 +332,7 @@ export default function LpoForm() {
         </label>
         <label className={LABEL}>
           LPO number
-          <input value={lpoNumber} disabled={!editable} onChange={(event) => setLpoNumber(event.target.value)} className={FIELD} />
+          <input value={lpoNumber} disabled={!editable || hasReceipt} onChange={(event) => setLpoNumber(event.target.value)} className={FIELD} />
         </label>
       </div>
 

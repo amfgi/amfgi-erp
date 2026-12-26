@@ -321,7 +321,7 @@ export default function CustomerJobFormPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [session?.user?.activeCompanyId]);
 
   const updateField = (name: keyof JobFormState, value: string) => {
     setFormDraft((current) => ({ ...(current ?? baseForm), [name]: value }));

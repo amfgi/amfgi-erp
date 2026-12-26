@@ -6,6 +6,7 @@ import { P } from '@/lib/permissions';
 import {
   companyIdWhere,
   getHrAccessibleCompanyIds,
+  hrCompanyScopeOrError,
   hasPerm,
   requireHrSession,
   resolveHrWriteCompanyId,
@@ -35,16 +36,11 @@ async function metaOptionListCompanyIds(filter: string | null) {
     getHrAccessibleCompanyIds(session.user, P.HR_EMPLOYEE_VIEW),
     getHrAccessibleCompanyIds(session.user, P.HR_EMPLOYEE_EDIT),
   ]);
-  let companyIds = [...new Set([...viewIds, ...editIds])];
-  if (companyIds.length === 0) return { ok: false as const, response: errorResponse('Forbidden', 403) };
+  const accessible = [...new Set([...viewIds, ...editIds])];
+  const scope = hrCompanyScopeOrError(session.user, accessible, filter);
+  if (!scope.ok) return scope;
 
-  const trimmed = filter?.trim() || null;
-  if (trimmed) {
-    if (!companyIds.includes(trimmed)) return { ok: false as const, response: errorResponse('Forbidden', 403) };
-    companyIds = [trimmed];
-  }
-
-  return { ok: true as const, session, companyIds };
+  return { ok: true as const, session, companyIds: scope.companyIds };
 }
 
 export async function GET(req: Request) {

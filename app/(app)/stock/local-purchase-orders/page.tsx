@@ -11,7 +11,7 @@ import LpoViewModal from '@/components/stock/LpoViewModal';
 import { Badge } from '@/components/ui/Badge';
 import { Input } from '@/components/ui/shadcn/input';
 import { Select } from '@/components/ui/shadcn/select';
-import { TooltipProvider } from '@/components/ui/shadcn/tooltip';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
 import { downloadQuotationPdf } from '@/lib/sales/downloadQuotationPdf';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import {
@@ -53,6 +53,21 @@ function sortOrders(rows: LocalPurchaseOrderDetail[], sort: LpoSort) {
     if (byDate !== 0) return byDate * direction;
     return a.lpoNumber.localeCompare(b.lpoNumber, undefined, { numeric: true }) * direction;
   });
+}
+
+function formatTotal(total: number) {
+  return total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+/** Date and item count on one small line, where they have no columns of their own. */
+function dateAndItems(order: LocalPurchaseOrderDetail) {
+  return `${order.orderDate.slice(0, 10)} · ${order.lineCount} ${order.lineCount === 1 ? 'item' : 'items'}`;
+}
+
+function LpoStatusBadge({ order }: { order: LocalPurchaseOrderDetail }) {
+  return order.status === 'processed'
+    ? <Badge label="Processed" variant="green" />
+    : <Badge label="Unprocessed" variant="yellow" />;
 }
 
 export default function LocalPurchaseOrdersPage() {
@@ -133,80 +148,111 @@ export default function LocalPurchaseOrdersPage() {
   };
 
   return (
-    <TooltipProvider delayDuration={300}>
-      <div className="flex w-full min-w-0 flex-col gap-5">
-        <header className="flex items-start justify-between gap-4 border-b border-border pb-4">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight">Local purchase orders</h1>
-            <p className="mt-1 text-sm text-muted-foreground">Orders sent to suppliers. An LPO turns Processed once its goods receipt covers every line; a short delivery stays Unprocessed until the rest arrives.</p>
-          </div>
-          <Link href="/stock/local-purchase-orders/form" className="inline-flex h-8 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground">
-            New LPO
-          </Link>
-        </header>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <div className="min-w-0 flex-1 sm:max-w-md">
-            <label htmlFor="lpo-search" className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Search LPOs
-            </label>
-            <Input
-              id="lpo-search"
-              className="mt-1.5"
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="LPO number or supplier…"
-            />
-          </div>
-          <div className="sm:w-44">
-            <label htmlFor="lpo-status" className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Status
-            </label>
-            <Select
-              id="lpo-status"
-              className="mt-1.5"
-              value={statusFilter}
-              onChange={(event) => setStatusFilter(readStatus(event.target.value))}
-            >
-              {STATUS_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </Select>
-          </div>
-          <div className="sm:w-44">
-            <label htmlFor="lpo-sort" className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Sort by
-            </label>
-            <Select
-              id="lpo-sort"
-              className="mt-1.5"
-              value={sort}
-              onChange={(event) => setSort(readSort(event.target.value))}
-            >
-              {SORT_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </Select>
-          </div>
+    <div className="flex w-full min-w-0 flex-col gap-5">
+      <header className="flex items-start justify-between gap-4 border-b border-border pb-4">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight">Local purchase orders</h1>
+          <p className="mt-1 text-sm text-muted-foreground">Orders sent to suppliers. An LPO turns Processed once its goods receipt covers every line; a short delivery stays Unprocessed until the rest arrives.</p>
         </div>
-        {ordersAwaiting ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
-        {error ? <p className="text-sm text-destructive">{(error as { data?: { error?: string } }).data?.error ?? 'Could not load local purchase orders.'}</p> : null}
-        {!ordersAwaiting && !error && orders.length === 0 ? <p className="text-sm text-muted-foreground">{emptyText}</p> : null}
-        {orders.length > 0 ? (
-          <div className="overflow-x-auto rounded-lg border border-border">
-            <table className="w-full min-w-[720px] text-sm">
+        <Link href="/stock/local-purchase-orders/form" className="inline-flex h-8 shrink-0 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground">
+          New LPO
+        </Link>
+      </header>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+        <div className="min-w-0 flex-1 sm:max-w-md">
+          <label htmlFor="lpo-search" className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            Search LPOs
+          </label>
+          <Input
+            id="lpo-search"
+            className="mt-1.5"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="LPO number or supplier…"
+          />
+        </div>
+        <div className="sm:w-44">
+          <label htmlFor="lpo-status" className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            Status
+          </label>
+          <Select
+            id="lpo-status"
+            className="mt-1.5"
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(readStatus(event.target.value))}
+          >
+            {STATUS_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
+        </div>
+        <div className="sm:w-44">
+          <label htmlFor="lpo-sort" className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            Sort by
+          </label>
+          <Select
+            id="lpo-sort"
+            className="mt-1.5"
+            value={sort}
+            onChange={(event) => setSort(readSort(event.target.value))}
+          >
+            {SORT_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
+        </div>
+      </div>
+      {ordersAwaiting ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
+      {error ? <p className="text-sm text-destructive">{(error as { data?: { error?: string } }).data?.error ?? 'Could not load local purchase orders.'}</p> : null}
+      {!ordersAwaiting && !error && orders.length === 0 ? <p className="text-sm text-muted-foreground">{emptyText}</p> : null}
+      {orders.length > 0 ? (
+        // The layout follows the width of the list, not the screen, so an open sidebar counts too:
+        // cards when narrow, date and items under the supplier from 32rem, every column from 48rem.
+        <div className="@container">
+          <ul className="flex flex-col gap-2.5 @lg:hidden">
+            {orders.map((order) => (
+              <li
+                key={order.id}
+                className="cursor-pointer rounded-lg border border-border bg-popover pb-1 pl-3.5 pr-1.5 pt-3 text-sm"
+                {...openOnDoubleClick(() => setViewOrderId(order.id))}
+              >
+                <div className="flex items-start justify-between gap-3 pr-2">
+                  <span className="min-w-0 break-words font-semibold">{order.lpoNumber}</span>
+                  <span className="shrink-0"><LpoStatusBadge order={order} /></span>
+                </div>
+                <div className="mt-1 flex items-start justify-between gap-3 pr-2">
+                  <span className="min-w-0 break-words">{order.supplierName}</span>
+                  <span className="shrink-0 font-semibold tabular-nums">{formatTotal(order.total)}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 text-xs text-muted-foreground">
+                    {dateAndItems(order)}
+                    {order.partReceived ? <span className="text-amber-700"> · Part received</span> : null}
+                  </span>
+                  <LpoRowActions
+                    order={order}
+                    onView={() => setViewOrderId(order.id)}
+                    onDownload={(id) => void download(id)}
+                  />
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className="hidden overflow-x-auto rounded-lg border border-border bg-popover @lg:block">
+            <table className="w-full text-sm">
               <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
                 <tr>
                   <th className="px-3 py-2">LPO</th>
-                  <th className="px-3 py-2">Date</th>
+                  <th className="hidden px-3 py-2 @3xl:table-cell">Date</th>
                   <th className="px-3 py-2">Supplier</th>
-                  <th className="px-3 py-2 text-right">Items</th>
+                  <th className="hidden px-3 py-2 text-right @3xl:table-cell">Items</th>
                   <th className="px-3 py-2 text-right">Total</th>
                   <th className="px-3 py-2">Status</th>
-                  <th className="px-3 py-2" />
+                  <RowActionsHead />
                 </tr>
               </thead>
               <tbody>
@@ -214,37 +260,39 @@ export default function LocalPurchaseOrdersPage() {
                   <tr
                     key={order.id}
                     className="cursor-pointer border-t border-border hover:bg-muted/40"
-                    onClick={() => setViewOrderId(order.id)}
+                    {...openOnDoubleClick(() => setViewOrderId(order.id))}
                   >
                     <td className="px-3 py-2 font-medium">
-                      {order.lpoNumber}
-                      {order.partReceived ? <span className="ml-2 text-xs font-normal text-amber-700">Part received</span> : null}
+                      <span className="whitespace-nowrap">{order.lpoNumber}</span>{' '}
+                      {order.partReceived ? <span className="ml-1 hidden whitespace-nowrap text-xs font-normal text-amber-700 @3xl:inline">Part received</span> : null}
                     </td>
-                    <td className="px-3 py-2">{order.orderDate.slice(0, 10)}</td>
-                    <td className="px-3 py-2">{order.supplierName}</td>
-                    <td className="px-3 py-2 text-right">{order.lineCount}</td>
-                    <td className="px-3 py-2 text-right">{order.total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                    <td className="hidden whitespace-nowrap px-3 py-2 @3xl:table-cell">{order.orderDate.slice(0, 10)}</td>
                     <td className="px-3 py-2">
-                      {order.status === 'processed'
-                        ? <Badge label="Processed" variant="green" />
-                        : <Badge label="Unprocessed" variant="yellow" />}
+                      {order.supplierName}
+                      <span className="mt-0.5 block text-xs text-muted-foreground @3xl:hidden">{dateAndItems(order)}</span>
                     </td>
-                    <td
-                      className="px-3 py-2"
-                      onClick={(event) => event.stopPropagation()}
-                      onDoubleClick={(event) => event.stopPropagation()}
-                    >
-                      <LpoRowActions order={order} onDownload={(id) => void download(id)} />
+                    <td className="hidden px-3 py-2 text-right @3xl:table-cell">{order.lineCount}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right">{formatTotal(order.total)}</td>
+                    <td className="px-3 py-2">
+                      <LpoStatusBadge order={order} />
+                      {order.partReceived ? <span className="mt-0.5 block pl-2.5 text-xs text-amber-700 @3xl:hidden">Part received</span> : null}
                     </td>
+                    <RowActionsCell>
+                      <LpoRowActions
+                        order={order}
+                        onView={() => setViewOrderId(order.id)}
+                        onDownload={(id) => void download(id)}
+                      />
+                    </RowActionsCell>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        ) : null}
-        <LpoViewModal orderId={viewOrderId} onClose={closeView} />
-        <LpoPdfHost order={printOrder} rootId="lpo-print-root" />
-      </div>
-    </TooltipProvider>
+        </div>
+      ) : null}
+      <LpoViewModal orderId={viewOrderId} onClose={closeView} />
+      <LpoPdfHost order={printOrder} rootId="lpo-print-root" />
+    </div>
   );
 }

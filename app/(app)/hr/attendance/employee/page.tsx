@@ -13,7 +13,6 @@ import AttendanceEntryGrid, {
   type AttendanceGridDraftRow,
   type AttendanceGridEmployee,
 } from '@/components/hr/AttendanceEntryGrid';
-import { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
 import HrPageChrome from '@/components/hr/HrPageChrome';
 import {
   defaultUnpaidLeaveTypeId,
@@ -43,7 +42,6 @@ import {
   type SaveValidationIssues,
 } from '@/lib/hr/attendanceSheetModel';
 import { daysInMonth } from '@/lib/hr/payroll/calendar';
-import { resolveDefaultHrCompanyId } from '@/lib/hr/hrCompanyPreference';
 import {
   fetchJobById,
   jobToSearchItem,
@@ -128,9 +126,7 @@ export default function HrEmployeeAttendancePage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { data: session } = useSession();
-  const { options: companyOptions } = useHrAccessibleCompanies();
-  const linkedCompanyId = searchParams.get('companyId')?.trim() ?? '';
-  const [companyId, setCompanyId] = useState(linkedCompanyId);
+  const companyId = session?.user?.activeCompanyId ?? '';
   const [employeeDirectory, setEmployeeDirectory] = useState<EmployeeListRow[]>([]);
   const [employeeId, setEmployeeId] = useState(searchParams.get('employeeId') ?? '');
   const [month, setMonth] = useState(searchParams.get('month')?.slice(0, 7) || currentMonth());
@@ -163,24 +159,7 @@ export default function HrEmployeeAttendancePage() {
   const canEdit = isSA || perms.includes('hr.attendance.edit');
 
   useEffect(() => {
-    if (linkedCompanyId) setCompanyId(linkedCompanyId);
-  }, [linkedCompanyId]);
-
-  useEffect(() => {
-    if (companyOptions.length === 0) return;
-    setCompanyId((current) => {
-      if (current && companyOptions.some((option) => option.id === current)) return current;
-      return resolveDefaultHrCompanyId(
-        companyOptions.map((option) => option.id),
-        session?.user?.activeCompanyId,
-      );
-    });
-  }, [companyOptions, session?.user?.activeCompanyId]);
-
-  useEffect(() => {
-    if (companyOptions.length > 0 && !companyId) return;
     const params = new URLSearchParams();
-    if (companyId.trim()) params.set('companyId', companyId.trim());
     if (employeeId.trim()) params.set('employeeId', employeeId.trim());
     if (month.trim()) params.set('month', month.trim());
     const next = params.toString();
@@ -190,7 +169,7 @@ export default function HrEmployeeAttendancePage() {
     if (next !== current) {
       router.replace(href, { scroll: false });
     }
-  }, [companyId, companyOptions.length, employeeId, month, router, searchParams]);
+  }, [employeeId, month, router, searchParams]);
 
   const deferredSearch = useDeferredValue(search.trim().toLowerCase());
   const dateBounds = useMemo(() => monthDateBounds(month), [month]);
@@ -333,7 +312,7 @@ export default function HrEmployeeAttendancePage() {
       return;
     }
     if (!companyId) {
-      toast.error('Select a company');
+      toast.error('Choose a company in the sidebar');
       return;
     }
     setLoading(true);

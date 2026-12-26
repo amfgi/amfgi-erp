@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useSession } from 'next-auth/react';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { Pencil, Trash2 } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import DataTable from '@/components/ui/DataTable';
@@ -167,6 +168,11 @@ function StockMasterDataContent() {
     return fallback;
   };
 
+  const editUnit = useCallback((unit: Unit) => {
+    setUnitForm({ name: unit.name });
+    setUnitModal({ open: true, item: unit });
+  }, []);
+
   const handleUnitContextMenu = useCallback(
     (unit: Unit, e: React.MouseEvent) => {
       e.preventDefault();
@@ -185,10 +191,7 @@ function StockMasterDataContent() {
               />
             </svg>
           ),
-          action: () => {
-            setUnitForm({ name: unit.name });
-            setUnitModal({ open: true, item: unit });
-          },
+          action: () => editUnit(unit),
         },
         { divider: true },
         {
@@ -210,7 +213,7 @@ function StockMasterDataContent() {
 
       openContextMenu(e.clientX, e.clientY, options);
     },
-    [openContextMenu]
+    [editUnit, openContextMenu]
   );
 
   const handleUnitSave = async () => {
@@ -254,6 +257,11 @@ function StockMasterDataContent() {
     }
   };
 
+  const editCategory = useCallback((category: Category) => {
+    setCategoryForm({ name: category.name });
+    setCategoryModal({ open: true, item: category });
+  }, []);
+
   const handleCategoryContextMenu = useCallback(
     (category: Category, e: React.MouseEvent) => {
       e.preventDefault();
@@ -272,10 +280,7 @@ function StockMasterDataContent() {
               />
             </svg>
           ),
-          action: () => {
-            setCategoryForm({ name: category.name });
-            setCategoryModal({ open: true, item: category });
-          },
+          action: () => editCategory(category),
         },
         { divider: true },
         {
@@ -297,7 +302,7 @@ function StockMasterDataContent() {
 
       openContextMenu(e.clientX, e.clientY, options);
     },
-    [openContextMenu]
+    [editCategory, openContextMenu]
   );
 
   const handleCategorySave = async () => {
@@ -341,6 +346,11 @@ function StockMasterDataContent() {
     }
   };
 
+  const editWarehouse = useCallback((warehouse: Warehouse) => {
+    setWarehouseForm({ name: warehouse.name, location: warehouse.location || '' });
+    setWarehouseModal({ open: true, item: warehouse });
+  }, []);
+
   const handleWarehouseContextMenu = useCallback(
     (warehouse: Warehouse, e: React.MouseEvent) => {
       e.preventDefault();
@@ -359,10 +369,7 @@ function StockMasterDataContent() {
               />
             </svg>
           ),
-          action: () => {
-            setWarehouseForm({ name: warehouse.name, location: warehouse.location || '' });
-            setWarehouseModal({ open: true, item: warehouse });
-          },
+          action: () => editWarehouse(warehouse),
         },
         { divider: true },
         {
@@ -384,7 +391,7 @@ function StockMasterDataContent() {
 
       openContextMenu(e.clientX, e.clientY, options);
     },
-    [openContextMenu]
+    [editWarehouse, openContextMenu]
   );
 
   const handleWarehouseSave = async () => {
@@ -545,7 +552,7 @@ function StockMasterDataContent() {
               <div className="overflow-x-auto rounded-lg border border-border">
                 <table className="w-full">
                   <tbody>
-                    <TableSkeleton rows={5} columns={unitColumns.length} />
+                    <TableSkeleton rows={5} columns={unitColumns.length + 1} />
                   </tbody>
                 </table>
               </div>
@@ -557,6 +564,16 @@ function StockMasterDataContent() {
                 emptyText="No units found. Create one to get started."
                 searchKeys={['name']}
                 onRowContextMenu={handleUnitContextMenu}
+                onRowDoubleClick={editUnit}
+                rowActions={(unit) => [
+                  { label: 'Edit', icon: Pencil, onClick: () => editUnit(unit) },
+                  {
+                    label: 'Delete',
+                    icon: Trash2,
+                    tone: 'danger',
+                    onClick: () => setUnitDeleteModal({ open: true, item: unit, linkedCount: 0 }),
+                  },
+                ]}
               />
             )}
           </div>
@@ -581,7 +598,7 @@ function StockMasterDataContent() {
               <div className="overflow-x-auto rounded-lg border border-border">
                 <table className="w-full">
                   <tbody>
-                    <TableSkeleton rows={5} columns={categoryColumns.length} />
+                    <TableSkeleton rows={5} columns={categoryColumns.length + 1} />
                   </tbody>
                 </table>
               </div>
@@ -593,6 +610,16 @@ function StockMasterDataContent() {
                 emptyText="No categories found. Create one to get started."
                 searchKeys={['name']}
                 onRowContextMenu={handleCategoryContextMenu}
+                onRowDoubleClick={editCategory}
+                rowActions={(category) => [
+                  { label: 'Edit', icon: Pencil, onClick: () => editCategory(category) },
+                  {
+                    label: 'Delete',
+                    icon: Trash2,
+                    tone: 'danger',
+                    onClick: () => setCategoryDeleteModal({ open: true, item: category, linkedCount: 0 }),
+                  },
+                ]}
               />
             )}
           </div>
@@ -620,7 +647,7 @@ function StockMasterDataContent() {
               <div className="overflow-x-auto rounded-lg border border-border">
                 <table className="w-full">
                   <tbody>
-                    <TableSkeleton rows={5} columns={warehouseColumns.length} />
+                    <TableSkeleton rows={5} columns={warehouseColumns.length + 1} />
                   </tbody>
                 </table>
               </div>
@@ -632,6 +659,16 @@ function StockMasterDataContent() {
                 emptyText="No warehouses found. Create one to get started."
                 searchKeys={['name', 'location']}
                 onRowContextMenu={handleWarehouseContextMenu}
+                onRowDoubleClick={editWarehouse}
+                rowActions={(warehouse) => [
+                  { label: 'Edit', icon: Pencil, onClick: () => editWarehouse(warehouse) },
+                  {
+                    label: 'Delete',
+                    icon: Trash2,
+                    tone: 'danger',
+                    onClick: () => setWarehouseDeleteModal({ open: true, item: warehouse, linkedCount: 0 }),
+                  },
+                ]}
               />
             )}
           </div>

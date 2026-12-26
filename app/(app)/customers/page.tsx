@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useDeferredValue, useEffect, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { Eye } from 'lucide-react';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
 import { formatCurrency, formatDate as formatCalendarDate } from '@/lib/utils/formatters';
@@ -15,8 +16,10 @@ import { Input } from '@/components/ui/shadcn/input';
 import { Select } from '@/components/ui/shadcn/select';
 import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
 import { TableSkeleton } from '@/components/ui/skeleton/TableSkeleton';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
 import CustomerDeleteModal from '@/components/customers/CustomerDeleteModal';
 import CustomerImportModal from '@/components/customers/CustomerImportModal';
+import { ListTable, TuckedCells } from '@/components/ui/ListTable';
 import { rememberCustomersDirectoryUrl } from '@/lib/customers/customersDirectoryUrl';
 import { useSingleFlight } from '@/hooks/useSingleFlight';
 import { cn } from '@/lib/utils';
@@ -63,6 +66,9 @@ function formatDate(value?: string | Date | null) {
 function compactNumber(value: number) {
   return new Intl.NumberFormat('en', { maximumFractionDigits: 0 }).format(value);
 }
+
+/** Shown under the customer's name when the list has no room for them. */
+const TUCKED_HEADERS = ['Source', 'Compliance', 'Address'];
 
 export default function CustomersPage() {
   const router = useRouter();
@@ -338,8 +344,8 @@ export default function CustomersPage() {
           <AlertDescription>Failed to load customers. Please try again.</AlertDescription>
         </Alert>
       ) : customersAwaiting ? (
-        <section className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
-          <div className="overflow-x-auto">
+        <section className="overflow-clip rounded-lg border border-border bg-card shadow-sm">
+          <ListTable>
             <table className="min-w-full text-left text-sm">
               <thead className="bg-muted/50">
                 <tr>
@@ -351,13 +357,14 @@ export default function CustomersPage() {
                       {header}
                     </th>
                   ))}
+                  <RowActionsHead />
                 </tr>
               </thead>
               <tbody>
-                <TableSkeleton rows={6} columns={tableHeaders.length} />
+                <TableSkeleton rows={6} columns={tableHeaders.length + 1} />
               </tbody>
             </table>
-          </div>
+          </ListTable>
         </section>
       ) : totalCustomers === 0 ? (
         <section className="rounded-lg border border-border bg-card p-10 text-center shadow-sm">
@@ -381,19 +388,20 @@ export default function CustomersPage() {
           ) : null}
         </section>
       ) : (
-        <section className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
-          <div className="overflow-x-auto">
+        <section className="overflow-clip rounded-lg border border-border bg-card shadow-sm">
+          <ListTable>
             <table className="min-w-full text-left text-sm">
               <thead className="bg-muted/50">
                 <tr>
                   {tableHeaders.map((header) => (
                     <th
                       key={header}
-                      className={cn('px-4 py-3 text-[11px] font-medium uppercase tracking-wide text-muted-foreground', header === 'Open receivable' && 'whitespace-nowrap text-right')}
+                      className={cn('px-4 py-3 text-[11px] font-medium uppercase tracking-wide text-muted-foreground', header === 'Open receivable' && 'whitespace-nowrap text-right', TUCKED_HEADERS.includes(header) && 'list-tuck-wide')}
                     >
                       {header}
                     </th>
                   ))}
+                  <RowActionsHead />
                 </tr>
               </thead>
               <tbody>
@@ -401,12 +409,42 @@ export default function CustomersPage() {
                   const jobCount = customer.jobStats?.totalJobs ?? 0;
                   const variationCount = customer.jobStats?.variations ?? 0;
                   const matchedJobs = customer.jobStats?.matchedJobs ?? 0;
+                  const sourceBadges = (
+                    <div className="flex flex-wrap gap-2">
+                      {customer.source === 'PARTY_API_SYNC' ? (
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            'text-[10px] uppercase tracking-wide',
+                            'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-200',
+                          )}
+                        >
+                          Synced
+                        </Badge>
+                      ) : (
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            'text-[10px] uppercase tracking-wide',
+                            'border-border bg-muted/40 text-muted-foreground',
+                          )}
+                        >
+                          Local
+                        </Badge>
+                      )}
+                      {!customer.isActive ? (
+                        <Badge variant="secondary" className="text-[10px] uppercase tracking-wide">
+                          Inactive
+                        </Badge>
+                      ) : null}
+                    </div>
+                  );
                   return (
                   <tr
                     key={customer.id}
                     className="cursor-pointer border-t border-border align-top transition-colors hover:bg-muted/40"
                     data-nav-href={`/customers/${customer.id}`}
-                    onDoubleClick={() => openCustomerDetails(customer.id)}
+                    {...openOnDoubleClick(() => openCustomerDetails(customer.id))}
                     onContextMenu={(event) => openCustomerContextMenu(customer, event)}
                   >
                     <td className="px-4 py-4">
@@ -415,38 +453,19 @@ export default function CustomersPage() {
                         <p className="text-xs text-muted-foreground">
                           {customer.email || customer.phone || 'No email or phone'}
                         </p>
+                        <TuckedCells
+                          wide
+                          items={[
+                            { label: 'Source', value: sourceBadges },
+                            { label: 'Trade license', value: customer.tradeLicenseNumber },
+                            { label: 'TRN', value: customer.trnNumber },
+                            { label: 'License expiry', value: customer.tradeLicenseExpiry && formatDate(customer.tradeLicenseExpiry) },
+                            { label: 'Address', value: customer.address },
+                          ].filter((item) => item.value)}
+                        />
                       </div>
                     </td>
-                    <td className="px-4 py-4">
-                      <div className="flex flex-wrap gap-2">
-                        {customer.source === 'PARTY_API_SYNC' ? (
-                          <Badge
-                            variant="outline"
-                            className={cn(
-                              'text-[10px] uppercase tracking-wide',
-                              'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-200',
-                            )}
-                          >
-                            Synced
-                          </Badge>
-                        ) : (
-                          <Badge
-                            variant="outline"
-                            className={cn(
-                              'text-[10px] uppercase tracking-wide',
-                              'border-border bg-muted/40 text-muted-foreground',
-                            )}
-                          >
-                            Local
-                          </Badge>
-                        )}
-                        {!customer.isActive ? (
-                          <Badge variant="secondary" className="text-[10px] uppercase tracking-wide">
-                            Inactive
-                          </Badge>
-                        ) : null}
-                      </div>
-                    </td>
+                    <td className="list-tuck-wide px-4 py-4">{sourceBadges}</td>
                     <td className="px-4 py-4">
                       <div className="space-y-1">
                         <p className="whitespace-nowrap text-sm text-foreground">
@@ -485,7 +504,7 @@ export default function CustomersPage() {
                         </p>
                       </div>
                     </td>
-                    <td className="px-4 py-4">
+                    <td className="list-tuck-wide px-4 py-4">
                       <div className="space-y-1">
                         <p className="text-sm text-foreground">{customer.tradeLicenseNumber || 'No trade license'}</p>
                         <p className="whitespace-nowrap text-xs text-muted-foreground">TRN: {customer.trnNumber || 'Not set'}</p>
@@ -494,15 +513,16 @@ export default function CustomersPage() {
                         </p>
                       </div>
                     </td>
-                    <td className="px-4 py-4">
+                    <td className="list-tuck-wide px-4 py-4">
                       <p className="min-w-40 max-w-xs text-sm text-foreground">{customer.address || 'No address'}</p>
                     </td>
+                    <RowActionsCell actions={[{ label: 'View', icon: Eye, href: `/customers/${customer.id}` }]} />
                   </tr>
                   );
                 })}
               </tbody>
             </table>
-          </div>
+          </ListTable>
           <DirectoryListPagination
             page={safePage}
             pageSize={pageSize}

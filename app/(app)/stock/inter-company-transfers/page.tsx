@@ -105,6 +105,7 @@ export default function InterCompanyTransfersPage() {
     {
       key: 'materialName',
       header: 'Material',
+      title: true,
       sortable: true,
       render: (transfer) => (
         <div className="min-w-[220px]">

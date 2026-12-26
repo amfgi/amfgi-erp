@@ -1,4 +1,5 @@
-import type { Material, MaterialUpdateInput } from '@/store/hooks';
+import { tradeUom, type NewPackingUnit } from '@/lib/materials/materialUnits';
+import type { Material, MaterialCreateInput, MaterialUpdateInput } from '@/store/hooks';
 
 export type MaterialFormState = {
   name: string;
@@ -13,6 +14,9 @@ export type MaterialFormState = {
   incomeAccountId: string;
   cogsAccountId: string;
   inventoryAccountId: string;
+  /** Units of the packing it is bought and sold in. Empty is the base unit. */
+  buyingUnitId: string;
+  sellingUnitId: string;
   reorderLevel: string;
   unitCost: string;
   salePrice: string;
@@ -42,6 +46,8 @@ export function materialFormState(material?: Material | null): MaterialFormState
     incomeAccountId: text(material?.incomeAccountId),
     cogsAccountId: text(material?.cogsAccountId),
     inventoryAccountId: text(material?.inventoryAccountId),
+    buyingUnitId: text(material && tradeUom(material, 'buying')?.unitId),
+    sellingUnitId: text(material && tradeUom(material, 'selling')?.unitId),
     reorderLevel: text(material?.reorderLevel),
     unitCost: text(material?.unitCost),
     salePrice: text(material?.salePrice),
@@ -109,6 +115,8 @@ export function materialFormPayload(form: MaterialFormState, calculatedUnitCost:
     allowNegativeConsumption: form.allowNegativeConsumption,
     externalItemName: textOrNull(form.externalItemName),
     ids: textOrNull(form.ids),
+    buyingUnitId: form.buyingUnitId || null,
+    sellingUnitId: form.sellingUnitId || null,
     reorderLevel: numberOrNull(form.reorderLevel),
     netWeight: numberOrNull(form.netWeight),
     grossWeight: numberOrNull(form.grossWeight),
@@ -125,11 +133,11 @@ export function materialFormPayload(form: MaterialFormState, calculatedUnitCost:
 }
 
 /** The create route takes missing fields, not nulls. */
-export function materialCreatePayload(form: MaterialFormState, calculatedUnitCost: number): Partial<Material> {
+export function materialCreatePayload(form: MaterialFormState, calculatedUnitCost: number, packingUnits: NewPackingUnit[] = []): MaterialCreateInput {
   const filled = Object.fromEntries(
     Object.entries(materialFormPayload(form, calculatedUnitCost)).filter(([, value]) => value !== null),
-  ) as Partial<Material>;
-  return { ...filled, currentStock: numberOrNull(form.openingStock) ?? 0 };
+  ) as MaterialCreateInput;
+  return { ...filled, currentStock: numberOrNull(form.openingStock) ?? 0, ...(packingUnits.length > 0 ? { packingUnits } : {}) };
 }
 
 const LOGGED_FIELDS = [
@@ -142,6 +150,7 @@ export function materialFormChanges(
   before: MaterialFormState | null,
   after: MaterialFormState,
   accountLabel: (id: string) => string,
+  unitName: (id: string) => string = String,
 ): MaterialChanges {
   const changes: MaterialChanges = {};
   const add = (key: string, from: string | number | null, to: string | number | null) => {
@@ -152,6 +161,9 @@ export function materialFormChanges(
     const read = numeric.has(field) ? numberOrNull : textOrNull;
     add(field, before ? read(before[field]) : null, read(after[field]));
   }
+  // A new material that is bought and sold in its base unit has nothing to log here.
+  if (before || after.buyingUnitId) add('buyingUnit', before && unitName(before.buyingUnitId), unitName(after.buyingUnitId));
+  if (before || after.sellingUnitId) add('sellingUnit', before && unitName(before.sellingUnitId), unitName(after.sellingUnitId));
   const allowed = (value: boolean) => (value ? 'Allowed' : 'Blocked');
   add(
     'allowNegativeConsumption',

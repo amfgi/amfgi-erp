@@ -1,4 +1,9 @@
-import { companyIdWhere, isCompanyAccessible, resolveHrWriteCompanyId } from '@/lib/hr/hrCompanyScope';
+import {
+  companyIdWhere,
+  isCompanyAccessible,
+  resolveHrCompanyScope,
+  resolveHrWriteCompanyId,
+} from '@/lib/hr/hrCompanyScope';
 
 describe('hrCompanyScope helpers', () => {
   it('companyIdWhere uses equality for a single id', () => {
@@ -22,5 +27,47 @@ describe('hrCompanyScope helpers', () => {
       'active'
     );
     expect(resolveHrWriteCompanyId({ requestedCompanyId: '  ', activeCompanyId: null })).toBe(null);
+  });
+});
+
+describe('resolveHrCompanyScope', () => {
+  const accessibleCompanyIds = ['c1', 'c2'];
+
+  it('uses only the sidebar company, also when none is sent', () => {
+    expect(resolveHrCompanyScope({ accessibleCompanyIds, activeCompanyId: 'c1' })).toEqual({
+      ok: true,
+      companyIds: ['c1'],
+      companyId: 'c1',
+    });
+    expect(
+      resolveHrCompanyScope({ accessibleCompanyIds, activeCompanyId: 'c1', requireCompanyId: true })
+    ).toMatchObject({ ok: true, companyId: 'c1' });
+  });
+
+  it('refuses another company than the sidebar one', () => {
+    expect(
+      resolveHrCompanyScope({ accessibleCompanyIds, activeCompanyId: 'c1', requestedCompanyId: 'c2' })
+    ).toEqual({ ok: false, reason: 'company_mismatch' });
+  });
+
+  it('refuses a sidebar company where the permission is missing', () => {
+    expect(resolveHrCompanyScope({ accessibleCompanyIds: ['c2'], activeCompanyId: 'c1' })).toEqual({
+      ok: false,
+      reason: 'forbidden',
+    });
+  });
+
+  it('spans accessible companies only without a sidebar company', () => {
+    expect(resolveHrCompanyScope({ accessibleCompanyIds, activeCompanyId: null })).toEqual({
+      ok: true,
+      companyIds: ['c1', 'c2'],
+      companyId: null,
+    });
+    expect(
+      resolveHrCompanyScope({ accessibleCompanyIds, activeCompanyId: null, requestedCompanyId: 'c2' })
+    ).toMatchObject({ ok: true, companyIds: ['c2'] });
+    expect(
+      resolveHrCompanyScope({ accessibleCompanyIds, activeCompanyId: null, requireCompanyId: true })
+    ).toEqual({ ok: false, reason: 'company_required' });
   });
 });

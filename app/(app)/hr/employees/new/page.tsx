@@ -10,14 +10,12 @@ import { Button } from '@/components/ui/shadcn/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
 import { EmployeeMetaSelect } from '@/components/hr/EmployeeMetaSelect';
-import HrCompanySearchSelect, { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
 import { NationalitySearchSelect } from '@/components/hr/NationalitySearchSelect';
 import { CatalogSearchSelect } from '@/components/hr/CatalogSearchSelect';
 import { GENDER_OPTIONS, visaHoldingOptions, workforceRoleTypeOptions } from '@/lib/hr/employeeFieldOptions';
 import { createEmployeeRecord } from '@/lib/hr/createEmployeeClient';
 import { isTemporaryEmploymentType } from '@/lib/hr/employeeCodeSettings';
 import { todayYmdLocal } from '@/lib/hr/employeeLeavePeriod';
-import { resolveDefaultHrCompanyId, writeHrPreferredCompanyId } from '@/lib/hr/hrCompanyPreference';
 import { invalidateEmployeeCaches } from '@/lib/hr/invalidateEmployeeCaches';
 import { readHrEmployeesDirectoryUrl } from '@/lib/hr/employeesDirectoryUrl';
 import { useAppDispatch } from '@/store/hooks';
@@ -40,22 +38,10 @@ export default function NewEmployeePage() {
   const [hireDate, setHireDate] = useState(() => todayYmdLocal());
   const [employeeType, setEmployeeType] = useState<'OFFICE_STAFF' | 'HYBRID_STAFF' | 'DRIVER' | 'LABOUR_WORKER'>('LABOUR_WORKER');
   const [visaHolding, setVisaHolding] = useState('');
-  const [companyId, setCompanyId] = useState('');
+  const companyId = session?.user?.activeCompanyId ?? '';
   const [companyCode, setCompanyCode] = useState('…');
   const [temporaryCode, setTemporaryCode] = useState<string | null>(null);
   const proposedCode = isTemporaryEmploymentType(employmentType) && temporaryCode ? temporaryCode : companyCode;
-  const { options: companyOptions } = useHrAccessibleCompanies();
-
-  useEffect(() => {
-    if (companyOptions.length === 0) return;
-    setCompanyId((current) => {
-      if (current && companyOptions.some((option) => option.id === current)) return current;
-      return resolveDefaultHrCompanyId(
-        companyOptions.map((option) => option.id),
-        session?.user?.activeCompanyId,
-      );
-    });
-  }, [companyOptions, session?.user?.activeCompanyId]);
 
   useEffect(() => {
     if (!companyId) {
@@ -94,11 +80,6 @@ export default function NewEmployeePage() {
     };
   }, [companyId]);
 
-  const handleCompanyChange = (nextCompanyId: string) => {
-    setCompanyId(nextCompanyId);
-    writeHrPreferredCompanyId(nextCompanyId || null);
-  };
-
   const isSA = session?.user?.isSuperAdmin ?? false;
   const perms = (session?.user?.permissions ?? []) as string[];
   const canCreate = isSA || perms.includes('hr.employee.create');
@@ -116,7 +97,7 @@ export default function NewEmployeePage() {
     e.preventDefault();
     if (!canCreate) return;
     if (!companyId) {
-      toast.error('Select a company');
+      toast.error('Choose a company in the sidebar');
       return;
     }
     setSaving(true);
@@ -178,15 +159,6 @@ export default function NewEmployeePage() {
         <CardContent>
           <form onSubmit={submit} className="space-y-5">
             <div className={fieldGrid}>
-              <div className="space-y-1 sm:col-span-2 lg:col-span-3">
-                <HrCompanySearchSelect
-                  value={companyId}
-                  onChange={handleCompanyChange}
-                  required
-                  label="Company"
-                  inputClassName={searchInputClass}
-                />
-              </div>
               <div className="space-y-1 sm:col-span-2 lg:col-span-3">
                 <span className={labelClass}>Full legal name</span>
                 <Input

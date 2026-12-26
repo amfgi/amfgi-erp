@@ -36,6 +36,7 @@ import {
   convertLineUnitCost,
   defaultDisplayUnitCost,
 } from '@/lib/stock/uomLineDisplay';
+import { tradeUom } from '@/lib/materials/materialUnits';
 import { filsToDecimalString } from '@/lib/accounting/rules';
 import { useVatRate } from '@/lib/accounting/useVatRate';
 import { formatVatPercent, pricedSubtotalFils, vatFils } from '@/lib/accounting/vatRate';
@@ -389,16 +390,22 @@ function ReceiptEditor({
 
   const getSupplierName = () => supplierKnownItem?.label ?? '';
 
-  const applyMaterialDefaults = (line: LineItem, material: Material): LineItem => ({
-    ...line,
-    materialId: material.id,
-    quantityUomId: line.quantityUomId,
-    unitCost: line.unitCost || defaultDisplayUnitCost(material, line.quantityUomId),
-    warehouseId:
-      material.warehouseId && warehouses.some((warehouse) => warehouse.id === material.warehouseId)
-        ? material.warehouseId
-        : line.warehouseId,
-  });
+  const applyMaterialDefaults = (line: LineItem, material: Material): LineItem => {
+    // A unit already chosen for this material stays; a new material starts in the unit it is bought in.
+    const quantityUomId = material.materialUoms?.some((uom) => uom.id === line.quantityUomId)
+      ? line.quantityUomId
+      : tradeUom(material, 'buying')?.id ?? '';
+    return {
+      ...line,
+      materialId: material.id,
+      quantityUomId,
+      unitCost: line.unitCost || defaultDisplayUnitCost(material, quantityUomId),
+      warehouseId:
+        material.warehouseId && warehouses.some((warehouse) => warehouse.id === material.warehouseId)
+          ? material.warehouseId
+          : line.warehouseId,
+    };
+  };
 
   const handleMaterialResolved = useCallback(
     (lineId: string, material: Material) => {

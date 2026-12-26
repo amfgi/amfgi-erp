@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Layers } from 'lucide-react';
+import { Ban, Eye, Layers } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
 
@@ -25,6 +25,8 @@ import type { SupplierPayable } from '@/lib/suppliers/supplierLedger';
 import { cn } from '@/lib/utils';
 
 import { DateField } from '@/components/ui/DateField';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable, TuckedCells } from '@/components/ui/ListTable';
 type ReceiptOption = {
   id: string;
   label: string;
@@ -338,29 +340,30 @@ export default function PayBillPage() {
                 </div>
               ) : null}
             </div>
-            <div className="overflow-auto">
+            <ListTable>
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border text-left text-muted-foreground">
-                    <th className="w-10 px-3 py-2" />
+                    <th data-list-aside="" className="w-10 px-3 py-2" />
                     <th className="px-3 py-2 font-medium">Receipt</th>
                     <th className="px-3 py-2 font-medium">Supplier</th>
                     <th className="px-3 py-2 font-medium">Invoice</th>
-                    <th className="px-3 py-2 font-medium">Bill date</th>
+                    <th className="list-tuck px-3 py-2 font-medium">Bill date</th>
                     <th className="px-3 py-2 text-right font-medium">Bill total</th>
                     <th className="px-3 py-2 text-right font-medium">Paid</th>
                     <th className="px-3 py-2 text-right font-medium">Open</th>
                     <th className="px-3 py-2 font-medium">Status</th>
+                    <RowActionsHead />
                   </tr>
                 </thead>
                 <tbody>
                   {!receiptsReady ? (
                     <tr>
-                      <td className="px-3 py-4 text-muted-foreground" colSpan={9}>Loading…</td>
+                      <td className="px-3 py-4 text-muted-foreground" colSpan={10}>Loading…</td>
                     </tr>
                   ) : visibleReceipts.length === 0 ? (
                     <tr>
-                      <td className="px-3 py-4 text-muted-foreground" colSpan={9}>
+                      <td className="px-3 py-4 text-muted-foreground" colSpan={10}>
                         {billFilter === 'paid' ? 'No paid bills.' : billFilter === 'all' ? 'No bills.' : 'No unpaid bills.'}
                       </td>
                     </tr>
@@ -368,9 +371,9 @@ export default function PayBillPage() {
                     <tr
                       key={row.id}
                       className="cursor-pointer border-b border-border/70 hover:bg-muted/40"
-                      onClick={() => router.push(`/accounting/pay-bill?receipt=${encodeURIComponent(row.id)}`)}
+                      {...openOnDoubleClick(() => router.push(`/accounting/pay-bill?receipt=${encodeURIComponent(row.id)}`))}
                     >
-                      <td className="px-3 py-2" onClick={(event) => event.stopPropagation()}>
+                      <td className="px-3 py-2">
                         {row.openFils > 0 && row.supplierId ? (
                           <input
                             type="checkbox"
@@ -386,10 +389,13 @@ export default function PayBillPage() {
                           />
                         ) : null}
                       </td>
-                      <td className="px-3 py-2 font-medium">{row.id}</td>
+                      <td className="px-3 py-2 font-medium">
+                        {row.id}
+                        <TuckedCells items={[{ label: 'Bill date', value: row.billDate }]} />
+                      </td>
                       <td className="px-3 py-2">{row.supplierName}</td>
                       <td className="px-3 py-2">{row.invoice || '—'}</td>
-                      <td className="px-3 py-2">{row.billDate}</td>
+                      <td className="list-tuck px-3 py-2">{row.billDate}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.totalFils)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.paidFils)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.openFils)}</td>
@@ -398,11 +404,14 @@ export default function PayBillPage() {
                           <span className="inline-flex whitespace-nowrap rounded-full bg-sky-600 px-2 py-0.5 text-xs font-semibold text-white">Part paid</span>
                         ) : 'Unpaid'}
                       </td>
+                      <RowActionsCell
+                        actions={[{ label: 'View', icon: Eye, href: `/accounting/pay-bill?receipt=${encodeURIComponent(row.id)}` }]}
+                      />
                     </tr>
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ListTable>
           </CardContent>
         </Card>
       ) : null}
@@ -523,7 +532,7 @@ export default function PayBillPage() {
             {preview.payments.length > 0 ? (
               <div className="flex flex-col gap-2">
                 <p className="text-sm font-medium text-foreground">Payments</p>
-                <div className="overflow-auto rounded-lg border border-border">
+                <ListTable className="rounded-lg border border-border">
               <table className="w-full table-fixed text-sm">
                 <thead>
                   <tr className="border-b border-border text-left text-muted-foreground">
@@ -531,7 +540,7 @@ export default function PayBillPage() {
                     <th className="w-48 px-3 py-2 font-medium">Method</th>
                     <th className="w-32 px-3 py-2 font-medium">Amount</th>
                     <th className="px-3 py-2 font-medium">Status</th>
-                    <th className="w-24 px-3 py-2" />
+                    <RowActionsHead className="w-14" />
                   </tr>
                 </thead>
                 <tbody>
@@ -551,16 +560,21 @@ export default function PayBillPage() {
                                 ? 'Void'
                                 : 'Paid'}
                       </td>
-                      <td className="px-3 py-2 text-right">
-                        {!payment.voided && payment.cheque?.status !== 'CLEARED' ? (
-                          <Button type="button" variant="outline" size="sm" onClick={() => void voidPayment(payment)}>Void</Button>
-                        ) : null}
-                      </td>
+                      <RowActionsCell
+                        actions={[
+                          !payment.voided && payment.cheque?.status !== 'CLEARED' && {
+                            label: 'Void payment',
+                            icon: Ban,
+                            tone: 'danger',
+                            onClick: () => void voidPayment(payment),
+                          },
+                        ]}
+                      />
                     </tr>
                   ))}
                 </tbody>
               </table>
-                </div>
+                </ListTable>
               </div>
             ) : null}
             <PaymentDocuments kind="BILL" targetKey={preview.receiptNumber} canManage className="border-0 pt-0" />

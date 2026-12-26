@@ -13,6 +13,7 @@ import { formatTransferQuantity } from '@/components/stock/WarehouseTransferShee
 import Modal from '@/components/ui/Modal';
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
+import { ListTable } from '@/components/ui/ListTable';
 import { canTransferWarehouse } from '@/lib/permissions/stockModuleAccess';
 import { cn } from '@/lib/utils';
 import { formatDate, formatDateTime } from '@/lib/utils/formatters';
@@ -116,11 +117,11 @@ export default function WarehouseTransferPage() {
         />
       </div>
 
-      <div className="overflow-x-auto rounded-lg border border-border">
-        <table className="w-full min-w-[520px] text-sm">
+      <ListTable className="rounded-lg border border-border">
+        <table className="w-full text-sm">
           <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
             <tr>
-              <th className="w-12 px-3 py-2">#</th>
+              <th data-list-aside="" className="w-12 px-3 py-2">#</th>
               <th className="px-3 py-2">Material</th>
               <th className="px-3 py-2 text-right">Quantity</th>
               <th className="px-3 py-2">Unit</th>
@@ -143,7 +144,7 @@ export default function WarehouseTransferPage() {
             ))}
           </tbody>
         </table>
-      </div>
+      </ListTable>
 
       {transfer.notes ? (
         <div className="space-y-1">

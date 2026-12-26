@@ -2,8 +2,11 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
+import { Eye } from 'lucide-react';
 import { Button } from '@/components/ui/shadcn/button';
 import Modal from '@/components/ui/Modal';
+import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 import {
   type EmployeeRecord,
   type PortalDocRow,
@@ -113,13 +116,14 @@ export default function MeDocumentsPage() {
                 </span>
               </p>
             ) : null}
-            <p className="text-xs text-slate-500 dark:text-slate-400">Click a document to view details.</p>
-            <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700">
+            <p className="text-xs text-slate-500 dark:text-slate-400">Double-click a document to view details.</p>
+            <ListTable className="rounded-xl border border-slate-200 bg-popover dark:border-slate-700">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 bg-white text-xs uppercase text-slate-500 dark:border-slate-700 dark:bg-slate-900/60">
                   <tr>
                     <th className="px-3 py-2">Document</th>
                     <th className="px-3 py-2">Expiry</th>
+                    <RowActionsHead />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
@@ -129,7 +133,7 @@ export default function MeDocumentsPage() {
                     <tr
                       key={doc.id}
                       className="cursor-pointer text-slate-700 transition-colors hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800/70"
-                      onClick={() => setViewingDoc(doc)}
+                      {...openOnDoubleClick(() => setViewingDoc(doc))}
                     >
                       <td className="px-3 py-2 font-medium text-slate-900 dark:text-white">{doc.name}</td>
                       <td className="px-3 py-2">
@@ -138,12 +142,13 @@ export default function MeDocumentsPage() {
                           {documentValidityLabel(validityDays)}
                         </div>
                       </td>
+                      <RowActionsCell actions={[{ label: 'View', icon: Eye, onClick: () => setViewingDoc(doc) }]} />
                     </tr>
                     );
                   })}
                 </tbody>
               </table>
-            </div>
+            </ListTable>
           </div>
         )}
       </section>

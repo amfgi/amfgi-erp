@@ -147,7 +147,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Stock → /stock is the hub for all inventory operations. The valuation panel compares your company preferred costing method against current material cost, then breaks stock value down by warehouse. Quick actions at the top jump to the most common entry screens: new receipt, new dispatch, delivery note, and warehouse transfer (when permitted).',
+            text: 'Stock → /stock is the hub for all inventory operations. The valuation panel compares your company preferred costing method against current material cost, then breaks stock value down by warehouse. Quick actions at the top open the lists used most: goods receipt, factory production, dispatch, delivery note, and warehouse transfer (when permitted). Start a new entry from the list.',
           },
           {
             type: 'list',
@@ -295,7 +295,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
               },
               {
                 title: 'Material detail (/stock/materials/[id])',
-                body: 'Shows stock, value and prices, with tabs: Overview, Stock movement, Suppliers & price, Files and Change log. Edit opens a separate page for the fields, packing units and accounts.',
+                body: 'Shows stock, value and prices, with tabs: Overview, Stock movement, Suppliers, Price history, Files and Change log. Edit opens a separate page for the fields, packing units and accounts.',
               },
               {
                 title: 'Assembly components',
@@ -405,7 +405,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Routes: Stock → Dispatch → Delivery note tab, Stock quick action “Delivery note”, or /stock/dispatch/delivery-note. A delivery note is a formal document of goods leaving toward a job site. It can be created standalone (custom lines only) or linked to existing dispatch transactions.',
+            text: 'Routes: Stock → Dispatch → Delivery note tab, Stock quick action “Delivery note” (opens the list), or /stock/dispatch/delivery-note. A delivery note is a formal document of goods leaving toward a job site. It can be created standalone (custom lines only) or linked to existing dispatch transactions.',
           },
           {
             type: 'list',

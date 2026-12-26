@@ -306,15 +306,19 @@ export default function JobConsumptionCostingSection({
     return Array.from(keys).sort();
   }, [rows]);
 
-  const dateTotals = useMemo(() => {
-    const byDate: Record<string, number> = {};
-    for (const key of dateColumns) byDate[key] = 0;
+  /** One total row per unit, because kg, liters and pieces can't be added together. */
+  const unitTotals = useMemo(() => {
+    const byUnit = new Map<string, { unit: string; byDate: Record<string, number>; totalQty: number }>();
     for (const row of rows) {
-      for (const key of dateColumns) byDate[key] += row.dispatchByDate[key]?.qty ?? 0;
+      for (const [key, day] of Object.entries(row.dispatchByDate)) {
+        const total = byUnit.get(row.unit) ?? { unit: row.unit, byDate: {}, totalQty: 0 };
+        total.byDate[key] = (total.byDate[key] ?? 0) + day.qty;
+        total.totalQty += day.qty;
+        byUnit.set(row.unit, total);
+      }
     }
-    const totalQty = dateColumns.reduce((sum, key) => sum + (byDate[key] ?? 0), 0);
-    return { byDate, totalQty };
-  }, [dateColumns, rows]);
+    return Array.from(byUnit.values());
+  }, [rows]);
 
   const shownDateKeys = dateColumns.length > 0 ? dateColumns : [''];
   const showBudgetColumns = !budgetUnavailableReason;
@@ -359,10 +363,14 @@ export default function JobConsumptionCostingSection({
       totals.totalActual,
       ...(showBudgetColumns ? [totals.totalVariance] : []),
     ];
-    const valueLead = ['Total qty', ''];
-    const valueDates = shownDateKeys.map((key) => (key ? dateTotals.byDate[key] ?? 0 : ''));
-    const valueTail = Array<string>(headers.length - valueLead.length - valueDates.length - 1).fill('');
-    const totalValueRow: Array<string | number> = [...valueLead, ...valueDates, dateTotals.totalQty, ...valueTail];
+    const valueTail = Array<string>(headers.length - shownDateKeys.length - 3).fill('');
+    const totalQtyRows = unitTotals.map((total): Array<string | number> => [
+      'Total qty',
+      total.unit,
+      ...shownDateKeys.map((key) => total.byDate[key] ?? 0),
+      total.totalQty,
+      ...valueTail,
+    ]);
     const sheetRows: Array<Array<string | number>> = [
       ['Budget vs Consumption Report'],
       ['Job Number', data.job.jobNumber, 'Customer', data.job.customer ?? '', 'Method', costingMethod],
@@ -371,7 +379,7 @@ export default function JobConsumptionCostingSection({
       headers,
       ...body,
       totalsRow,
-      totalValueRow,
+      ...totalQtyRows,
     ];
     const sheet = XLSX.utils.aoa_to_sheet(sheetRows);
     const lastCol = Math.max(headers.length - 1, 5);
@@ -419,7 +427,7 @@ export default function JobConsumptionCostingSection({
     };
     const totalsExcelRow = headerRow + 1 + rows.length;
     paintFooter(totalsExcelRow, 'ECFDF5');
-    paintFooter(totalsExcelRow + 1, 'F0F9FF');
+    unitTotals.forEach((_, index) => paintFooter(totalsExcelRow + 1 + index, 'F0F9FF'));
     const book = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(book, sheet, 'Budget vs consumption');
     const raw = XLSX.write(book, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
@@ -668,16 +676,19 @@ export default function JobConsumptionCostingSection({
                       </td>
                     ) : null}
                   </tr>
-                  <tr className="value-row border-t border-sky-200 bg-sky-50 font-semibold text-slate-950 dark:border-sky-900 dark:bg-sky-950/35 dark:text-sky-50">
-                    <td className="px-2 py-1.5" colSpan={2}>Total qty</td>
-                    {shownDateKeys.map((key) => (
-                      <td key={key || 'date'} className="w-px whitespace-nowrap px-1 py-1 text-right text-[10px] tabular-nums">
-                        {key ? formatQty(dateTotals.byDate[key] ?? 0) : ''}
-                      </td>
-                    ))}
-                    <td className="num px-2 py-1.5 text-right tabular-nums">{formatQty(dateTotals.totalQty)}</td>
-                    <td colSpan={showBudgetColumns ? 5 : 1} />
-                  </tr>
+                  {unitTotals.map((total) => (
+                    <tr key={total.unit} className="value-row border-t border-sky-200 bg-sky-50 font-semibold text-slate-950 dark:border-sky-900 dark:bg-sky-950/35 dark:text-sky-50">
+                      <td className="px-2 py-1.5">Total qty</td>
+                      <td className="w-px whitespace-nowrap px-1 py-1">{total.unit}</td>
+                      {shownDateKeys.map((key) => (
+                        <td key={key || 'date'} className="w-px whitespace-nowrap px-1 py-1 text-right text-[10px] tabular-nums">
+                          {formatQty(total.byDate[key] ?? 0)}
+                        </td>
+                      ))}
+                      <td className="num px-2 py-1.5 text-right tabular-nums">{formatQty(total.totalQty)}</td>
+                      <td colSpan={showBudgetColumns ? 5 : 1} />
+                    </tr>
+                  ))}
                 </tfoot>
               </table>
             </div>

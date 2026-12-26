@@ -8,8 +8,8 @@ import { Button } from '@/components/ui/shadcn/button';
 import { Select } from '@/components/ui/shadcn/select';
 import { Skeleton } from '@/components/ui/shadcn/skeleton';
 import { materialCard, materialHeading, materialLink, materialRow } from '@/components/materials/materialStyles';
-import { formatAmount, formatQuantity } from '@/lib/materials/materialProfile';
-import { MATERIAL_TRANSACTION_REPORT_TYPE_OPTIONS } from '@/lib/materials/materialTransactionReport';
+import { formatQuantity } from '@/lib/materials/materialProfile';
+import { compareStockMovement, MATERIAL_TRANSACTION_REPORT_TYPE_OPTIONS } from '@/lib/materials/materialTransactionReport';
 import { DATE_RANGE_PRESET_OPTIONS, getDateRangeForPreset, type DateRangePreset } from '@/lib/reports/dateRangePresets';
 import { cn } from '@/lib/utils';
 import { useGetMaterialTransactionReportQuery } from '@/store/hooks';
@@ -20,65 +20,68 @@ export type MovementRow = {
   id: string;
   kind: string;
   date: string;
+  sortDate: string;
   kindLabel: string;
   jobNumber: string | null;
   partyName: string | null;
   quantity: number;
   unit: string;
-  value: number;
   href: string | null;
-  direction: 'in' | 'out' | null;
-  receiptNote: string | null;
+  direction: 'in' | 'out' | 'moved' | null;
+  detail: string | null;
+  enteredAt?: string;
+  stockAfter: number | null;
 };
 
-/** Leaves out the undo of an entry that was deleted, since the entry itself is no longer listed. */
+/** In the order the stock column is worked out, without the entries that have nothing to show. */
 export function movementRows<Row extends MovementRow>(rows: Row[] | undefined): Row[] {
-  return (rows ?? []).filter((row) => row.direction !== null);
+  return (rows ?? []).filter((row) => row.direction !== null).sort(compareStockMovement);
 }
 
-export function MovementTable({ rows, currencyCode }: { rows: MovementRow[]; currencyCode: string }) {
-  const unit = rows[0]?.unit ?? '';
+export function MovementTable({ rows }: { rows: MovementRow[] }) {
+  const unit = <span className="hidden @xl:inline"> ({rows[0]?.unit})</span>;
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-left text-sm sm:min-w-[540px]">
+    <div className="@container">
+      <table className="w-full text-left text-sm">
         <thead className="text-xs text-muted-foreground">
           <tr className="border-b border-(--border-soft)">
             <th className="py-2 pr-4 font-normal">Date</th>
             <th className="py-2 pr-4 font-normal">Type</th>
-            <th className="hidden py-2 pr-4 font-normal sm:table-cell">Job / party</th>
-            <th className="whitespace-nowrap py-2 pl-3 text-right font-normal">In ({unit})</th>
-            <th className="whitespace-nowrap py-2 pl-3 text-right font-normal">Out ({unit})</th>
-            <th className="hidden py-2 pl-4 text-right font-normal sm:table-cell">Value</th>
+            <th className="hidden py-2 pr-4 font-normal @xl:table-cell">Job / party</th>
+            <th className="whitespace-nowrap py-2 pl-3 text-right font-normal">In{unit}</th>
+            <th className="whitespace-nowrap py-2 pl-3 text-right font-normal">Out{unit}</th>
+            <th className="whitespace-nowrap py-2 pl-3 text-right font-normal">Stock{unit}</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((row) => {
-            const party = [row.receiptNote, row.jobNumber, row.partyName].filter(Boolean).join(', ') || '—';
+            const moved = row.direction === 'moved';
+            const party = moved
+              ? `${formatQuantity(row.quantity)} ${row.unit}, ${row.detail ?? row.partyName ?? 'between warehouses'}`
+              : [row.detail, row.jobNumber, row.partyName].filter(Boolean).join(', ') || '—';
+            const label = moved ? 'Transfer' : row.kindLabel;
             return (
               <tr key={row.id} className={materialRow}>
                 <td className="w-28 whitespace-nowrap py-2.5 pr-4 align-top text-muted-foreground">{row.date}</td>
-                <td className="py-2.5 pr-4 align-top font-medium text-foreground sm:w-36 sm:whitespace-nowrap">
+                <td className="py-2.5 pr-4 align-top font-medium text-foreground @xl:whitespace-nowrap @3xl:w-36">
                   {/* Opening stock links back to this page. */}
                   {row.href && row.kind !== 'opening_stock' ? (
                     <Link href={row.href} className="rounded underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                      {row.kindLabel}
+                      {label}
                     </Link>
                   ) : (
-                    row.kindLabel
+                    label
                   )}
-                  <span className="block text-xs font-normal text-muted-foreground sm:hidden">
-                    {party}
-                    <span className="block tabular-nums">{formatAmount(Math.abs(row.value), currencyCode)}</span>
-                  </span>
+                  <span className="block text-xs font-normal text-muted-foreground @xl:hidden">{party}</span>
                 </td>
-                <td className="hidden py-2.5 pr-4 text-muted-foreground sm:table-cell">{party}</td>
+                <td className="hidden py-2.5 pr-4 text-muted-foreground @xl:table-cell">{party}</td>
                 {(['in', 'out'] as const).map((side) => (
-                  <td key={side} className="whitespace-nowrap py-2.5 pl-3 text-right align-top tabular-nums text-foreground sm:w-24">
+                  <td key={side} className="whitespace-nowrap py-2.5 pl-3 text-right align-top tabular-nums text-foreground @3xl:w-24">
                     {row.direction === side ? formatQuantity(Math.abs(row.quantity)) : null}
                   </td>
                 ))}
-                <td className="hidden w-36 whitespace-nowrap py-2.5 pl-4 text-right align-top tabular-nums text-muted-foreground sm:table-cell">
-                  {formatAmount(Math.abs(row.value), currencyCode)}
+                <td className="whitespace-nowrap py-2.5 pl-3 text-right align-top tabular-nums text-muted-foreground @3xl:w-28">
+                  {formatQuantity(row.stockAfter)}
                 </td>
               </tr>
             );
@@ -86,6 +89,16 @@ export function MovementTable({ rows, currencyCode }: { rows: MovementRow[]; cur
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** Shown when the entries do not add up to the stock on hand. */
+export function StockDifferenceNote({ difference, unit }: { difference: number | undefined; unit: string }) {
+  if (!difference) return null;
+  return (
+    <p className="mt-3 text-xs text-muted-foreground">
+      The entries and the stock on hand differ by {formatQuantity(Math.abs(difference))} {unit}, so the stock beside older entries can be off by that much.
+    </p>
   );
 }
 
@@ -99,7 +112,7 @@ export function MovementSkeleton() {
   );
 }
 
-export default function MaterialMovement({ materialId, currencyCode }: { materialId: string; currencyCode: string }) {
+export default function MaterialMovement({ materialId }: { materialId: string }) {
   const [preset, setPreset] = useState<DateRangePreset>('all');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -157,7 +170,8 @@ export default function MaterialMovement({ materialId, currencyCode }: { materia
           <p className="py-4 text-sm text-muted-foreground">No stock movement for this choice.</p>
         ) : (
           <>
-            <MovementTable rows={rows.slice(0, visible)} currencyCode={currencyCode} />
+            <MovementTable rows={rows.slice(0, visible)} />
+            <StockDifferenceNote difference={currentData?.stockDifference} unit={rows[0].unit} />
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
               <span>{Math.min(visible, rows.length)} of {rows.length} entries. Returned quantity is taken off its dispatch.</span>
               {rows.length > visible ? (

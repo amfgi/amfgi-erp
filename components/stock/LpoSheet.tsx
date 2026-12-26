@@ -2,7 +2,8 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Link2, Paintbrush, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Link2, MoreVertical, Paintbrush, Pencil, Save, Trash2, X } from 'lucide-react';
+import toast from 'react-hot-toast';
 
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
@@ -10,8 +11,10 @@ import { DocumentDateField, Field } from '@/components/documents/editor/fields';
 import { PAGE_INNER_MM } from '@/components/documents/editor/pagination';
 import { RichText } from '@/components/documents/editor/RichText';
 import { useSheetEditor } from '@/components/documents/editor/useSheetEditor';
+import { useLpoSavedTerms } from '@/components/stock/useLpoSavedTerms';
 import { formatVatPercent } from '@/lib/accounting/vatRate';
 import { padImageUrl, plainText } from '@/lib/sales/quotationDocument';
+import { tradeUom } from '@/lib/materials/materialUnits';
 import type { MaterialSelectItem } from '@/lib/stock/pagedSelectSearch';
 import { convertLineQuantity, convertLineUnitCost, defaultDisplayUnitCost } from '@/lib/stock/uomLineDisplay';
 import {
@@ -215,6 +218,30 @@ export function LpoSheet({
 }) {
   const [shadeRow, setShadeRow] = useState<string | null>(null);
   const [removeRow, setRemoveRow] = useState<LpoRow | null>(null);
+  const savedTerms = useLpoSavedTerms(!readOnly);
+  /** A saved terms card asking "Add this terms row?" in a small bubble under it. */
+  const [confirmSaved, setConfirmSaved] = useState<string | null>(null);
+  const [menuSaved, setMenuSaved] = useState<string | null>(null);
+  const [savingTerms, setSavingTerms] = useState<{ label: string; value: string } | null>(null);
+  const [renamingTerms, setRenamingTerms] = useState<{ id: string; name: string } | null>(null);
+  const [deletingTerms, setDeletingTerms] = useState<{ id: string; name: string } | null>(null);
+  const [termsName, setTermsName] = useState('');
+  const [termsBusy, setTermsBusy] = useState(false);
+  useEffect(() => {
+    if (!menuSaved) return;
+    const close = (event: Event) => {
+      if (!(event.target instanceof Element) || !event.target.closest(`[data-saved-menu="${menuSaved}"]`)) setMenuSaved(null);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuSaved(null);
+    };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', escape);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', escape);
+    };
+  }, [menuSaved]);
   const [suggest, setSuggest] = useState<{ rowId: string; query: string; items: MaterialSelectItem[]; index: number; left: number; top: number; width: number } | null>(null);
   const searchTimer = useRef<number | null>(null);
   const searchSeq = useRef(0);
@@ -297,12 +324,14 @@ export function LpoSheet({
   function pickMaterial(rowId: string, material: Material) {
     tools?.onMaterialSeen(material);
     setSuggest(null);
+    const buying = tradeUom(material, 'buying');
     act(linkLpoMaterial(editor.documentRef.current, rowId, {
       id: material.id,
       name: material.name,
-      unit: material.unit,
+      unit: buying?.unitName ?? material.unit,
+      quantityUomId: buying?.id,
       warehouseId: material.warehouseId,
-      unitPrice: defaultDisplayUnitCost(material, ''),
+      unitPrice: defaultDisplayUnitCost(material, buying?.id ?? ''),
     }));
     // Typing goes on after the name, so the size or brand can follow on the next line.
     window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
@@ -564,6 +593,124 @@ export function LpoSheet({
     );
   }
 
+  function openSaveTerms(row: LpoInfoRow) {
+    if (!plainText(row.label) && !plainText(row.value)) {
+      toast.error('Write the label or the value before saving');
+      return;
+    }
+    setTermsName(plainText(row.label).slice(0, 80));
+    setSavingTerms({ label: row.label, value: row.value });
+  }
+
+  function closeTermsModal() {
+    setSavingTerms(null);
+    setRenamingTerms(null);
+    setDeletingTerms(null);
+  }
+
+  async function runTermsAction() {
+    if (termsBusy) return;
+    setTermsBusy(true);
+    try {
+      if (savingTerms) {
+        await savedTerms.save(termsName, savingTerms);
+        toast.success('Terms saved');
+      } else if (renamingTerms) {
+        await savedTerms.rename(renamingTerms.id, termsName);
+        toast.success('Saved terms renamed');
+      } else if (deletingTerms) {
+        await savedTerms.remove(deletingTerms.id);
+        toast.success('Saved terms deleted');
+      }
+      closeTermsModal();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Something went wrong');
+    } finally {
+      setTermsBusy(false);
+    }
+  }
+
+  /** The company's saved terms rows, under "+ Terms row". A click asks in a small bubble, then adds the row. */
+  function renderSavedTerms() {
+    if (!savedTerms.terms.length) return null;
+    return (
+      <div className="border-t border-border pt-2">
+        <p className="text-[11px] font-semibold text-muted-foreground">Saved terms</p>
+        <div className="mt-1 flex flex-col gap-1">
+          {savedTerms.terms.map((saved) => (
+            <div key={saved.id}>
+              <div
+                role="button"
+                tabIndex={0}
+                title={`Add ${saved.name} to the sheet`}
+                className={`flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1.5 hover:bg-muted ${confirmSaved === saved.id ? 'border-primary bg-muted' : 'border-border'}`}
+                onClick={() => setConfirmSaved((open) => (open === saved.id ? null : saved.id))}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    setConfirmSaved((open) => (open === saved.id ? null : saved.id));
+                  }
+                  if (event.key === 'Escape') setConfirmSaved(null);
+                }}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium" title={saved.name}>{saved.name}</span>
+                  <span className="block truncate text-[11px] text-muted-foreground">{plainText(saved.value)}</span>
+                </span>
+                <span data-saved-menu={saved.id} className="relative">
+                  <button
+                    type="button"
+                    aria-label={`More for ${saved.name}`}
+                    aria-expanded={menuSaved === saved.id}
+                    title="More"
+                    className="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-foreground"
+                    onClick={(event) => { event.stopPropagation(); setConfirmSaved(null); setMenuSaved((open) => (open === saved.id ? null : saved.id)); }}
+                    onKeyDown={(event) => event.stopPropagation()}
+                  >
+                    <MoreVertical className="size-3.5" />
+                  </button>
+                  {menuSaved === saved.id ? (
+                    // A small menu by the button, not a dialog over the page.
+                    <span role="menu" ref={(node) => node?.scrollIntoView({ block: 'nearest' })} className="absolute right-0 top-6 z-40 flex w-36 flex-col rounded-md border border-border bg-popover py-1 text-xs shadow-md" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+                      <button type="button" role="menuitem" className="flex items-center gap-2 px-2 py-1.5 text-left hover:bg-muted" onClick={() => { setMenuSaved(null); setTermsName(saved.name); setRenamingTerms({ id: saved.id, name: saved.name }); }}>
+                        <Pencil className="size-3.5" />Edit name
+                      </button>
+                      <button type="button" role="menuitem" className="flex items-center gap-2 px-2 py-1.5 text-left text-destructive hover:bg-muted" onClick={() => { setMenuSaved(null); setDeletingTerms({ id: saved.id, name: saved.name }); }}>
+                        <Trash2 className="size-3.5" />Delete
+                      </button>
+                    </span>
+                  ) : null}
+                </span>
+              </div>
+              {confirmSaved === saved.id ? (
+                // A small bubble under the card, not a dialog over the page.
+                <div role="group" aria-label={`Add ${saved.name}?`} ref={(node) => node?.scrollIntoView({ block: 'nearest' })} className="relative mt-1.5 rounded-md border border-border bg-popover px-2 py-1.5 text-xs shadow-md">
+                  <span aria-hidden className="absolute -top-[5px] left-4 size-2 rotate-45 border-l border-t border-border bg-popover" />
+                  <p>Add this terms row to the sheet?</p>
+                  <div className="mt-1.5 flex justify-end gap-1">
+                    <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => setConfirmSaved(null)}>Cancel</Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-6 px-2 text-xs"
+                      autoFocus
+                      onClick={() => {
+                        act({ ...document, terms: [...document.terms, { ...emptyLpoInfoRow(), label: saved.label, value: saved.value }] });
+                        setConfirmSaved(null);
+                      }}
+                    >
+                      OK
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   function pairRow(list: 'infoRows' | 'terms', row: LpoInfoRow, labelClass: string, valueColSpan = 1) {
     if (readOnly && !filled(row.value)) return null;
     const setList = (next: LpoInfoRow[]) => ({ ...document, [list]: next });
@@ -575,6 +722,17 @@ export function LpoSheet({
         <td className={`${CELL} relative`} colSpan={valueColSpan}>
           <span className="flex items-start gap-1">
             <RichText value={row.value} readOnly={readOnly} className="min-w-0 flex-1" onChange={(value) => edit(setList(document[list].map((entry) => (entry.id === row.id ? { ...entry, value } : entry))), `${list}-value:${row.id}`)} />
+            {readOnly || list !== 'terms' ? null : (
+              <button
+                type="button"
+                aria-label="Save for later"
+                title="Save for later"
+                className="quotation-edit-only inline-flex size-5 shrink-0 items-center justify-center rounded text-[#64748b] hover:bg-[#e8eef5] hover:text-[#111111]"
+                onClick={() => openSaveTerms(row)}
+              >
+                <Save className="size-3" />
+              </button>
+            )}
             {readOnly ? null : <RemoveButton label="Remove row" onClick={() => act(setList(document[list].filter((entry) => entry.id !== row.id)))} />}
           </span>
         </td>
@@ -606,9 +764,9 @@ export function LpoSheet({
               {showExpected ? (
                 <tr className={ifFilled(Boolean(document.expectedDate))}>
                   <td className={LABEL_CELL}>Expected</td>
-                  <td className={`${CELL} text-center`} colSpan={3}>
+                  <td className={`${CELL} text-left`} colSpan={3}>
                     {readOnly ? slashDate(document.expectedDate) : (
-                      <span className="flex items-center justify-center gap-1">
+                      <span className="flex items-center justify-start gap-1">
                         <DocumentDateField value={document.expectedDate} onChange={(expectedDate) => edit({ ...document, expectedDate }, 'expected')} />
                         {document.expectedDate ? <RemoveButton label="Clear expected date" onClick={() => act({ ...document, expectedDate: '' })} /> : null}
                       </span>
@@ -891,6 +1049,7 @@ export function LpoSheet({
               <div className="mt-2 flex flex-col gap-2">
                 <SideButton onClick={() => act({ ...document, infoRows: [...document.infoRows, emptyLpoInfoRow('Quote Ref')] })} hint="Quote ref, job no, beside the LPO number">+ Info row</SideButton>
                 <SideButton onClick={() => act({ ...document, terms: [...document.terms, emptyLpoInfoRow()] })} hint="Payment terms, delivery, warranty">+ Terms row</SideButton>
+                {renderSavedTerms()}
                 <SideButton onClick={() => act({ ...document, sections: [...document.sections, emptyLpoSection()] })} hint="Terms and conditions, anything">+ Custom section</SideButton>
                 <SideToggle label="Prepared / Approved by" checked={document.showSign} onChange={(showSign) => act({ ...document, showSign })} />
               </div>
@@ -943,6 +1102,44 @@ export function LpoSheet({
           ))}
         </div>
       </div>
+      <Modal
+        isOpen={Boolean(savingTerms || renamingTerms || deletingTerms)}
+        onClose={() => {
+          if (!termsBusy) closeTermsModal();
+        }}
+        title={savingTerms ? 'Save terms row for later' : renamingTerms ? 'Rename saved terms' : 'Delete saved terms?'}
+        size="sm"
+        actions={
+          <>
+            <Button type="button" variant="outline" size="sm" disabled={termsBusy} onClick={closeTermsModal}>Cancel</Button>
+            <Button type="button" variant={deletingTerms ? 'destructive' : 'default'} size="sm" disabled={termsBusy || (!deletingTerms && !termsName.trim())} onClick={() => void runTermsAction()}>
+              {termsBusy ? 'Working…' : deletingTerms ? 'Delete' : 'Save'}
+            </Button>
+          </>
+        }
+      >
+        {deletingTerms ? (
+          <p className="text-sm text-muted-foreground">{deletingTerms.name} will be removed from the saved terms. LPOs that already use it keep their copy.</p>
+        ) : (
+          <label className="flex flex-col gap-1 text-sm text-muted-foreground">
+            Name
+            <input
+              autoFocus
+              value={termsName}
+              maxLength={80}
+              className="h-9 rounded-md border border-border bg-background px-2 text-sm text-foreground outline-none focus-visible:border-ring"
+              onChange={(event) => setTermsName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void runTermsAction();
+                }
+              }}
+            />
+            {savingTerms ? <span className="text-xs">Saved for this company. Use it on any LPO from Add to the sheet.</span> : null}
+          </label>
+        )}
+      </Modal>
       <Modal
         isOpen={Boolean(removeRow)}
         onClose={() => setRemoveRow(null)}
