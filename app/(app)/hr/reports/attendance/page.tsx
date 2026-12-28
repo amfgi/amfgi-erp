@@ -163,13 +163,14 @@ function buildQueryString(
 
 export default function HrAttendanceReportPage() {
   const searchParams = useSearchParams();
+  const linkedEmployeeId = searchParams.get('employeeId') ?? '';
   const { data: session } = useSession();
   const [month, setMonth] = useState(() => {
     const fromUrl = searchParams.get('month');
     return fromUrl && /^\d{4}-\d{2}$/.test(fromUrl) ? fromUrl : currentMonth();
   });
   const [report, setReport] = useState<MonthlyReportPayload | null>(null);
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState('');
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState(linkedEmployeeId);
   const [loading, setLoading] = useState(true);
   const [refreshingEmployee, setRefreshingEmployee] = useState(false);
   const [downloadingAll, setDownloadingAll] = useState(false);
@@ -238,12 +239,14 @@ export default function HrAttendanceReportPage() {
   useEffect(() => {
     if (!report) return;
     if (selectedEmployeeId && report.selectedEmployee) return;
+    // Opened from an employee profile: never swap to another employee when this month has no attendance.
+    if (selectedEmployeeId && selectedEmployeeId === linkedEmployeeId) return;
     if (report.employeeSummaries.length === 0) return;
     const hasSelectedSummary = report.employeeSummaries.some((employee) => employee.employeeId === selectedEmployeeId);
     if (!hasSelectedSummary) {
       setSelectedEmployeeId(report.employeeSummaries[0]!.employeeId);
     }
-  }, [report, selectedEmployeeId]);
+  }, [report, selectedEmployeeId, linkedEmployeeId]);
 
   useEffect(() => {
     setEmployeePage(1);
@@ -372,7 +375,11 @@ export default function HrAttendanceReportPage() {
           <section className="rounded-2xl border border-white/10 bg-slate-900/40 p-5 shadow-sm">
             {!selectedEmployee ? (
               <div className="rounded-xl border border-white/10 bg-slate-950/50 px-4 py-5 text-sm text-slate-500">
-                Select an employee to review monthly attendance details.
+                {selectedEmployeeId && selectedEmployeeId === linkedEmployeeId
+                  ? loading || refreshingEmployee
+                    ? 'Loading report...'
+                    : 'No attendance found for this employee in the selected month.'
+                  : 'Select an employee to review monthly attendance details.'}
               </div>
             ) : (
               <>

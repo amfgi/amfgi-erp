@@ -59,7 +59,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Open Admin → Companies → Company profile (or Settings if you have manage permission). Save contact details, default currency, and integration identifiers used when syncing with external systems.',
+            text: 'Open Settings → Administration → Companies → Company profile (or Settings if you have manage permission). Save contact details, default currency, and integration identifiers used when syncing with external systems.',
           },
           {
             type: 'steps',
@@ -106,13 +106,13 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Admin → Users assigns people to companies with a role. Admin → Roles defines permission presets (material view, stock in/out, job budget, HR modules, reports, settings). Users only see sidebar items their role allows.',
+            text: 'Settings → Administration → Users assigns people to companies with a role. Settings → Administration → Roles defines permission presets (material view, stock in/out, job budget, HR modules, reports, settings). Users only see sidebar items their role allows.',
           },
           {
             type: 'list',
             items: [
               'Grant stock permissions before handing out goods receipt or dispatch work.',
-              'Job view is required for Customers → Jobs and job-linked stock.',
+              'Job view is required for Operations → Jobs and job-linked stock.',
               'settings.manage unlocks company profile edits and stock master data.',
               'Linked employees get the self-service portal at /me.',
             ],
@@ -319,7 +319,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Routes: Stock → Goods receipt (/stock/goods-receipt) for the ledger; Receive (/stock/goods-receipt/receive) for data entry. Goods receipt is how stock enters the system — purchase deliveries, returns to stock, and opening balances posted as receipts.',
+            text: 'Routes: Purchase → Goods Receipt (/stock/goods-receipt) for the ledger; Receive (/stock/goods-receipt/receive) for data entry. Goods receipt is how stock enters the system — purchase deliveries, returns to stock, and opening balances posted as receipts.',
           },
           {
             type: 'steps',
@@ -360,7 +360,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Routes: Stock → Dispatch (/stock/dispatch) for history; Dispatch entry (/stock/dispatch/entry) for new stock-out. Dispatch issues FIFO-tracked materials to variation jobs. Consumption always uses oldest available batches first unless the material allows negative consumption.',
+            text: 'Routes: Operations → Dispatch (/stock/dispatch) for history; Dispatch entry (/stock/dispatch/entry) for new stock-out. Dispatch issues FIFO-tracked materials to variation jobs. Consumption always uses oldest available batches first unless the material allows negative consumption.',
           },
           {
             type: 'steps',
@@ -383,7 +383,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
               },
               {
                 title: 'Print dispatch note',
-                body: 'From list context menu, print using templates from Settings → Print format. Opens dispatch note print layout with job and material lines.',
+                body: 'From list context menu, print using templates from Settings → General → Print Format. Opens dispatch note print layout with job and material lines.',
               },
               {
                 title: 'Delete',
@@ -405,7 +405,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Routes: Stock → Dispatch → Delivery note tab, Stock quick action “Delivery note” (opens the list), or /stock/dispatch/delivery-note. A delivery note is a formal document of goods leaving toward a job site. It can be created standalone (custom lines only) or linked to existing dispatch transactions.',
+            text: 'Routes: Operations → Dispatch → Delivery note tab, Stock quick action “Delivery note” (opens the list), or /stock/dispatch/delivery-note. A delivery note is a formal document of goods leaving toward a job site. It can be created standalone (custom lines only) or linked to existing dispatch transactions.',
           },
           {
             type: 'list',
@@ -443,7 +443,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Routes: Stock → Job tracking (/stock/daily-quantity-log) and day editor (/stock/daily-quantity-log/[workDate]). Records daily output quantities for a customer job. A budget is optional: add an unbudgeted tracking item on the day when the job has no formula or material budget yet. This does not receive warehouse stock.',
+            text: 'Routes: Operations → Job Tracking (/stock/daily-quantity-log) and day editor (/stock/daily-quantity-log/[workDate]). Records daily output quantities for a customer job. A budget is optional: add an unbudgeted tracking item on the day when the job has no formula or material budget yet. This does not receive warehouse stock.',
           },
           {
             type: 'steps',
@@ -466,7 +466,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
             type: 'callout',
             variant: 'note',
             title: 'Factory stock is separate',
-            body: 'Material made for later jobs is received on Stock → Factory production. That increases warehouse stock and is not posted to a customer job. Dispatch it when a job uses it.',
+            body: 'Material made for later jobs is received on Operations → Factory Production. That increases warehouse stock and is not posted to a customer job. Dispatch it when a job uses it.',
           },
         ],
       },
@@ -476,7 +476,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Routes: Stock → Job budget (/stock/job-budget) and per-job editor (/stock/job-budget/[id]). Plans material quantities and estimated cost per variation job before dispatch. List shows all variation jobs with budget snapshot status, line counts, planned value, and pricing mode.',
+            text: 'Routes: Operations → Job Budget (/stock/job-budget) and per-job editor (/stock/job-budget/[id]). Plans material quantities and estimated cost per variation job before dispatch. List shows all variation jobs with budget snapshot status, line counts, planned value, and pricing mode.',
           },
           {
             type: 'steps',
@@ -511,7 +511,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Routes: Stock → Job budget → Formulas (/stock/job-budget/formulas), create (/formulas/new), edit (/formulas/[id]/edit). Reusable calculation templates that output material lines from numeric inputs.',
+            text: 'Routes: Operations → Job Budget → Formulas (/stock/job-budget/formulas), create (/formulas/new), edit (/formulas/[id]/edit). Reusable calculation templates that output material lines from numeric inputs.',
           },
           {
             type: 'list',
@@ -859,7 +859,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Every variation job belongs to one customer. Parent contract jobs group variations under one customer for reporting. From the customer list you can inspect linked jobs and jump to Customers → Jobs for full job management.',
+            text: 'Every variation job belongs to one customer. Parent contract jobs group variations under one customer for reporting. From the customer list you can inspect linked jobs and jump to Operations → Jobs for full job management.',
           },
         ],
       },
@@ -900,7 +900,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Customers → Jobs shows paginated variations with filters for customer, status, and parent/variation scope. Quick actions support edit, promote provisional jobs, import parent or variation sheets, and export.',
+            text: 'Operations → Jobs shows paginated variations with filters for customer, status, and parent/variation scope. Quick actions support edit, promote provisional jobs, import parent or variation sheets, and export.',
           },
           {
             type: 'steps',
@@ -939,7 +939,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Stock → Job budget plans material. Dispatch consumes stock against variations. Job detail pages show consumption costing and cost engine analysis comparing planned budget, issues, and production context.',
+            text: 'Operations → Job Budget plans material. Dispatch consumes stock against variations. Job detail pages show consumption costing and cost engine analysis comparing planned budget, issues, and production context.',
           },
         ],
       },
@@ -1026,7 +1026,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'HR in AMFGI is organized into sidebar groups: Schedule & Attendance, Employees, Employee Setup, Leave Management, Payroll, and My HR (self-service for linked employees). The legacy /hr URL redirects to schedule planning. Daily operations flow from published schedules → attendance capture → leave approvals → payroll preview.',
+            text: 'HR in AMFGI is in the sidebar under Human Resources (employees, attendance, fines, leave, holidays), Operations → Schedule Planning, and Settings → Human Resources (employment setup, leave types, salary). Linked employees use the self-service portal at /me. The legacy /hr URL redirects to schedule planning. Daily operations flow from published schedules → attendance capture → leave approvals → payroll preview.',
           },
           {
             type: 'callout',
@@ -1068,7 +1068,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Route: Schedule & Attendance → Schedule planning (/hr/schedule). Month calendar listing every work date with schedule status, assignment counts, and attendance readiness badges.',
+            text: 'Route: Operations → Schedule Planning (/hr/schedule). Month calendar listing every work date with schedule status, assignment counts, and attendance readiness badges.',
           },
           {
             type: 'list',
@@ -1132,7 +1132,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
               },
               {
                 title: 'Print',
-                body: 'Print work schedule using templates from Settings → Print format. Supports multi-assign worker numbering for driver trip plans.',
+                body: 'Print work schedule using templates from Settings → General → Print Format. Supports multi-assign worker numbering for driver trip plans.',
               },
             ],
           },
@@ -1140,7 +1140,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
             type: 'callout',
             variant: 'tip',
             title: 'Production log link',
-            body: 'Jobs scheduled for a date appear in Stock → Production log for that work date after the schedule exists.',
+            body: 'Jobs scheduled for a date appear in Operations → Job Tracking for that work date after the schedule exists.',
           },
         ],
       },
@@ -1150,7 +1150,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Route: Schedule & Attendance → Attendance management (/hr/attendance). Month overview of published schedule days with attendance progress — which days need data entry vs already saved.',
+            text: 'Route: Human Resources → Attendance Management (/hr/attendance). Month overview of published schedule days with attendance progress — which days need data entry vs already saved.',
           },
           {
             type: 'list',
@@ -1210,7 +1210,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Route: Schedule & Attendance → Employee attendance (/hr/attendance/employee). Edit one employee’s full month in a calendar grid instead of a single day sheet — useful for office staff monthly patterns or corrections across dates.',
+            text: 'Route: Employee details → Attendance (/hr/attendance/employee). Edit one employee’s full month in a calendar grid instead of a single day sheet — useful for office staff monthly patterns or corrections across dates.',
           },
           {
             type: 'list',
@@ -1229,7 +1229,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Routes: /hr/reports/attendance (summary list) and /hr/reports/attendance/builder (custom column layout). Aggregates approved attendance per employee for a selected month.',
+            text: 'Routes: Employee details → Monthly Attendance Reports (/hr/reports/attendance, summary list) and /hr/reports/attendance/builder (custom column layout). Aggregates approved attendance per employee for a selected month.',
           },
           {
             type: 'list',
@@ -1248,7 +1248,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Route: Employees → Employees (/hr/employees). Searchable directory with table or card grid view, status filters (Active, On leave, Suspended, Exited), import/export, and quick stats.',
+            text: 'Route: Human Resources → Employees (/hr/employees). Searchable directory with table or card grid view, status filters (Active, On leave, Suspended, Exited), import/export, and quick stats.',
           },
           {
             type: 'steps',
@@ -1307,7 +1307,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
             type: 'callout',
             variant: 'tip',
             title: 'Portal link',
-            body: 'When a user account is linked, the employee sees My HR at /me for profile, attendance, leave requests, and documents.',
+            body: 'When a user account is linked, the employee sees the employee portal at /me for profile, attendance, leave requests, and documents.',
           },
         ],
       },
@@ -1317,7 +1317,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Route: Employee Setup (/hr/employee-setup). Hub for employee master-data catalogs. Open each catalog from the hub page cards.',
+            text: 'Route: Settings → Human Resources → Employment Setup (/hr/employee-setup). Hub for employee master-data catalogs. Open each catalog from the hub page cards.',
           },
           {
             type: 'list',
@@ -1337,7 +1337,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Route: Employee Setup → Employee ID format (/hr/settings/employee-codes). Configure how new employee codes are generated per company.',
+            text: 'Route: Settings → Human Resources → Employment Setup → Employee ID format (/hr/settings/employee-codes). Configure how new employee codes are generated per company.',
           },
           {
             type: 'list',
@@ -1356,7 +1356,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Route: Employee Setup → Employment options (/hr/settings/employment-options). Company catalogs for dropdown fields used on employee profiles: departments, designations, workforce roles, visa sponsors, banks, and similar meta options.',
+            text: 'Route: Settings → Human Resources → Employment Setup → Employment options (/hr/settings/employment-options). Company catalogs for dropdown fields used on employee profiles: departments, designations, workforce roles, visa sponsors, banks, and similar meta options.',
           },
           {
             type: 'list',
@@ -1374,7 +1374,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Route: Employee Setup → Employee type timings (/hr/settings/employee-types). Defines default duty windows and basicHoursPerDay per employee type (office, driver, hybrid, worker).',
+            text: 'Route: Settings → Human Resources → Employment Setup → Employee type timings (/hr/settings/employee-types). Defines default duty windows and basicHoursPerDay per employee type (office, driver, hybrid, worker).',
           },
           {
             type: 'steps',
@@ -1397,7 +1397,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Route: Employee Setup → Expertise catalog (/hr/settings/expertises). Skills and trade labels (fiberglass, welding, driving, etc.) tagged on employee profiles for schedule filtering and reporting.',
+            text: 'Route: Settings → Human Resources → Employment Setup → Expertise catalog (/hr/settings/expertises). Skills and trade labels (fiberglass, welding, driving, etc.) tagged on employee profiles for schedule filtering and reporting.',
           },
         ],
       },
@@ -1407,7 +1407,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Route: Employee Setup → Document types (/hr/settings/document-types). Templates for employee file categories: passport, visa, labour card, driving license, etc. Each type can require expiry date and renewal reminders.',
+            text: 'Route: Settings → Human Resources → Employment Setup → Document types (/hr/settings/document-types). Templates for employee file categories: passport, visa, labour card, driving license, etc. Each type can require expiry date and renewal reminders.',
           },
           {
             type: 'list',
@@ -1424,7 +1424,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Route: Leave Management → Leave management (/hr/leave). HR inbox for all leave requests with pending, approved, and historical filters.',
+            text: 'Route: Human Resources → Leave Management (/hr/leave). HR inbox for all leave requests with pending, approved, and historical filters.',
           },
           {
             type: 'steps',
@@ -1451,7 +1451,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
             type: 'callout',
             variant: 'note',
             title: 'Employee submissions',
-            body: 'Employees submit from My HR → My Leave (/me/leave). Approved requests appear here and in attendance.',
+            body: 'Employees submit from the employee portal → My Leave (/me/leave). Approved requests appear here and in attendance.',
           },
         ],
       },
@@ -1461,7 +1461,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Route: Leave Management → Leave balances (/hr/leave/balances). Per-employee, per-year entitlement tracking for leave types that deduct from balance (typically annual leave).',
+            text: 'Route: Employee details → Leave Balance, or Human Resources → Leave Management → Leave balances (/hr/leave/balances). Per-employee, per-year entitlement tracking for leave types that deduct from balance (typically annual leave).',
           },
           {
             type: 'list',
@@ -1480,7 +1480,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Route: Leave Management → Leave types (/hr/settings/leave-types). Configure company leave policies. Requires hr.payroll.settings.',
+            text: 'Route: Settings → Human Resources → Leave Types (/hr/settings/leave-types). Configure company leave policies. Requires hr.payroll.settings.',
           },
           {
             type: 'list',
@@ -1503,7 +1503,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Route: Payroll → Payroll preview (/hr/payroll/preview). Live calculation for a calendar month before locking payroll. Requires hr.payroll.compensation.',
+            text: 'Route: Employee details → Payroll Preview (/hr/payroll/preview). Clear the employee filter to see all employees. Live calculation for a calendar month before locking payroll. Requires hr.payroll.compensation.',
           },
           {
             type: 'steps',
@@ -1553,7 +1553,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Routes: Payroll → Salary structure (/hr/settings/salary-structure) and Salary components (/hr/settings/salary-component). Optional recurring earnings and deductions beyond basic pay type calculation.',
+            text: 'Routes: Settings → Human Resources → Salary Structure (/hr/settings/salary-structure) and Salary Components (/hr/settings/salary-component). Optional recurring earnings and deductions beyond basic pay type calculation.',
           },
           {
             type: 'list',
@@ -1572,7 +1572,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Route: Payroll → Company holidays (/hr/settings/company-holidays). Mark public holidays and company shutdown days. Affects attendance expectations and pay type holiday pay structure resolution.',
+            text: 'Route: Human Resources → Holidays Management (/hr/settings/company-holidays). Mark public holidays and company shutdown days. Affects attendance expectations and pay type holiday pay structure resolution.',
           },
           {
             type: 'list',
@@ -1586,11 +1586,11 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
       },
       {
         id: 'my-hr',
-        title: 'My HR (employee portal)',
+        title: 'Employee portal',
         blocks: [
           {
             type: 'paragraph',
-            text: 'Route: My HR (/me) — visible only when the signed-in user is linked to an employee record. Self-service without full ERP permissions.',
+            text: 'Route: Employee portal (/me) — visible only when the signed-in user is linked to an employee record. Self-service without full ERP permissions.',
           },
           {
             type: 'list',

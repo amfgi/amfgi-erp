@@ -346,6 +346,8 @@ export function EmployeeProfileView({ employeeId }: { employeeId: string }) {
   const canEdit = isSA || perms.includes('hr.employee.edit');
   const canDelete = isSA || perms.includes('hr.employee.delete');
   const canPayroll = isSA || perms.includes('hr.payroll.compensation');
+  const canAttendance = isSA || perms.includes('hr.attendance.view');
+  const canLeave = isSA || perms.includes('hr.leave.view');
   const canCompensation = session?.user ? canHrCompensationView(session.user) : false;
   const canCompensationAdd = session?.user ? canHrCompensationAddPackage(session.user) : false;
   const canCompensationRecordChange = session?.user ? canHrCompensationRecordChange(session.user) : false;
@@ -1075,18 +1077,7 @@ export function EmployeeProfileView({ employeeId }: { employeeId: string }) {
               {tenure && <p className="text-xs text-slate-500">{tenure}</p>}
             </div>
           </div>
-          <div className="flex shrink-0 flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="secondary"
-              data-nav-href={readHrEmployeesDirectoryUrl()}
-              onClick={() => {
-                if (!confirmOverviewLeave()) return;
-                router.push(readHrEmployeesDirectoryUrl());
-              }}
-            >
-              Back to directory
-            </Button>
+          <div className="flex flex-wrap gap-2 lg:justify-end">
             <Button
               type="button"
               variant="secondary"
@@ -1097,8 +1088,60 @@ export function EmployeeProfileView({ employeeId }: { employeeId: string }) {
                 router.push(`/hr/employees/history${company}`);
               }}
             >
-              History report
+              History & Report
             </Button>
+            {canPayroll ? (
+              <Button
+                type="button"
+                variant="secondary"
+                data-nav-href={`/hr/payroll/preview?employeeId=${encodeURIComponent(employeeId)}`}
+                onClick={() => {
+                  if (!confirmOverviewLeave()) return;
+                  router.push(`/hr/payroll/preview?employeeId=${encodeURIComponent(employeeId)}`);
+                }}
+              >
+                Payroll Preview
+              </Button>
+            ) : null}
+            {canLeave ? (
+              <Button
+                type="button"
+                variant="secondary"
+                data-nav-href={`/hr/leave/balances?employeeId=${encodeURIComponent(employeeId)}`}
+                onClick={() => {
+                  if (!confirmOverviewLeave()) return;
+                  router.push(`/hr/leave/balances?employeeId=${encodeURIComponent(employeeId)}`);
+                }}
+              >
+                Leave Balance
+              </Button>
+            ) : null}
+            {canAttendance ? (
+              <Button
+                type="button"
+                variant="secondary"
+                data-nav-href={`/hr/attendance/employee?employeeId=${encodeURIComponent(employeeId)}`}
+                onClick={() => {
+                  if (!confirmOverviewLeave()) return;
+                  router.push(`/hr/attendance/employee?employeeId=${encodeURIComponent(employeeId)}`);
+                }}
+              >
+                Attendance
+              </Button>
+            ) : null}
+            {canAttendance ? (
+              <Button
+                type="button"
+                variant="secondary"
+                data-nav-href={`/hr/reports/attendance?employeeId=${encodeURIComponent(employeeId)}`}
+                onClick={() => {
+                  if (!confirmOverviewLeave()) return;
+                  router.push(`/hr/reports/attendance?employeeId=${encodeURIComponent(employeeId)}`);
+                }}
+              >
+                Monthly Attendance Reports
+              </Button>
+            ) : null}
             {canDelete ? (
               <Button
                 type="button"
@@ -1868,7 +1911,7 @@ export function EmployeeProfileView({ employeeId }: { employeeId: string }) {
                 >
                   <form onSubmit={addDocument} className="space-y-4">
                     {!canAddDocuments ? (
-                      <p className="text-sm text-amber-200/90">No document types yet. Add them from Employee Setup {'>'} Document types.</p>
+                      <p className="text-sm text-amber-200/90">No document types yet. Add them from Settings {'>'} Human Resources {'>'} Employment Setup {'>'} Document types.</p>
                     ) : (
                     <div className="grid gap-4 sm:grid-cols-2">
                     <label className="block">

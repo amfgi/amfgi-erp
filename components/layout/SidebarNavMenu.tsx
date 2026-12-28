@@ -31,7 +31,6 @@ import {
   isSidebarPathActive,
   SIDEBAR_NAV_ENTRIES,
   SIDEBAR_SELF_SERVICE_ENTRIES,
-  sidebarChildHrefs,
   type SidebarNavChild,
   type SidebarNavChildGroup,
   type SidebarNavEntry,
@@ -88,11 +87,11 @@ function SidebarNavNestedGroup({
 
   return (
     <SidebarMenuSubItem>
-      <Collapsible open={open} onOpenChange={setOpen} className="group/leave">
+      <Collapsible open={open} onOpenChange={setOpen} className="group/nested">
         <SidebarMenuSubButton asChild isActive={groupActive}>
           <CollapsibleTrigger>
             <span className="truncate">{group.label}</span>
-            <ChevronRight className="ml-auto size-3.5 transition-transform duration-200 group-data-[state=open]/leave:rotate-90" />
+            <ChevronRight className="ml-auto size-3.5 transition-transform duration-200 group-data-[state=open]/nested:rotate-90" />
           </CollapsibleTrigger>
         </SidebarMenuSubButton>
         <CollapsibleContent>
@@ -169,7 +168,6 @@ function SidebarNavGroupItem({
   const groupActive = isSidebarGroupActive(pathname, group, siblingHrefs);
   const [open, setOpen] = useState(groupActive);
   const Icon = group.icon;
-  const childHrefs = sidebarChildHrefs(group.children);
   const showOverview =
     Boolean(group.href) && !group.children.some((child) => !isSidebarChildGroup(child) && child.href === group.href);
 
@@ -194,7 +192,7 @@ function SidebarNavGroupItem({
                 <Link
                   href={group.href}
                   onClick={onNavigate}
-                  className={isSidebarPathActive(pathname, group.href, childHrefs) ? 'bg-accent' : undefined}
+                  className={isSidebarPathActive(pathname, group.href, siblingHrefs) ? 'bg-accent' : undefined}
                 >
                   Overview
                 </Link>
@@ -211,7 +209,7 @@ function SidebarNavGroupItem({
                         href={link.href}
                         onClick={onNavigate}
                         className={
-                          isSidebarPathActive(pathname, link.href, childHrefs) ? 'bg-accent' : undefined
+                          isSidebarPathActive(pathname, link.href, siblingHrefs) ? 'bg-accent' : undefined
                         }
                       >
                         {link.label}
@@ -225,7 +223,7 @@ function SidebarNavGroupItem({
                     href={child.href}
                     onClick={onNavigate}
                     className={
-                      isSidebarPathActive(pathname, child.href, childHrefs) ? 'bg-accent' : undefined
+                      isSidebarPathActive(pathname, child.href, siblingHrefs) ? 'bg-accent' : undefined
                     }
                   >
                     {child.label}
@@ -255,7 +253,7 @@ function SidebarNavGroupItem({
               <SidebarMenuSubItem>
                 <SidebarMenuSubButton
                   asChild
-                  isActive={isSidebarPathActive(pathname, group.href, childHrefs)}
+                  isActive={isSidebarPathActive(pathname, group.href, siblingHrefs)}
                 >
                   <Link href={group.href} onClick={onNavigate}>
                     <span>Overview</span>
@@ -267,7 +265,7 @@ function SidebarNavGroupItem({
               items={group.children}
               pathname={pathname}
               onNavigate={onNavigate}
-              siblingHrefs={childHrefs}
+              siblingHrefs={siblingHrefs}
             />
           </SidebarMenuSub>
         </CollapsibleContent>

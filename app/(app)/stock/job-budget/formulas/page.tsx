@@ -146,7 +146,7 @@ export default function StockFormulaLibraryPage() {
     return (
       <div className="flex w-full min-w-0 flex-col gap-5">
         <Alert>
-          <AlertDescription>You need the Stock — Formula → View permission to view formulas.</AlertDescription>
+          <AlertDescription>You need the Operations — Job Budget formulas → View permission to view formulas.</AlertDescription>
         </Alert>
       </div>
     );

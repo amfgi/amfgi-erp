@@ -131,7 +131,7 @@ export default function StockJobBudgetPage() {
       <div className="flex w-full min-w-0 flex-col gap-5">
         <Alert>
           <AlertDescription>
-            You need the Stock — Job budget → View permission to open job budget.
+            You need the Operations — Job Budget → View permission to open job budget.
           </AlertDescription>
         </Alert>
       </div>

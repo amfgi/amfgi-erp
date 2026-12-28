@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { RefreshCw, SlidersHorizontal } from 'lucide-react';
@@ -67,6 +68,7 @@ function formatDays(value: number) {
 }
 
 export default function LeaveBalancesPage() {
+  const linkedEmployeeId = useSearchParams().get('employeeId') ?? '';
   const { data: session } = useSession();
   const companyId = session?.user?.activeCompanyId ?? '';
   const perms = (session?.user?.permissions ?? []) as string[];
@@ -118,7 +120,8 @@ export default function LeaveBalancesPage() {
 
   const visibleRows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return rows;
+    // Opened from an employee profile: show that employee until the user searches.
+    if (!q) return linkedEmployeeId ? rows.filter((row) => row.employeeId === linkedEmployeeId) : rows;
     return rows.filter((row) =>
       [
         row.employee.fullName,
@@ -131,7 +134,7 @@ export default function LeaveBalancesPage() {
         .toLowerCase()
         .includes(q),
     );
-  }, [rows, search]);
+  }, [rows, search, linkedEmployeeId]);
 
   const totals = useMemo(() => {
     return visibleRows.reduce(

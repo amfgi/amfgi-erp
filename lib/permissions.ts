@@ -291,7 +291,7 @@ export const PERMISSION_GROUPS: Array<{
   perms: Array<{ key: Permission; label: string }>;
 }> = [
   {
-    group: 'Materials',
+    group: 'Stock — Materials',
     perms: [
       { key: P.MATERIAL_VIEW,   label: 'View'   },
       { key: P.MATERIAL_CREATE, label: 'Create' },
@@ -300,7 +300,7 @@ export const PERMISSION_GROUPS: Array<{
     ],
   },
   {
-    group: 'Jobs',
+    group: 'Operations — Jobs',
     perms: [
       { key: P.JOB_VIEW,   label: 'View'   },
       { key: P.JOB_CREATE, label: 'Create' },
@@ -309,7 +309,7 @@ export const PERMISSION_GROUPS: Array<{
     ],
   },
   {
-    group: 'Customers',
+    group: 'Sales — Customers',
     perms: [
       { key: P.CUSTOMER_VIEW,   label: 'View'   },
       { key: P.CUSTOMER_CREATE, label: 'Create' },
@@ -322,16 +322,16 @@ export const PERMISSION_GROUPS: Array<{
     perms: [
       { key: P.SALES_QUERY_VIEW, label: 'Queries view' },
       { key: P.SALES_QUERY_MANAGE, label: 'Queries manage' },
-      { key: P.SALES_QUOTATION_VIEW, label: 'Quotations view' },
-      { key: P.SALES_QUOTATION_MANAGE, label: 'Quotations manage' },
-      { key: P.SALES_PURCHASE_ORDERS_VIEW, label: 'Purchase orders view' },
-      { key: P.SALES_PURCHASE_ORDERS_MANAGE, label: 'Purchase orders manage' },
+      { key: P.SALES_QUOTATION_VIEW, label: 'Quotation view' },
+      { key: P.SALES_QUOTATION_MANAGE, label: 'Quotation manage' },
+      { key: P.SALES_PURCHASE_ORDERS_VIEW, label: 'Purchase Orders, Proforma Invoices & Invoices view' },
+      { key: P.SALES_PURCHASE_ORDERS_MANAGE, label: 'Purchase Orders, Proforma Invoices & Invoices manage' },
       { key: P.SALES_QUERY_NOTICE, label: 'Query notice' },
       { key: P.SALES_QUOTATION_NOTICE, label: 'Quotation notice' },
     ],
   },
   {
-    group: 'Suppliers',
+    group: 'Purchase — Suppliers',
     perms: [
       { key: P.SUPPLIER_VIEW,   label: 'View'   },
       { key: P.SUPPLIER_CREATE, label: 'Create' },
@@ -342,7 +342,7 @@ export const PERMISSION_GROUPS: Array<{
   {
     group: 'Transactions',
     perms: [
-      { key: P.TXN_STOCK_IN,  label: 'Receive Stock'    },
+      { key: P.TXN_STOCK_IN,  label: 'Local Purchase Order, Goods Receipt & Factory Production' },
       { key: P.TXN_STOCK_OUT, label: 'Dispatch'         },
       { key: P.TXN_RETURN,    label: 'Return'           },
       { key: P.TXN_TRANSFER,  label: 'Inter-Company Transfer' },
@@ -353,21 +353,21 @@ export const PERMISSION_GROUPS: Array<{
     ],
   },
   {
-    group: 'Stock — Job budget',
+    group: 'Operations — Job Budget',
     perms: [
       { key: P.STOCK_JOB_BUDGET_VIEW, label: 'View' },
       { key: P.STOCK_JOB_BUDGET_EDIT, label: 'Edit' },
     ],
   },
   {
-    group: 'Stock — Formula',
+    group: 'Operations — Job Budget formulas',
     perms: [
       { key: P.STOCK_FORMULA_VIEW, label: 'View' },
       { key: P.STOCK_FORMULA_EDIT, label: 'Edit' },
     ],
   },
   {
-    group: 'Stock — Job tracking',
+    group: 'Operations — Job Tracking & Production Tracker',
     perms: [
       { key: P.STOCK_PRODUCTION_LOG_VIEW, label: 'View' },
       { key: P.STOCK_PRODUCTION_LOG_EDIT, label: 'Edit / finalize' },
@@ -392,7 +392,7 @@ export const PERMISSION_GROUPS: Array<{
     perms: [{ key: P.REPORT_VIEW, label: 'View Reports' }],
   },
   {
-    group: 'User Management',
+    group: 'Settings — Users',
     perms: [
       { key: P.USER_VIEW,   label: 'View'   },
       { key: P.USER_CREATE, label: 'Create' },
@@ -401,30 +401,30 @@ export const PERMISSION_GROUPS: Array<{
     ],
   },
   {
-    group: 'Role Management',
+    group: 'Settings — Roles',
     perms: [{ key: P.ROLE_MANAGE, label: 'Manage Roles' }],
   },
   {
-    group: 'Accounting',
-    perms: [{ key: P.ACCOUNTING_MANAGE, label: 'Chart, journal, trial balance, pay bills, and reports' }],
+    group: 'Finance & Accounts',
+    perms: [{ key: P.ACCOUNTING_MANAGE, label: 'All Finance & Accounts pages and Accounts Types' }],
   },
   {
-    group: 'Settings — Workspace',
+    group: 'Settings — General',
     perms: [
-      { key: P.SETTINGS_PRINT_FORMAT, label: 'Print formats' },
+      { key: P.SETTINGS_PRINT_FORMAT, label: 'Print Format' },
       { key: P.SETTINGS_STORAGE, label: 'Storage (Google Drive)' },
-      { key: P.SETTINGS_MEDIA, label: 'Media library' },
-      { key: P.SETTINGS_EMAIL, label: 'Email delivery' },
-      { key: P.SETTINGS_API, label: 'API center' },
-      { key: P.SETTINGS_SERIAL, label: 'Serial numbers' },
+      { key: P.SETTINGS_MEDIA, label: 'Media' },
+      { key: P.SETTINGS_EMAIL, label: 'Email' },
+      { key: P.SETTINGS_API, label: 'API Center' },
+      { key: P.SETTINGS_SERIAL, label: 'Serial Number' },
     ],
   },
   {
     group: 'Settings — Master data',
-    perms: [{ key: P.SETTINGS_MANAGE, label: 'Manage master data (full legacy access)' }],
+    perms: [{ key: P.SETTINGS_MANAGE, label: 'Master data, all Settings — General and Finance & Accounts pages (full legacy access)' }],
   },
   {
-    group: 'Company Management',
+    group: 'Settings — Companies',
     perms: [
       { key: P.COMPANY_VIEW,   label: 'View'   },
       { key: P.COMPANY_CREATE, label: 'Create' },
@@ -432,7 +432,7 @@ export const PERMISSION_GROUPS: Array<{
     ],
   },
   {
-    group: 'HR — Employees',
+    group: 'Human Resources — Employees',
     perms: [
       { key: P.HR_EMPLOYEE_VIEW, label: 'View' },
       { key: P.HR_EMPLOYEE_CREATE, label: 'Create' },
@@ -441,7 +441,7 @@ export const PERMISSION_GROUPS: Array<{
     ],
   },
   {
-    group: 'HR — Documents',
+    group: 'Human Resources — Employee documents',
     perms: [
       { key: P.HR_DOCUMENT_VIEW, label: 'View' },
       { key: P.HR_DOCUMENT_CREATE, label: 'Create' },
@@ -450,7 +450,7 @@ export const PERMISSION_GROUPS: Array<{
     ],
   },
   {
-    group: 'HR — Schedule',
+    group: 'Operations — Schedule Planning',
     perms: [
       { key: P.HR_SCHEDULE_VIEW, label: 'View' },
       { key: P.HR_SCHEDULE_EDIT, label: 'Edit' },
@@ -458,7 +458,7 @@ export const PERMISSION_GROUPS: Array<{
     ],
   },
   {
-    group: 'HR — Attendance',
+    group: 'Human Resources — Attendance Management',
     perms: [
       { key: P.HR_ATTENDANCE_VIEW, label: 'View' },
       { key: P.HR_ATTENDANCE_EDIT, label: 'Edit' },
@@ -466,7 +466,7 @@ export const PERMISSION_GROUPS: Array<{
     ],
   },
   {
-    group: 'HR — Document types',
+    group: 'Settings — Employment Setup: Document types',
     perms: [
       { key: P.HR_DOCUMENT_TYPE_VIEW, label: 'View' },
       { key: P.HR_DOCUMENT_TYPE_CREATE, label: 'Create' },
@@ -476,7 +476,7 @@ export const PERMISSION_GROUPS: Array<{
     ],
   },
   {
-    group: 'HR — Leave',
+    group: 'Human Resources — Leave Management',
     perms: [
       { key: P.HR_LEAVE_VIEW, label: 'View leave requests' },
       { key: P.HR_LEAVE_APPROVE, label: 'Approve / reject leave' },
@@ -485,14 +485,14 @@ export const PERMISSION_GROUPS: Array<{
     ],
   },
   {
-    group: 'HR — Payroll setup',
+    group: 'Human Resources — Payroll & setup',
     perms: [
-      { key: P.HR_PAYROLL_SETTINGS, label: 'Manage salary structure' },
-      { key: P.HR_PAYROLL_COMPENSATION, label: 'Payroll preview' },
+      { key: P.HR_PAYROLL_SETTINGS, label: 'Holidays Management, Leave Types, Salary Structure & Salary Components' },
+      { key: P.HR_PAYROLL_COMPENSATION, label: 'Payroll Preview & Fine Management' },
     ],
   },
   {
-    group: 'HR — Compensation',
+    group: 'Human Resources — Compensation',
     perms: [
       { key: P.HR_COMPENSATION_VIEW, label: 'View' },
       { key: P.HR_COMPENSATION_CREATE, label: 'Create' },
@@ -501,7 +501,7 @@ export const PERMISSION_GROUPS: Array<{
     ],
   },
   {
-    group: 'HR — Visa & Contract',
+    group: 'Human Resources — Visa & Contract',
     perms: [
       { key: P.HR_VISA_VIEW, label: 'View' },
       { key: P.HR_VISA_CREATE, label: 'Create' },
@@ -510,7 +510,7 @@ export const PERMISSION_GROUPS: Array<{
     ],
   },
   {
-    group: 'HR — Account access',
+    group: 'Human Resources — Account access',
     perms: [
       { key: P.HR_ACCOUNT_ACCESS_VIEW, label: 'View' },
       { key: P.HR_ACCOUNT_ACCESS_CREATE, label: 'Create / link login' },
