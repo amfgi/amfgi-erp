@@ -9,6 +9,8 @@ import {
 } from '@/lib/utils/transactionBatchLinks';
 import { buildManualStockAdjustmentNote } from '@/lib/utils/manualStockAdjustment';
 import { applyMaterialWarehouseDelta, resolveEffectiveWarehouse } from '@/lib/warehouses/stockWarehouses';
+import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
+import { isNonStock, movementCost, movementLinks } from '@/lib/materials/nonStock';
 
 type Tx = Prisma.TransactionClient;
 
@@ -46,11 +48,14 @@ export async function applyManualStockAdjustmentApproval(args: {
       id: true,
       name: true,
       unit: true,
+      stockType: true,
       unitCost: true,
     },
   });
 
   if (!material) throw new Error('Material not found for manual adjustment');
+
+  if (isNonStock(material.stockType)) await ensureAccountingDefaults(tx, companyId);
 
   const effectiveWarehouse = await resolveEffectiveWarehouse(tx, {
     companyId,
@@ -104,8 +109,8 @@ export async function applyManualStockAdjustmentApproval(args: {
         quantity: quantityDelta,
         notes,
         date: appliedAt,
-        totalCost: quantityDelta * unitCost,
-        averageCost: unitCost,
+        totalCost: movementCost(material.stockType, quantityDelta * unitCost),
+        averageCost: movementCost(material.stockType, unitCost),
         ...actor,
       },
       include: {
@@ -122,7 +127,7 @@ export async function applyManualStockAdjustmentApproval(args: {
       userId: actor.performedByUserId ?? null,
       transactionId: adjustmentTxn.id,
       materialId: payload.materialId,
-      value: quantityDelta * unitCost,
+      value: movementCost(material.stockType, quantityDelta * unitCost),
     });
     return adjustmentTxn;
   }
@@ -225,6 +230,7 @@ export async function applyManualStockAdjustmentApproval(args: {
     -adjustmentQty
   );
 
+  const adjustmentCost = movementCost(material.stockType, fifoResult.totalCost);
   const adjustmentTxn = await tx.transaction.create({
     data: {
       companyId,
@@ -234,8 +240,8 @@ export async function applyManualStockAdjustmentApproval(args: {
       quantity: quantityDelta,
       notes,
       date: appliedAt,
-      totalCost: -fifoResult.totalCost,
-      averageCost: adjustmentQty > 0 ? fifoResult.totalCost / adjustmentQty : 0,
+      totalCost: 0 - adjustmentCost,
+      averageCost: adjustmentQty > 0 ? adjustmentCost / adjustmentQty : 0,
       ...actor,
     },
     include: {
@@ -248,13 +254,13 @@ export async function applyManualStockAdjustmentApproval(args: {
     },
   });
 
-  await createTransactionBatchRecords(tx, adjustmentTxn.id, batchLinkData);
+  await createTransactionBatchRecords(tx, adjustmentTxn.id, movementLinks(material.stockType, batchLinkData));
   await postStockAdjustmentEntry(tx, {
     companyId,
     userId: actor.performedByUserId ?? null,
     transactionId: adjustmentTxn.id,
     materialId: payload.materialId,
-    value: -fifoResult.totalCost,
+    value: 0 - adjustmentCost,
   });
 
   return adjustmentTxn;

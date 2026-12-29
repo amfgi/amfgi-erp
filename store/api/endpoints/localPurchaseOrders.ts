@@ -9,7 +9,12 @@ export type LocalPurchaseOrderLine = {
   unit: string;
   quantity: number;
   quantityUomId: string | null;
+  /** In the default currency. */
   unitCost: number;
+  /** The rate on the sheet, when the LPO is in another currency. */
+  currencyUnitCost?: number;
+  /** In the default currency, when the LPO is in another one. The lines add up to the subtotal. */
+  lineTotal?: number;
   warehouseId: string;
   warehouseName: string;
   orderedQty: number;

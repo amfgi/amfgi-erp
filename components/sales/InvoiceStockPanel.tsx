@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { hasColumn, richLines, rowMaterialId, rowMoney, type ProformaDocument } from '@/lib/sales/proformaDocument';
+import { documentDecimals } from '@/lib/money/documentCurrency';
 import type { InvoiceMaterialStock } from '@/lib/sales/invoiceStock';
 import { lineTakesStock, takesStockByRule } from '@/lib/sales/invoiceStockRules';
 
@@ -15,7 +16,7 @@ function stockRows(document: ProformaDocument, hasJob: boolean) {
   const usePercent = hasColumn(document, 'percent');
   return document.rows.flatMap((row) => {
     const materialId = rowMaterialId(row);
-    const money = rowMoney(row, usePercent);
+    const money = rowMoney(row, usePercent, documentDecimals(document));
     if (!materialId || !money) return [];
     const takeStock = row.stock ? row.stock === 'take' : null;
     return [{

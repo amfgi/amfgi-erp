@@ -1,5 +1,6 @@
 import { materialStockValue, splitFils } from '@/lib/accounting/stockLedger';
 import { isWarehouseTransferReceiptNumber } from '@/lib/stock/warehouseTransferConstants';
+import { isNonStock } from '@/lib/materials/nonStock';
 import { roundStockQty } from '@/lib/utils/decimal';
 
 export type MaterialBatchInput = {
@@ -71,9 +72,10 @@ export function compareFifoBatches(left: MaterialBatchInput, right: MaterialBatc
 
 /**
  * The batches that still hold stock, in the order dispatch takes them: oldest first inside each warehouse.
- * Adds up to the stock on hand and to the stock value of the material.
+ * Adds up to the stock on hand and to the stock value of the material, which is zero for Non-Stock.
  */
 export function materialBatchStock(input: {
+  stockType: string;
   currentStock: number;
   unitCost: number;
   batches: MaterialBatchInput[];
@@ -87,11 +89,12 @@ export function materialBatchStock(input: {
         compareFifoBatches(left, right),
     );
   const rest = roundStockQty(input.currentStock - open.reduce((sum, batch) => sum + batch.quantityAvailable, 0));
-  const totalFils = Math.round(materialStockValue({ ...input, batches: open }) * 100);
+  const valued = !isNonStock(input.stockType);
+  const totalFils = valued ? Math.round(materialStockValue({ ...input, batches: open }) * 100) : 0;
   // Rounded so that the rows add up to the total that is shown.
   const shares = splitFils(totalFils, [
-    ...open.map((batch) => ({ amount: batch.quantityAvailable * batch.unitCost })),
-    ...(rest !== 0 ? [{ amount: rest * input.unitCost }] : []),
+    ...open.map((batch) => ({ amount: valued ? batch.quantityAvailable * batch.unitCost : 0 })),
+    ...(rest !== 0 ? [{ amount: valued ? rest * input.unitCost : 0 }] : []),
   ]);
 
   return {

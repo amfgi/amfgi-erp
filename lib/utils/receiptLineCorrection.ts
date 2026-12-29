@@ -15,7 +15,7 @@ import {
 import { assertReceiptPrepaidNotUsedLater } from '@/lib/stock/lpoBillState';
 import { decimalEqualsNullable, decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { inventoryPriceFromReceiptLine } from '@/lib/stock/receiptInventoryPrice';
-import { repriceMovedLayer } from '@/lib/stock/movedStockCost';
+import { issueCostAfterCorrection, repriceMovedLayer } from '@/lib/stock/movedStockCost';
 import { resolveFactorToBase } from '@/lib/utils/materialUomDb';
 import { recalculateAssemblyAncestorsTx } from '@/lib/utils/materialAssembly';
 import { buildReceiptPriceLogNote, receiptNumberFromPriceLogNote } from '@/lib/utils/priceLogNotes';
@@ -107,7 +107,7 @@ type LoadedBatch = {
   quantityAvailable: Prisma.Decimal;
   unitCost: Prisma.Decimal;
   totalCost: Prisma.Decimal;
-  material: { id: string; name: string; unit: string } | null;
+  material: { id: string; name: string; unit: string; stockType?: string } | null;
   transactionLinks: Array<{
     id: string;
     transactionId: string;
@@ -142,6 +142,15 @@ function quantityAdjustedFromLinks(
       ? sum + decimalToNumberOrZero(link.quantityFromBatch)
       : sum;
   }, 0);
+}
+
+function linkCostAfter(batch: LoadedBatch, link: LoadedBatch['transactionLinks'][number], unitCostAfter: number) {
+  return issueCostAfterCorrection({
+    stockType: batch.material?.stockType,
+    issueUnitCost: decimalToNumberOrZero(link.unitCost),
+    layerUnitCostBefore: decimalToNumberOrZero(batch.unitCost),
+    layerUnitCostAfter: unitCostAfter,
+  });
 }
 
 export function buildLinePlan(
@@ -181,7 +190,7 @@ export function buildLinePlan(
 
     const quantityFromBatch = decimalToNumberOrZero(link.quantityFromBatch);
     const costBefore = decimalToNumberOrZero(link.costAmount);
-    const costAfter = quantityFromBatch * unitCostAfter;
+    const costAfter = quantityFromBatch * linkCostAfter(batch, link, unitCostAfter);
     const existing = downstreamByTransaction.get(link.transactionId);
 
     if (existing) {
@@ -243,7 +252,7 @@ async function loadReceiptBatches(
       id: { in: batchIds },
     },
     include: {
-      material: { select: { id: true, name: true, unit: true } },
+      material: { select: { id: true, name: true, unit: true, stockType: true } },
       transactionLinks: {
         include: {
           transaction: {
@@ -621,12 +630,13 @@ export async function applyReceiptLineCorrections(args: {
       if (link.transaction.type === 'REVERSAL') continue;
 
       const quantityFromBatch = decimalToNumberOrZero(link.quantityFromBatch);
-      const costAfter = quantityFromBatch * plan.after.unitCost;
+      const unitCostAfter = linkCostAfter(batch, link, plan.after.unitCost);
+      const costAfter = quantityFromBatch * unitCostAfter;
 
       await tx.transactionBatch.update({
         where: { id: link.id },
         data: {
-          unitCost: d(plan.after.unitCost),
+          unitCost: d(unitCostAfter),
           costAmount: d(costAfter),
         },
       });
@@ -637,6 +647,7 @@ export async function applyReceiptLineCorrections(args: {
       if (link.transaction.type === 'TRANSFER_OUT') {
         const moved = await repriceMovedLayer(tx, {
           companyId,
+          stockType: batch.material?.stockType,
           transferOutId: link.transactionId,
           sourceBatchId: batch.id,
           quantity: quantityFromBatch,

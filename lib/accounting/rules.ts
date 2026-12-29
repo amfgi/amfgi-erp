@@ -147,7 +147,7 @@ export const CHART_ACCOUNTS = [
   { key: 'other_selling_expenses', name: 'Other selling expenses', typeKey: 'expense', protected: false },
   { key: 'advertising_expenses', name: 'Other Types of Expenses-Advertising Expenses', typeKey: 'expense', protected: false },
   { key: 'payroll_expenses', name: 'Payroll Expenses', typeKey: 'expense', protected: false },
-  { key: 'purchases', name: 'Purchases', typeKey: 'expense', protected: false },
+  { key: 'purchases', name: 'Purchases', typeKey: 'expense', protected: true },
   { key: 'rent_or_lease_payments', name: 'Rent or lease payments', typeKey: 'expense', protected: false },
   { key: 'repairs_and_maintenance', name: 'Repairs and Maintenance', typeKey: 'expense', protected: false },
   { key: 'shipping_and_delivery_expense', name: 'Shipping and delivery expense', typeKey: 'expense', protected: false },
@@ -406,10 +406,10 @@ export function planChartSeed(input: {
   const plannedTypeKey = new Map<string, ChartTypeKey>();
 
   const groups = input.scope === 'protected'
-    ? CHART_GROUPS.filter((row) => CHART_TYPES.some((type) => type.groupKey === row.key && isPostingTypeKey(type.key)) || row.key === 'cost_of_goods_sold' || row.key === 'equity')
+    ? CHART_GROUPS.filter((row) => CHART_TYPES.some((type) => type.groupKey === row.key && isPostingTypeKey(type.key)) || row.key === 'cost_of_goods_sold' || row.key === 'expense' || row.key === 'equity')
     : CHART_GROUPS;
   const types = input.scope === 'protected'
-    ? CHART_TYPES.filter((row) => isPostingTypeKey(row.key) || row.key === 'cost_of_goods_sold' || row.key === 'current_assets' || row.key === 'equity')
+    ? CHART_TYPES.filter((row) => isPostingTypeKey(row.key) || row.key === 'cost_of_goods_sold' || row.key === 'expense' || row.key === 'current_assets' || row.key === 'equity')
     : CHART_TYPES;
   const accounts = input.scope === 'protected'
     ? CHART_ACCOUNTS.filter((row) => row.protected)

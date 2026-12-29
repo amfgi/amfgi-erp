@@ -7,6 +7,7 @@ import toast from 'react-hot-toast';
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { cn } from '@/lib/utils';
 import { readApiJson } from '@/lib/utils/readApiResponse';
 
@@ -43,6 +44,7 @@ export default function EmployeeAllowancesPanel({
   companyId?: string;
   canEdit: boolean;
 }) {
+  const currencyCode = useCompanyCurrency();
   const [rows, setRows] = useState<AllowanceRow[]>([]);
   const [types, setTypes] = useState<AllowanceType[]>([]);
   const [allowanceTypeId, setAllowanceTypeId] = useState('');
@@ -179,7 +181,7 @@ export default function EmployeeAllowancesPanel({
         </div>
         <p className="text-sm tabular-nums">
           <span className="text-muted-foreground">This month total:</span>{' '}
-          <span className="font-semibold">{activeTotal.toLocaleString()} AED</span>
+          <span className="font-semibold">{activeTotal.toLocaleString()} {currencyCode}</span>
         </p>
       </div>
 
@@ -213,7 +215,7 @@ export default function EmployeeAllowancesPanel({
                       {row.allowanceType.name}{' '}
                       <span className="font-mono text-xs text-muted-foreground">({row.allowanceType.code})</span>
                     </p>
-                    <p className="mt-1 tabular-nums">{row.amount.toLocaleString()} AED / month</p>
+                    <p className="mt-1 tabular-nums">{row.amount.toLocaleString()} {currencyCode} / month</p>
                     <p className="mt-1 text-xs text-muted-foreground">
                       {row.effectiveFrom}
                       {row.effectiveTo ? ` → ${row.effectiveTo}` : ' → ongoing'}
@@ -283,7 +285,7 @@ export default function EmployeeAllowancesPanel({
               </select>
             </div>
             <div>
-              <label className={labelClass}>Amount (AED / month)</label>
+              <label className={labelClass}>Amount ({currencyCode} / month)</label>
               <Input
                 className="mt-1"
                 type="number"

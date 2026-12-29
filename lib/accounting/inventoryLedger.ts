@@ -14,6 +14,8 @@ import {
 } from '@/lib/accounting/stockLedger';
 import { EARLIER_OR_TODAY_MESSAGE, documentDateProblem } from '@/lib/documents/documentDateLimit';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
+import { TYPE_CHANGE_PREFIX } from '@/lib/accounting/nonStockLedger';
+import { isNonStock } from '@/lib/materials/nonStock';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 
 type Tx = Prisma.TransactionClient;
@@ -223,7 +225,7 @@ export async function loadInventoryCheck(db: Db, companyId: string): Promise<Inv
     db.ledgerAccount.findFirst({ where: { companyId, systemKey: 'inventory' }, select: { id: true } }),
     db.material.findMany({
       where: { companyId },
-      select: { id: true, name: true, unit: true, currentStock: true, unitCost: true, inventoryAccountId: true },
+      select: { id: true, name: true, unit: true, currentStock: true, unitCost: true, stockType: true, inventoryAccountId: true },
       orderBy: { name: 'asc' },
     }),
     db.stockBatch.findMany({
@@ -231,7 +233,11 @@ export async function loadInventoryCheck(db: Db, companyId: string): Promise<Inv
       select: { materialId: true, quantityAvailable: true, unitCost: true },
     }),
     db.journalLine.findMany({
-      where: { companyId, journalEntry: { idempotencyKey: { startsWith: ACCOUNT_MOVE_PREFIX } } },
+      where: {
+        companyId,
+        journalEntry: { OR: [{ idempotencyKey: { startsWith: ACCOUNT_MOVE_PREFIX } }, { idempotencyKey: { startsWith: TYPE_CHANGE_PREFIX } }] },
+        account: { accountType: { statementGroup: { reportsOn: 'BALANCE_SHEET' } } },
+      },
       select: { accountId: true },
       distinct: ['accountId'],
     }),
@@ -254,6 +260,8 @@ export async function loadInventoryCheck(db: Db, companyId: string): Promise<Inv
   const unpricedMaterials: InventoryCheck['unpricedMaterials'] = [];
   const negativeMaterials: InventoryCheck['negativeMaterials'] = [];
   for (const material of materials) {
+    // Expensed at stock in, so it is not in the ledger's stock.
+    if (isNonStock(material.stockType)) continue;
     const accountId = material.inventoryAccountId ?? inventory.id;
     const row = stockOf.get(accountId) ?? { value: 0, count: 0 };
     const currentStock = decimalToNumberOrZero(material.currentStock);

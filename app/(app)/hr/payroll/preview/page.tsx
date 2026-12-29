@@ -13,6 +13,7 @@ import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
 import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { cn } from '@/lib/utils';
 import { daysInMonth, sumMoney } from '@/lib/hr/payroll/calendar';
 import { payrollFineLineLabel, sumPayrollFineAmount } from '@/lib/hr/payroll/payrollFineDeduction';
@@ -423,6 +424,7 @@ function EmployeeBreakdownModal({
   month: string;
   onClose: () => void;
 }) {
+  const currencyCode = useCompanyCurrency();
   const summary = summarizeEmployeeRow(row);
   const preferred = row.employeePreferredName?.trim();
   const dayRows = row.dayDetails ?? [];
@@ -473,7 +475,7 @@ function EmployeeBreakdownModal({
           <div>
             <dt className="text-xs text-muted-foreground">WPS transfer</dt>
             <dd className="font-medium tabular-nums">
-              {row.wpsTransferAmount != null ? `${formatMoney(row.wpsTransferAmount)} AED` : '—'}
+              {row.wpsTransferAmount != null ? `${formatMoney(row.wpsTransferAmount)} ${currencyCode}` : '—'}
             </dd>
           </div>
           <div>
@@ -486,7 +488,7 @@ function EmployeeBreakdownModal({
           </div>
           <div>
             <dt className="text-xs text-muted-foreground">Gross</dt>
-            <dd className="font-medium tabular-nums">{formatMoney(row.gross)} AED</dd>
+            <dd className="font-medium tabular-nums">{formatMoney(row.gross)} {currencyCode}</dd>
           </div>
           <div>
             <dt className="text-xs text-muted-foreground">Profile</dt>
@@ -570,6 +572,7 @@ function EmployeeBreakdownModal({
 }
 
 export default function PayrollPreviewPage() {
+  const currencyCode = useCompanyCurrency();
   const router = useRouter();
   const searchParams = useSearchParams();
   const { data: session } = useSession();
@@ -713,7 +716,7 @@ export default function PayrollPreviewPage() {
       <PayPreviewExportModal
         isOpen={exportOpen}
         onClose={() => setExportOpen(false)}
-        payload={preview}
+        payload={preview ? { ...preview, currencyCode } : preview}
       />
 
       {detailEmployee && preview ? (
@@ -742,7 +745,7 @@ export default function PayrollPreviewPage() {
             </div>
             <div className="rounded-lg border border-border bg-card p-4">
               <p className="text-xs uppercase text-muted-foreground">Total gross (preview)</p>
-              <p className="mt-1 text-xl font-semibold">{formatMoney(preview.totalGross)} AED</p>
+              <p className="mt-1 text-xl font-semibold">{formatMoney(preview.totalGross)} {currencyCode}</p>
             </div>
           </div>
 

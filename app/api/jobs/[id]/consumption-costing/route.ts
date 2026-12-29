@@ -1,5 +1,6 @@
 import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
+import { isNonStock } from '@/lib/materials/nonStock';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 
@@ -18,11 +19,14 @@ function dispatchCalendarKey(value: Date | string | null | undefined) {
 function resolveTransactionUnitCost(
   txn: {
     averageCost: unknown;
-    material?: { unitCost?: unknown } | null;
+    material?: { unitCost?: unknown; stockType: string } | null;
     batchesUsed: Array<{ quantityFromBatch: unknown; unitCost: unknown; batch: { unitCost: unknown } }>;
   },
   costingMethod: string
 ) {
+  // Expensed at stock in: only a cost saved on the entry itself counts.
+  if (isNonStock(txn.material?.stockType)) return decimalToNumberOrZero(txn.averageCost);
+
   if (costingMethod === 'CURRENT_PRICE') {
     return decimalToNumberOrZero(txn.material?.unitCost) || decimalToNumberOrZero(txn.averageCost);
   }

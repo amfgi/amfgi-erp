@@ -1,8 +1,10 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
+import { defaultNonStockExpenseId } from '@/lib/accounting/nonStockLedger';
 import { filsToDecimalString, type ChartAccountKey } from '@/lib/accounting/rules';
 import { AccountingError, insertSavedJournalTx, insertSavedReversalTx } from '@/lib/accounting/service';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
+import { isNonStock } from '@/lib/materials/nonStock';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 
 type Tx = Prisma.TransactionClient;
@@ -55,7 +57,7 @@ export async function loadMaterialStockValue(db: Db, companyId: string, material
   });
 }
 
-/** The accounts stock entries use, read once per transaction. */
+/** The accounts stock entries use, read once per transaction. A Non-Stock material has its expense account for both. */
 export function createStockAccounts(tx: Tx, companyId: string) {
   const system = new Map<ChartAccountKey, string>();
   const materials = new Map<string, { inventory: string; cost: string }>();
@@ -73,14 +75,23 @@ export function createStockAccounts(tx: Tx, companyId: string) {
   async function material(materialId: string) {
     const cached = materials.get(materialId);
     if (cached) return cached;
-    const row = await tx.material.findFirst({
+    const find = () => tx.material.findFirst({
       where: { id: materialId, companyId },
-      select: { cogsAccountId: true, inventoryAccountId: true },
+      select: { stockType: true, cogsAccountId: true, inventoryAccountId: true },
     });
-    const accounts = {
-      inventory: row?.inventoryAccountId ?? (await systemAccount('inventory')),
-      cost: row?.cogsAccountId ?? (await systemAccount('cost_of_goods_sold')),
-    };
+    let row = await find();
+    let accounts: { inventory: string; cost: string };
+    if (isNonStock(row?.stockType)) {
+      const costOfSales = await systemAccount('cost_of_goods_sold');
+      row = await find();
+      const expense = row?.cogsAccountId ?? (await defaultNonStockExpenseId(tx, companyId)) ?? costOfSales;
+      accounts = { inventory: expense, cost: expense };
+    } else {
+      accounts = {
+        inventory: row?.inventoryAccountId ?? (await systemAccount('inventory')),
+        cost: row?.cogsAccountId ?? (await systemAccount('cost_of_goods_sold')),
+      };
+    }
     materials.set(materialId, accounts);
     return accounts;
   }
@@ -172,6 +183,8 @@ export async function syncStockEntry(
   }
   if (input.fils === 0) return;
   const inventoryAccountId = await input.accounts.inventory(input.materialId);
+  // A Non-Stock material was expensed at stock in, so nothing moves between accounts after that.
+  if (inventoryAccountId === input.otherAccountId) return;
   const amount = filsToDecimalString(Math.abs(input.fils));
   const adding = input.fils > 0;
   const inventoryLine = {

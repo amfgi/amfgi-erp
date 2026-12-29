@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
@@ -22,6 +23,16 @@ const PatchSchema = z.object({
   status: z.enum(['APPROVED', 'REJECTED']),
   decisionNote: z.string().trim().max(500).optional(),
 });
+
+const NOT_PENDING_MESSAGE = 'Only pending stock exception approvals can be updated';
+
+/** Two approvals sent together both see it pending. The second waits here, and is refused, so the stock moves once. */
+async function lockPendingApproval(tx: Prisma.TransactionClient, id: string) {
+  const [row] = await tx.$queryRaw<Array<{ status: string }>>`
+    SELECT status::text AS status FROM "StockExceptionApproval" WHERE id = ${id} FOR UPDATE
+  `;
+  if (row?.status !== 'PENDING') throw new Error(NOT_PENDING_MESSAGE);
+}
 
 export async function PATCH(
   req: Request,
@@ -50,7 +61,7 @@ export async function PATCH(
 
     if (!existing) return errorResponse('Stock exception approval not found', 404);
     if (existing.status !== 'PENDING') {
-      return errorResponse('Only pending stock exception approvals can be updated', 409);
+      return errorResponse(NOT_PENDING_MESSAGE, 409);
     }
 
     const canApproveReceiptCorrection =
@@ -94,8 +105,9 @@ export async function PATCH(
         throw new Error('Receipt line correction payload is missing');
       }
 
-      await prisma.$transaction(async (tx) =>
-        applyReceiptLineCorrections({
+      await prisma.$transaction(async (tx) => {
+        await lockPendingApproval(tx, id);
+        return applyReceiptLineCorrections({
           tx,
           companyId,
           receiptNumber,
@@ -112,8 +124,8 @@ export async function PATCH(
             name: actorName,
           },
           decisionNote: parsed.data.decisionNote || 'Approved receipt line correction.',
-        })
-      );
+        });
+      });
 
       publishLiveUpdate({
         companyId,
@@ -135,6 +147,7 @@ export async function PATCH(
 
     const decidedAt = new Date();
     const updated = await prisma.$transaction(async (tx) => {
+      await lockPendingApproval(tx, id);
       let appliedTransactionId: string | null = null;
       let appliedTransactionIds: string[] = [];
       let policySummary:
@@ -303,7 +316,7 @@ export async function PATCH(
   } catch (error: unknown) {
     return errorResponse(
       error instanceof Error ? error.message : 'Failed to update stock exception approval',
-      500
+      error instanceof Error && error.message === NOT_PENDING_MESSAGE ? 409 : 500
     );
   }
 }

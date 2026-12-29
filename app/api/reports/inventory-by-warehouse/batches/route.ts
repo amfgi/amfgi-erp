@@ -41,6 +41,7 @@ export async function GET(req: Request) {
           id: true,
           name: true,
           unit: true,
+          stockType: true,
           unitCost: true,
           currentStock: true,
           materialWarehouseStocks: { select: { warehouseId: true, currentStock: true } },
@@ -81,6 +82,7 @@ export async function GET(req: Request) {
           id: material.id,
           name: material.name,
           unit: material.unit,
+          stockType: material.stockType,
           unitCost: decimalToNumberOrZero(material.unitCost),
           currentStock: decimalToNumberOrZero(material.currentStock),
           stocks: material.materialWarehouseStocks.map((stock) => ({

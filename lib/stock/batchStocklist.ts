@@ -1,5 +1,6 @@
 import { splitFils } from '@/lib/accounting/stockLedger';
 import { batchReceivedDate, batchSource, compareFifoBatches, type MaterialBatchInput } from '@/lib/stock/materialBatchStock';
+import { isNonStock } from '@/lib/materials/nonStock';
 import { roundStockQty } from '@/lib/utils/decimal';
 
 export type BatchStocklistRow = {
@@ -19,6 +20,8 @@ export type BatchStocklistItem = {
   unit: string;
   quantity: number;
   value: number;
+  /** Value of these batches for one unit. Null when there is no stock to divide by. */
+  averageCost: number | null;
   rows: BatchStocklistRow[];
 };
 
@@ -38,6 +41,7 @@ export type BatchStocklistMaterial = {
   id: string;
   name: string;
   unit: string;
+  stockType: string;
   unitCost: number;
   currentStock: number;
   batches: MaterialBatchInput[];
@@ -51,7 +55,7 @@ const sumMoney = (values: number[]) => Math.round(values.reduce((sum, value) => 
 /**
  * Every batch that still holds stock, by warehouse and item, in the order dispatch takes them.
  * Stock of a warehouse that no batch holds gets a line at the item's unit cost, so an item adds up to
- * its stock on hand and its stock value.
+ * its stock on hand and its stock value. A Non-Stock item shows its quantity at a value of zero.
  */
 export function batchStocklist(input: {
   /** In the order they are shown. */
@@ -102,19 +106,27 @@ export function batchStocklist(input: {
     });
 
     // Rounded over the whole item, so its lines add up to the stock value on its own page.
-    const amounts = lines.map(({ row }) => ({ amount: row.quantity * row.unitCost }));
+    const valued = !isNonStock(material.stockType);
+    const amounts = lines.map(({ row }) => ({ amount: valued ? row.quantity * row.unitCost : 0 }));
     const fils = splitFils(Math.round(amounts.reduce((sum, share) => sum + share.amount, 0) * 100), amounts);
     lines.forEach(({ warehouseId, row }, index) => {
       const group = groups.get(warehouseId)!;
       let item = group.items.at(-1);
       if (item?.materialId !== material.id) {
-        item = { materialId: material.id, materialName: material.name, unit: material.unit, quantity: 0, value: 0, rows: [] };
+        item = { materialId: material.id, materialName: material.name, unit: material.unit, quantity: 0, value: 0, averageCost: null, rows: [] };
         group.items.push(item);
       }
       item.rows.push({ ...row, value: fils[index].fils / 100 });
       item.quantity = roundStockQty(item.quantity + row.quantity);
       item.value = sumMoney([item.value, fils[index].fils / 100]);
     });
+  }
+
+  const nonStockIds = new Set(input.materials.filter((material) => isNonStock(material.stockType)).map((material) => material.id));
+  for (const item of [...groups.values()].flatMap((group) => group.items)) {
+    // From the unrounded amounts, so an item with one price shows that same price.
+    const amount = nonStockIds.has(item.materialId) ? 0 : item.rows.reduce((sum, row) => sum + row.quantity * row.unitCost, 0);
+    item.averageCost = item.quantity > 0 ? amount / item.quantity : null;
   }
 
   const warehouses = [...groups.values()]

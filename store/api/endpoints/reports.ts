@@ -102,8 +102,9 @@ export interface StockIntegrityResponse {
 }
 
 export interface JobProfitabilityRow {
-  /** Material issued on the parent job itself. */
+  /** A parent job: its figures are the total with its variations. A variation row has its own figures only. */
   isParentJob: boolean;
+  variationCount: number;
   customerId: string;
   customerName: string;
   parentJobId: string;
@@ -122,6 +123,8 @@ export interface JobProfitabilityRow {
   returnedMaterialCost: number;
   netMaterialQuantity: number;
   netMaterialCost: number;
+  /** Items made on the job and delivered to it, left out because their material is already in the cost. */
+  madeOnJobCost: number;
   reconcileQuantity: number;
   reconcileCost: number;
   unbudgetedMaterialCount: number;

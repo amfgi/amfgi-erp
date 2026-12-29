@@ -7,6 +7,7 @@ import { ArrowLeft, Download, Save } from 'lucide-react';
 import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
 
+import DocumentCurrencyButton from '@/components/money/DocumentCurrencyButton';
 import ScheduleSearchSelect from '@/components/hr/ScheduleSearchSelect';
 import { LpoSheet, type LpoSheetMaterialTools } from '@/components/stock/LpoSheet';
 import QuickCreateMaterialModal from '@/components/stock/QuickCreateMaterialModal';
@@ -14,6 +15,9 @@ import Spinner from '@/components/ui/Spinner';
 import { Button } from '@/components/ui/shadcn/button';
 import { useVatRate } from '@/lib/accounting/useVatRate';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
+import { FALLBACK_CURRENCY } from '@/lib/money/currencies';
+import { defaultDocumentCurrency } from '@/lib/money/documentCurrency';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { downloadQuotationPdf } from '@/lib/sales/downloadQuotationPdf';
 import {
   emptyLpoDocument,
@@ -22,8 +26,10 @@ import {
   lpoFileName,
   lpoSheetOf,
   lpoSheetProblem,
+  lpoTotals,
   supplierBox,
   syncLpoWords,
+  withLpoCurrency,
   type LpoDocument,
 } from '@/lib/stock/lpoDocument';
 import { defaultDisplayUnitCost } from '@/lib/stock/uomLineDisplay';
@@ -65,6 +71,7 @@ export default function LpoForm() {
   const { data: session } = useSession();
   const canPost = Boolean(session?.user?.isSuperAdmin || session?.user?.permissions?.includes('transaction.stock_in'));
   const { hundredths } = useVatRate();
+  const companyCurrency = useCompanyCurrency();
   const [id, setId] = useState(searchParams.get('edit') ?? '');
   const { data: existing, error: loadError } = useGetLocalPurchaseOrderQuery({ id }, { skip: !id });
   const { data: nextNumber } = useGetNextLocalPurchaseOrderNumberQuery(undefined, { skip: Boolean(searchParams.get('edit')) });
@@ -120,6 +127,13 @@ export default function LpoForm() {
     setLpoNumber(nextNumber.lpoNumber);
     setDocument(emptyLpoDocument({ date: dubaiTodayYmd(), company: nextNumber.company }));
   }, [id, nextNumber]);
+
+  // A new sheet is in the company's default currency until the user picks another.
+  const blankCurrency = !id && document !== null && !document.currency && companyCurrency !== FALLBACK_CURRENCY;
+  useEffect(() => {
+    if (!blankCurrency) return;
+    setDocument((current) => (current && !current.currency ? withLpoCurrency(current, defaultDocumentCurrency(companyCurrency)) : current));
+  }, [blankCurrency, companyCurrency]);
 
   // With a single warehouse there is nothing to choose.
   useEffect(() => {
@@ -291,7 +305,7 @@ export default function LpoForm() {
         </div>
       </div>
 
-      <div className="grid gap-4 rounded-lg border border-border bg-background p-3 md:grid-cols-[2fr_1fr_1fr]">
+      <div className="grid gap-4 rounded-lg border border-border bg-background p-3 md:grid-cols-[2fr_1fr_1fr_minmax(14rem,1fr)]">
         <div>
           <span className={LABEL}>Supplier</span>
           {editable && !hasReceipt ? (
@@ -334,6 +348,16 @@ export default function LpoForm() {
           LPO number
           <input value={lpoNumber} disabled={!editable || hasReceipt} onChange={(event) => setLpoNumber(event.target.value)} className={FIELD} />
         </label>
+        <div>
+          <span className={`block ${LABEL}`}>Currency</span>
+          <DocumentCurrencyButton
+            value={document.currency}
+            base={companyCurrency}
+            disabled={!editable}
+            totalMinor={(currency) => lpoTotals(withLpoCurrency(document, currency), hundredths).totalFils}
+            onApply={(currency) => setDocument((current) => current && syncLpoWords(withLpoCurrency(current, currency), hundredths))}
+          />
+        </div>
       </div>
 
       <div ref={sheetBox} className="min-w-0">

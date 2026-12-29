@@ -13,6 +13,7 @@ import {
   useGetWarehousesQuery,
   useReconcileNonStockMutation,
 } from '@/store/hooks';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { cn } from '@/lib/utils';
 import { formatDate } from '@/lib/utils/formatters';
 
@@ -29,14 +30,15 @@ function formatNumber(value: number) {
   return new Intl.NumberFormat('en-US', { maximumFractionDigits: 3 }).format(value);
 }
 
-function formatMoney(value: number) {
-  return `AED ${value.toLocaleString('en-AE', {
+function formatMoney(value: number, currencyCode: string) {
+  return `${currencyCode} ${value.toLocaleString('en-AE', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
 }
 
 export function IssueReconcileForm() {
+  const currencyCode = useCompanyCurrency();
   const { data: session } = useSession();
   const searchParams = useSearchParams();
   const editingTransactionId = searchParams.get('transactionId');
@@ -587,7 +589,7 @@ export function IssueReconcileForm() {
                   <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{entry.jobNumber}</td>
                   <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{entry.customerName || '-'}</td>
                   <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{formatNumber(entry.quantity)} {entry.unit}</td>
-                  <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{formatMoney(entry.totalCost)}</td>
+                  <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{formatMoney(entry.totalCost, currencyCode)}</td>
                 </tr>
               ))}
               {!isLoading && (data?.history.length ?? 0) === 0 ? (

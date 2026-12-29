@@ -13,8 +13,7 @@ import { materialBatchStock } from '@/lib/stock/materialBatchStock';
 import { transferIdFromMeta, warehouseTransferRefs } from '@/lib/stock/warehouseTransferDocument';
 import { saveTradeUnits } from '@/lib/materials/materialUnits';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
-import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
-import { materialLedgerStatus, saveChangedMaterialLedgerChoices } from '@/lib/accounting/materialLedgers';
+import { materialLedgerStatus, saveMaterialAccounts } from '@/lib/accounting/materialLedgers';
 import { AccountingError } from '@/lib/accounting/service';
 import { isDynamicStockAssembly, recalculateAssemblyAncestorsTx } from '@/lib/utils/materialAssembly';
 import { z }                 from 'zod';
@@ -147,6 +146,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   const ledger = await materialLedgerStatus(prisma, companyId, {
     id: material.id,
     name: material.name,
+    stockType: material.stockType,
     incomeAccountId: material.incomeAccountId,
     cogsAccountId: material.cogsAccountId,
     inventoryAccountId: material.inventoryAccountId,
@@ -157,6 +157,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     ...rest,
     ...ledger,
     batchStock: materialBatchStock({
+      stockType: material.stockType,
       currentStock: decimalToNumberOrZero(material.currentStock),
       unitCost: decimalToNumberOrZero(material.unitCost),
       batches: stockBatches.map((batch) => ({
@@ -258,6 +259,16 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
           : null;
 
       const { incomeAccountId, cogsAccountId, inventoryAccountId, buyingUnitId, sellingUnitId, ...materialInput } = parsed.data;
+      await saveMaterialAccounts(tx, {
+        companyId,
+        materialId: id,
+        userId: session.user.id ?? null,
+        previousStockType: existing.stockType,
+        stockType: nextStockType,
+        incomeAccountId,
+        cogsAccountId,
+        inventoryAccountId,
+      });
       await tx.material.update({
         where: { id },
         data: {
@@ -286,18 +297,6 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
           assemblyUseDynamicCost: parsed.data.assemblyUseDynamicCost,
         },
       });
-
-      if (incomeAccountId || cogsAccountId || inventoryAccountId) {
-        await ensureAccountingDefaults(tx, companyId);
-        await saveChangedMaterialLedgerChoices(tx, {
-          companyId,
-          materialId: id,
-          userId: session.user.id ?? null,
-          ...(incomeAccountId ? { incomeAccountId } : {}),
-          ...(cogsAccountId ? { cogsAccountId } : {}),
-          ...(inventoryAccountId ? { inventoryAccountId } : {}),
-        });
-      }
 
       if (
         !dynamicAssembly &&

@@ -43,6 +43,8 @@ export type SalesInvoiceView = {
   includeVat: boolean;
   subtotal: number;
   vatAmount: number;
+  /** In lists: the total as it is on a sheet in another currency. */
+  foreignTotal?: string;
   paidFils: number;
   openFils: number;
   salesQueryId: string | null;
@@ -50,6 +52,8 @@ export type SalesInvoiceView = {
   customer: { id: string; name: string };
   receivableAccountId: string | null;
   paymentJournalEntryId: string | null;
+  /** The A4 sheet, with its own currency when it is not the default one. */
+  document?: unknown;
   lines: InvoiceLine[];
   receipts: Array<{
     id: string;

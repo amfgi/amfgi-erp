@@ -13,6 +13,7 @@ import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
 import Spinner from '@/components/ui/Spinner';
 import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
 import { ListTable, TuckedCells } from '@/components/ui/ListTable';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { DEFAULT_LIST_PAGE_SIZE, LIST_PAGE_SIZE_OPTIONS } from '@/lib/pagination/serverList';
 import { cn } from '@/lib/utils';
 import { formatDate } from '@/lib/utils/formatters';
@@ -24,11 +25,11 @@ function formatNumber(value: number) {
   return new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(value);
 }
 
-function formatMoney(value: number | null | undefined) {
+function formatMoney(value: number | null | undefined, currencyCode: string) {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—';
   return new Intl.NumberFormat('en-US', {
     style: 'currency',
-    currency: 'AED',
+    currency: currencyCode,
     maximumFractionDigits: 0,
   }).format(value);
 }
@@ -63,6 +64,7 @@ function snapshotBadgeVariant(status: string | undefined) {
 }
 
 export default function StockJobBudgetPage() {
+  const currencyCode = useCompanyCurrency();
   const router = useRouter();
   const { openMenu: openContextMenu } = useGlobalContextMenu();
   const { data: session } = useSession();
@@ -297,7 +299,7 @@ export default function StockJobBudgetPage() {
                           )}
                         </td>
                         <td className="px-4 py-3 text-right tabular-nums font-medium text-foreground">
-                          {formatMoney(snapshot?.totalQuotedMaterialCost)}
+                          {formatMoney(snapshot?.totalQuotedMaterialCost, currencyCode)}
                         </td>
                         <td className="list-tuck-wide px-4 py-3 text-right tabular-nums text-foreground">
                           {formatDays(snapshot?.totalEstimatedCompletionDays)}

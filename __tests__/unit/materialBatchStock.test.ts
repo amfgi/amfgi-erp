@@ -23,7 +23,7 @@ const sum = (values: number[]) => Math.round(values.reduce((total, value) => tot
 describe('materialBatchStock', () => {
   it('lists open batches in the order a dispatch takes them', () => {
     const batches = [batch('new', 100, 5.5, '2026-12-18'), batch('used', 0, 4, '2026-12-01'), batch('old', 40, 5, '2026-12-05')];
-    const stock = materialBatchStock({ currentStock: 140, unitCost: 5.5, batches });
+    const stock = materialBatchStock({ stockType: 'Raw Material', currentStock: 140, unitCost: 5.5, batches });
     expect(stock.rows.map((row) => [row.id, row.quantity, row.unitCost, row.value])).toEqual([
       ['old', 40, 5, 200],
       ['new', 100, 5.5, 550],
@@ -34,6 +34,7 @@ describe('materialBatchStock', () => {
 
   it('keeps warehouses apart, oldest first in each', () => {
     const stock = materialBatchStock({
+      stockType: 'Raw Material',
       currentStock: 30,
       unitCost: 1,
       batches: [
@@ -46,8 +47,9 @@ describe('materialBatchStock', () => {
   });
 
   it('has rows that add up to the total when prices do not divide evenly', () => {
-    expect(materialBatchStock({ currentStock: 300, unitCost: 16.6667, batches: [batch('a', 300, 16.6666666667, '2026-01-01')] }).value).toBe(5000);
+    expect(materialBatchStock({ stockType: 'Raw Material', currentStock: 300, unitCost: 16.6667, batches: [batch('a', 300, 16.6666666667, '2026-01-01')] }).value).toBe(5000);
     const stock = materialBatchStock({
+      stockType: 'Raw Material',
       currentStock: 3,
       unitCost: 1,
       batches: ['a', 'b', 'c'].map((id, day) => batch(id, 1, 33.3333333333, `2026-01-0${day + 1}`)),
@@ -57,20 +59,21 @@ describe('materialBatchStock', () => {
   });
 
   it('shows stock no batch holds, and stock that went out beyond the batches', () => {
-    const more = materialBatchStock({ currentStock: 15, unitCost: 2, batches: [batch('a', 10, 3, '2026-01-01')] });
+    const more = materialBatchStock({ stockType: 'Raw Material', currentStock: 15, unitCost: 2, batches: [batch('a', 10, 3, '2026-01-01')] });
     expect(more.unbatched).toEqual({ quantity: 5, unitCost: 2, value: 10 });
     expect(more.value).toBe(40);
-    const less = materialBatchStock({ currentStock: -4, unitCost: 2, batches: [] });
+    const less = materialBatchStock({ stockType: 'Raw Material', currentStock: -4, unitCost: 2, batches: [] });
     expect(less).toMatchObject({ rows: [], unbatched: { quantity: -4, value: -8 }, quantity: -4, value: -8 });
   });
 
   it('is not fooled by float sums', () => {
     const batches = [batch('a', 0.1, 1, '2026-01-01'), batch('b', 0.2, 1, '2026-01-02')];
-    expect(materialBatchStock({ currentStock: 0.3, unitCost: 1, batches }).unbatched).toBeNull();
+    expect(materialBatchStock({ stockType: 'Raw Material', currentStock: 0.3, unitCost: 1, batches }).unbatched).toBeNull();
   });
 
   it('names where a batch came from', () => {
     const rows = materialBatchStock({
+      stockType: 'Raw Material',
       currentStock: 4,
       unitCost: 1,
       batches: [

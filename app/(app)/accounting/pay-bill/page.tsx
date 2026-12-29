@@ -13,7 +13,6 @@ import { Badge } from '@/components/ui/shadcn/badge';
 import { Button } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
-import { balanceText } from '@/lib/accounting/ledgerColumns';
 import { selectionFromPaymentAccountMemory } from '@/lib/accounting/paymentAccountMemory';
 import type { PaymentAccountOption } from '@/lib/accounting/paymentAccountOptions';
 import { paymentMethodLabel, readPaymentMethod, type PaymentMethod } from '@/lib/accounting/paymentMethod';
@@ -455,7 +454,7 @@ export default function PayBillPage() {
             </div>
             {preview.supplierPayable && preview.supplierPayable.otherEntriesFils !== 0 ? (
               <p className="text-sm text-muted-foreground">
-                {`This supplier also has ${balanceText(-preview.supplierPayable.otherEntriesFils)} of manual journal entries. With them, ${preview.supplierPayable.payableFils < 0 ? 'the supplier is paid ahead by' : 'the total owed is'} ${formatMoney(Math.abs(preview.supplierPayable.payableFils))}. They are not taken off any one bill.`}
+                {`Manual journal entries ${preview.supplierPayable.otherEntriesFils > 0 ? 'add' : 'take off'} ${formatMoney(Math.abs(preview.supplierPayable.otherEntriesFils))} ${preview.supplierPayable.otherEntriesFils > 0 ? 'to' : 'from'} what this supplier is owed. With them, ${preview.supplierPayable.payableFils < 0 ? 'the supplier is paid ahead by' : 'the total owed is'} ${formatMoney(Math.abs(preview.supplierPayable.payableFils))}. They are not taken off any one bill.`}
               </p>
             ) : null}
             {preview.cancelled ? <p className="text-sm text-muted-foreground">This receipt is cancelled.</p> : null}

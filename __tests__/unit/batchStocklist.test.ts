@@ -12,7 +12,7 @@ function batch(id: string, warehouseId: string | null, quantityAvailable: number
 }
 
 function material(over: Partial<BatchStocklistMaterial>): BatchStocklistMaterial {
-  return { id: 'm1', name: 'Acetone', unit: 'kg', unitCost: 2, currentStock: 0, batches: [], stocks: [], ...over };
+  return { id: 'm1', name: 'Acetone', unit: 'kg', stockType: 'Raw Material', unitCost: 2, currentStock: 0, batches: [], stocks: [], ...over };
 }
 
 describe('batchStocklist', () => {
@@ -58,6 +58,16 @@ describe('batchStocklist', () => {
       expect(Math.round(rows.reduce((sum, row) => sum + row.value, 0) * 100) / 100).toBe(stock.value);
       expect(rows.reduce((sum, row) => sum + row.quantity, 0)).toBeCloseTo(item.currentStock, 3);
     }
+  });
+
+  it('averages each item inside its warehouse', () => {
+    const [main, yard] = batchStocklist({ warehouses, materials: [acetone] }).warehouses;
+    expect(main.items[0].averageCost).toBeCloseTo(780 / 140, 10);
+    expect(yard.items[0].averageCost).toBe(7);
+    const one = material({ currentStock: 1, stocks: [{ warehouseId: 'w1', quantity: 1 }], batches: [batch('a', 'w1', 1, 33.3333333333, '2026-01-01')] });
+    expect(batchStocklist({ warehouses, materials: [one] }).warehouses[0].items[0].averageCost).toBe(33.3333333333);
+    const below = material({ currentStock: -4, stocks: [{ warehouseId: 'w1', quantity: -4 }] });
+    expect(batchStocklist({ warehouses, materials: [below] }).warehouses[0].items[0].averageCost).toBeNull();
   });
 
   it('puts every batch and total in the file', () => {

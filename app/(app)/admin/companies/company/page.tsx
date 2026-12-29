@@ -3,6 +3,8 @@
 import { Fragment, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
+import { DEFAULT_CURRENCY_CHOICES } from '@/lib/money/currencies';
+import { readCompanyOperationalSettings } from '@/lib/utils/companyOperationalSettings';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
@@ -46,7 +48,7 @@ function extractApiErrorMessage(error: unknown, fallback: string) {
 }
 
 export default function AdminCompanyProfilePage() {
-  const { data: session } = useSession();
+  const { data: session, update: refreshSession } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
   const canManage = isSA || perms.includes('settings.manage');
@@ -58,6 +60,7 @@ export default function AdminCompanyProfilePage() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [savedCurrency, setSavedCurrency] = useState('AED');
   const [companyData, setCompanyData] = useState<Record<string, unknown> | null>(null);
   const [form, setForm] = useState({
     address: '',
@@ -88,6 +91,7 @@ export default function AdminCompanyProfilePage() {
             ? (company.operationalSettings as Record<string, unknown>)
             : {};
         setCompanyData(company);
+        setSavedCurrency(readCompanyOperationalSettings(operationalSettings).currencyCode);
         setForm({
           address: (company.address as string) || '',
           phone: (company.phone as string) || '',
@@ -141,7 +145,7 @@ export default function AdminCompanyProfilePage() {
       } = {
         deliveryNoteCreatesDispatch: form.deliveryNoteCreatesDispatch,
       };
-      if (isSA) operationalSettings.currencyCode = form.currencyCode.trim().toUpperCase();
+      if (isSA && form.currencyCode !== savedCurrency) operationalSettings.currencyCode = form.currencyCode.trim().toUpperCase();
 
       const res = await fetch(`/api/companies/${session.user.activeCompanyId}`, {
         method: 'PUT',
@@ -176,6 +180,11 @@ export default function AdminCompanyProfilePage() {
         throw new Error(err.error || 'Failed to save');
       }
       toast.success('Company settings saved');
+      if (isSA) {
+        setSavedCurrency(form.currencyCode);
+        // Every page reads the default currency from the session.
+        if (form.currencyCode !== savedCurrency) await refreshSession();
+      }
     } catch (error: unknown) {
       toast.error(error instanceof Error ? error.message : 'Failed to save');
     } finally {
@@ -417,17 +426,27 @@ export default function AdminCompanyProfilePage() {
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                   <div className="space-y-2">
                     <label htmlFor="company-currency" className={labelClass}>
-                      Currency code
+                      Default currency
                     </label>
-                    <Input
+                    <select
                       id="company-currency"
-                      type="text"
-                      maxLength={3}
                       value={form.currencyCode}
-                      onChange={(e) => setForm((prev) => ({ ...prev, currencyCode: e.target.value.toUpperCase() }))}
+                      onChange={(e) => setForm((prev) => ({ ...prev, currencyCode: e.target.value }))}
                       disabled={fieldDisabled}
-                      className="uppercase"
-                    />
+                      className={selectClass}
+                    >
+                      {DEFAULT_CURRENCY_CHOICES.some((currency) => currency.code === savedCurrency) ? null : <option value={savedCurrency}>{savedCurrency}</option>}
+                      {DEFAULT_CURRENCY_CHOICES.map((currency) => (
+                        <option key={currency.code} value={currency.code}>{currency.code} · {currency.name}</option>
+                      ))}
+                    </select>
+                    {form.currencyCode !== savedCurrency ? (
+                      <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-400">
+                        Amounts already saved are not converted. They will show as {form.currencyCode} with the same numbers.
+                      </p>
+                    ) : (
+                      <p className={helpTextClass}>Shown across the company. Stock and accounts are kept in it.</p>
+                    )}
                   </div>
                   <div className="space-y-2">
                     <label htmlFor="company-evidence-threshold" className={labelClass}>

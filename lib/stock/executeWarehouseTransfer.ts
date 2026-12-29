@@ -16,6 +16,7 @@ import {
   WAREHOUSE_TRANSFER_REFERENCE_TYPE,
   warehouseTransferReceiptNumber,
 } from '@/lib/stock/warehouseTransferConstants';
+import { movementCost, movementLinks } from '@/lib/materials/nonStock';
 
 type Tx = Parameters<Parameters<typeof import('@/lib/db/prisma').prisma.$transaction>[0]>[0];
 
@@ -231,7 +232,7 @@ export async function executeWarehouseTransferBatch(
       );
     }
 
-    const totalCost = fifoResult.totalCost + shortfallQuantity * fallbackUnitCost;
+    const totalCost = movementCost(material.stockType, fifoResult.totalCost + shortfallQuantity * fallbackUnitCost);
     const averageCost = qtyBase > 0 ? totalCost / qtyBase : 0;
 
     const referenceType = lineLink?.referenceType ?? WAREHOUSE_TRANSFER_REFERENCE_TYPE;
@@ -280,7 +281,7 @@ export async function executeWarehouseTransferBatch(
       batchLinkData,
       `Stock changed while transferring ${material.name}. Please refresh and retry.`
     );
-    await createTransactionBatchRecords(tx, transferOutTxn.id, batchLinkData);
+    await createTransactionBatchRecords(tx, transferOutTxn.id, movementLinks(material.stockType, batchLinkData));
 
     await applyMaterialWarehouseDelta(tx, companyId, line.materialId, sourceWarehouse.warehouseId, -qtyBase);
 
@@ -334,8 +335,8 @@ export async function executeWarehouseTransferBatch(
           batchId: inboundBatch.id,
           batchNumber: inboundBatch.batchNumber,
           quantityFromBatch: batchUsed.quantityFromBatch,
-          unitCost: batchUsed.unitCost,
-          costAmount: batchUsed.costAmount,
+          unitCost: movementCost(material.stockType, batchUsed.unitCost),
+          costAmount: movementCost(material.stockType, batchUsed.costAmount),
         },
       });
     }

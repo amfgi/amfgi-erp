@@ -255,7 +255,7 @@ export default function InventoryByWarehousePage() {
           </h1>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600 dark:text-slate-400">
             {byBatch
-              ? 'Every batch that still has stock, by warehouse and item. The oldest batch is on top and goes out first. Value is at the price of each batch.'
+              ? 'Every batch that still has stock, by warehouse and item. The oldest batch is on top and goes out first. Value is at the price of each batch, and Avg. Value is the total value of the item in that warehouse divided by its stock there.'
               : 'Each item is one row. Warehouse columns show quantity, including zero. Total is the quantity on this sheet, and value is that total times the unit cost.'}
           </p>
           <div role="group" aria-label="View" className="mt-3 inline-flex rounded-lg border border-slate-200 p-0.5 dark:border-slate-600">

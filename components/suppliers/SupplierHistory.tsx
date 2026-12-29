@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/shadcn/input';
 import { Skeleton } from '@/components/ui/shadcn/skeleton';
 import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
 import { ListTable } from '@/components/ui/ListTable';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { SUPPLIER_HISTORY_VISIBLE_FILTERS, localTodayYmd, type SupplierHistoryFilter } from '@/lib/suppliers/supplierHistoryRules';
 import { cn } from '@/lib/utils';
 import { formatCurrency, formatDate } from '@/lib/utils/formatters';
@@ -66,6 +67,7 @@ export default function SupplierHistory({
   type: TypeFilter;
   onTypeChange: (type: TypeFilter) => void;
 }) {
+  const currencyCode = useCompanyCurrency();
   const router = useRouter();
   const today = localTodayYmd();
   const columnCount = 5;
@@ -215,7 +217,7 @@ export default function SupplierHistory({
                   >
                     <td className="px-3 py-2.5 whitespace-nowrap text-xs">{formatDate(row.occurredOn)}</td>
                     <td className="px-3 py-2.5 font-medium">{row.reference}</td>
-                    <td className="px-3 py-2.5 tabular-nums">{row.amount == null ? '—' : formatCurrency(row.amount)}</td>
+                    <td className="px-3 py-2.5 tabular-nums">{row.amount == null ? '—' : formatCurrency(row.amount, currencyCode)}</td>
                     <td className="px-3 py-2.5">
                       <Badge label={displayStatus(row)} variant={statusVariant(displayStatus(row))} />
                     </td>

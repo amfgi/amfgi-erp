@@ -57,10 +57,11 @@ export function invoiceReceiptVoidKey(invoiceId: string): string {
   return `sales-invoice-receipt-void:${invoiceId}`;
 }
 
-export function decimalToFils(value: { toString(): string } | number | string): number {
+/** Whole minor units of an amount: hundredths in the accounts, or the decimals of a sheet's own currency. */
+export function decimalToFils(value: { toString(): string } | number | string, decimals = 2): number {
   const numeric = typeof value === 'number' ? value : Number(String(value));
   if (!Number.isFinite(numeric) || numeric < 0) throw new Error('Use a number with up to 2 decimal places.');
-  return Math.round(numeric * 100);
+  return Math.round(numeric * 10 ** decimals);
 }
 
 /** Quantity x unit price, times the billed percent (100 bills the whole line). */

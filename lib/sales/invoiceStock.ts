@@ -10,6 +10,7 @@ import { calculateFIFOConsumption, FIFO_BATCH_ORDER } from '@/lib/utils/fifoCons
 import { computeFactorToBase } from '@/lib/utils/materialUom';
 import { consumeTransactionBatchQuantities, createTransactionBatchRecords } from '@/lib/utils/transactionBatchLinks';
 import { applyMaterialWarehouseDelta, resolveEffectiveWarehouse } from '@/lib/warehouses/stockWarehouses';
+import { movementCost, movementLinks } from '@/lib/materials/nonStock';
 
 type Tx = Prisma.TransactionClient;
 type Db = PrismaClient | Tx;
@@ -63,6 +64,7 @@ const materialSelect = {
   id: true,
   name: true,
   unit: true,
+  stockType: true,
   unitCost: true,
   materialUoms: { select: { id: true, parentUomId: true, factorToParent: true, unit: { select: { name: true } } } },
 } satisfies Prisma.MaterialSelect;
@@ -86,7 +88,8 @@ async function stockActor(tx: Tx, userId: string): Promise<AuditActorUser> {
 
 /**
  * Takes the ticked lines out of stock (first in, first out) and posts their cost: debit the material's expense
- * account, credit its inventory account. Unlike a dispatch it never goes below zero.
+ * account, credit its inventory account. A Non-Stock material goes out at a cost of zero. Unlike a dispatch it never
+ * goes below zero.
  */
 export async function takeInvoiceStock(
   tx: Tx,
@@ -161,6 +164,7 @@ export async function takeInvoiceStock(
     });
     if (updated.count === 0) throw new SalesError(changed);
     await applyMaterialWarehouseDelta(tx, input.companyId, material.id, warehouse.warehouseId, -quantity);
+    const totalCost = movementCost(material.stockType, fifo.totalCost);
     const stockOut = await tx.transaction.create({
       data: {
         companyId: input.companyId,
@@ -169,8 +173,8 @@ export async function takeInvoiceStock(
         warehouseId: warehouse.warehouseId,
         quantity,
         jobId: input.jobId,
-        totalCost: fifo.totalCost,
-        averageCost: fifo.totalCost / quantity,
+        totalCost,
+        averageCost: totalCost / quantity,
         notes: memo,
         date: input.date,
         sourceModule: 'sales',
@@ -179,8 +183,8 @@ export async function takeInvoiceStock(
         ...actorFields,
       },
     });
-    await createTransactionBatchRecords(tx, stockOut.id, links);
-    await expense.postStockOut(stockOut.id, material.id, fifo.totalCost, memo);
+    await createTransactionBatchRecords(tx, stockOut.id, movementLinks(material.stockType, links));
+    await expense.postStockOut(stockOut.id, material.id, totalCost, memo);
   }
 }
 

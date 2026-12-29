@@ -11,9 +11,9 @@ export type EmployeeCompensationExportSnapshot = {
   effectiveFrom: string | null;
 };
 
-function formatCompensationMoney(value: number | null | undefined) {
+function formatCompensationMoney(value: number | null | undefined, currencyCode: string) {
   if (value == null) return '—';
-  return `${value.toLocaleString()} AED`;
+  return `${value.toLocaleString()} ${currencyCode}`;
 }
 
 export function usesDailyCompensationRate(mode: PayCalculationMode | null | undefined) {
@@ -21,15 +21,16 @@ export function usesDailyCompensationRate(mode: PayCalculationMode | null | unde
 }
 
 export function formatDirectoryCompensationAmount(
-  compensation: Pick<EmployeeCompensationExportSnapshot, 'payTypeMode' | 'dailyRate' | 'totalMonthly'> | null | undefined
+  compensation: Pick<EmployeeCompensationExportSnapshot, 'payTypeMode' | 'dailyRate' | 'totalMonthly'> | null | undefined,
+  currencyCode = 'AED',
 ) {
   if (!compensation) return 'Not set';
   if (usesDailyCompensationRate(compensation.payTypeMode)) {
     if (compensation.dailyRate == null) return '—';
-    return `${formatCompensationMoney(compensation.dailyRate)}/day`;
+    return `${formatCompensationMoney(compensation.dailyRate, currencyCode)}/day`;
   }
   if (compensation.totalMonthly == null) return '—';
-  return `${formatCompensationMoney(compensation.totalMonthly)}/mo`;
+  return `${formatCompensationMoney(compensation.totalMonthly, currencyCode)}/mo`;
 }
 
 export function compensationFieldsToExportColumns(

@@ -65,8 +65,8 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
             type: 'steps',
             items: [
               {
-                title: 'Set currency',
-                body: 'Choose the reporting currency (e.g. AED). Valuation panels, job budgets, and reports use this code for display.',
+                title: 'Set the default currency',
+                body: 'A super admin chooses the default currency (e.g. AED). It is shown across the company, and stock and accounts are kept in it. Set it before the first entries: changing it later does not convert saved amounts. An LPO, goods receipt, proforma, or invoice can be in another currency: open Currency on the form and enter how much 1 of the default currency is in it.',
               },
               {
                 title: 'Configure source modes',
@@ -279,7 +279,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
             type: 'list',
             items: [
               'Stock type STOCK — tracked in FIFO batches; receipt increases layers; dispatch consumes oldest layers first.',
-              'Stock type NON_STOCK — no FIFO balance; quantities allocated to jobs via Issue reconcile instead of normal dispatch.',
+              'Stock type Non-Stock — quantity is tracked in batches like any other item, but it has one expense account (Purchases unless changed). The cost goes there at stock in, so stock on hand and every stock out show a value of 0.00.',
               'allowNegativeConsumption — when enabled, dispatch can proceed without sufficient FIFO (creates negative evidence for integrity review).',
               'reorderLevel — optional alert threshold on the list.',
               'externalItemName — label used when matching integration or import rows.',
@@ -637,14 +637,14 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Routes: Stock → Issue reconcile (/stock/issue-reconcile), new entry (/issue-reconcile/new). Allocates NON_STOCK materials to variation jobs. These items skip normal FIFO dispatch but still need job costing allocation.',
+            text: 'Routes: Stock → Issue reconcile (/stock/issue-reconcile), new entry (/issue-reconcile/new). Allocates Non-Stock materials to variation jobs. The quantity goes to the jobs at a cost of 0.00, because it was expensed at stock in.',
           },
           {
             type: 'steps',
             items: [
               {
                 title: 'Dashboard',
-                body: 'Shows materials with stock type NON_STOCK and outstanding unallocated quantities, plus paginated history of past reconcile entries.',
+                body: 'Shows materials with stock type Non-Stock and outstanding unallocated quantities, plus paginated history of past reconcile entries.',
               },
               {
                 title: 'New reconcile',

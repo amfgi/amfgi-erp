@@ -10,6 +10,7 @@ import { journalLineName, linkJournalParties } from '@/lib/accounting/journalPar
 import { prepareJournalLines, type JournalLineInput, type PreparedJournalLine } from '@/lib/accounting/posting';
 import { journalEditBlockReason, journalReverseBlockReason } from '@/lib/accounting/journalEditability';
 import { nextSerialFromHighest, normalizeDocumentSerialSettings } from '@/lib/sales/documentSerialSettings';
+import { isNonStock } from '@/lib/materials/nonStock';
 import { highestIssuedJournalNumber } from '@/lib/sales/nextDocumentSerial';
 
 type Tx = Prisma.TransactionClient;
@@ -846,12 +847,13 @@ export async function insertSavedJournalTx(
 
 /**
  * The inventory account each material on these lines uses now. When a material moves to another account its stock
- * value moves too, so undoing an older stock entry has to undo it there.
+ * value moves too, so undoing an older stock entry has to undo it there. A Non-Stock material's stock value moved to
+ * its expense account; a line that was an expense already is undone where it was posted.
  */
 async function stockAccountsNow(
   tx: Tx,
   companyId: string,
-  lines: Array<{ materialId: string | null }>,
+  lines: Array<{ materialId: string | null; accountId: string }>,
 ): Promise<Map<string, string>> {
   const materialIds = [...new Set(lines.map((line) => line.materialId).filter((id): id is string => Boolean(id)))];
   const accounts = new Map<string, string>();
@@ -859,11 +861,20 @@ async function stockAccountsNow(
   const [materials, inventory] = await Promise.all([
     tx.material.findMany({
       where: { companyId, id: { in: materialIds } },
-      select: { id: true, inventoryAccountId: true },
+      select: { id: true, stockType: true, cogsAccountId: true, inventoryAccountId: true },
     }),
     tx.ledgerAccount.findFirst({ where: { companyId, systemKey: 'inventory' }, select: { id: true } }),
   ]);
   for (const material of materials) {
+    if (isNonStock(material.stockType) && !material.inventoryAccountId && material.cogsAccountId) {
+      const accountIds = lines.filter((line) => line.materialId === material.id).map((line) => line.accountId);
+      const expense = await tx.ledgerAccount.findFirst({
+        where: { companyId, id: { in: accountIds }, accountType: { statementGroup: { reportsOn: { not: 'BALANCE_SHEET' } } } },
+        select: { id: true },
+      });
+      accounts.set(material.id, expense?.id ?? material.cogsAccountId);
+      continue;
+    }
     const accountId = material.inventoryAccountId ?? inventory?.id;
     if (accountId) accounts.set(material.id, accountId);
   }

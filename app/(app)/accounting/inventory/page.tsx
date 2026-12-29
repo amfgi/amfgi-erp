@@ -95,7 +95,7 @@ export default function InventoryCheckPage() {
     <div className="space-y-3">
       <div>
         <h1 className="text-xl font-semibold text-foreground">Inventory check</h1>
-        <p className="text-sm text-muted-foreground">What the stock on hand is worth, next to the ledger balance of each inventory account.</p>
+        <p className="text-sm text-muted-foreground">What the stock on hand is worth, next to the ledger balance of each inventory account. Difference is stock value less ledger balance, so a minus (-) means the ledger is higher than the stock.</p>
       </div>
 
       <Card>
@@ -121,7 +121,7 @@ export default function InventoryCheckPage() {
                   <tr className="border-t border-border font-medium">
                     <td className="px-3 py-2" colSpan={2}>Total</td>
                     <td className="px-3 py-2 text-right tabular-nums">{formatMoney(check.stockFils)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums"><BalanceAmount align fils={check.ledgerFils} /></td>
+                    <td className="px-3 py-2 text-right tabular-nums"><BalanceAmount fils={check.ledgerFils} /></td>
                     <Difference fils={check.differenceFils} quiet={!outOfLine} />
                   </tr>
                 </>
@@ -223,11 +223,11 @@ export default function InventoryCheckPage() {
   );
 }
 
-/** The side to post to bring the ledger to the stock value. A difference that is only rounding is not marked as a problem. */
+/** What brings the ledger to the stock value: a minus is posted as a credit. A difference that is only rounding is not marked as a problem. */
 function Difference({ fils, quiet }: { fils: number; quiet: boolean }) {
   return (
     <td className={`px-3 py-2 text-right tabular-nums ${quiet ? 'text-muted-foreground' : 'text-destructive'}`}>
-      <BalanceAmount align fils={fils} />
+      <BalanceAmount fils={fils} />
     </td>
   );
 }
@@ -238,7 +238,7 @@ function AccountRow({ row }: { row: InventoryAccountRow }) {
       <td className="px-3 py-2">{row.name}</td>
       <td className="px-3 py-2 text-right tabular-nums">{row.materialCount}</td>
       <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.stockFils)}</td>
-      <td className="px-3 py-2 text-right tabular-nums"><BalanceAmount align fils={row.ledgerFils} /></td>
+      <td className="px-3 py-2 text-right tabular-nums"><BalanceAmount fils={row.ledgerFils} /></td>
       <Difference fils={row.differenceFils} quiet={row.differenceFils === 0 || row.roundingOnly} />
     </tr>
   );

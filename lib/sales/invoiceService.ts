@@ -35,6 +35,7 @@ import { prisma } from '@/lib/db/prisma';
 import { documentDateProblem, EARLIER_OR_TODAY_MESSAGE } from '@/lib/documents/documentDateLimit';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
 import { matchMaterial, type MatchedMaterial } from '@/lib/materials/matchMaterial';
+import { NON_STOCK_TYPE } from '@/lib/materials/nonStock';
 import { formatDocumentNumber, queryNumberKey, salesYearCode } from '@/lib/sales/format';
 import {
   amountDueFils,
@@ -63,8 +64,10 @@ import {
 } from '@/lib/sales/invoicePosting';
 import { lineIncomeAccounts, resolveLineStock, returnInvoiceStock, takeInvoiceStock } from '@/lib/sales/invoiceStock';
 import { salesByAccount } from '@/lib/sales/invoiceStockRules';
-import { deductionsFromDocument, invoiceSheetFrom, linesFromDocument, readProformaDocument, richLines } from '@/lib/sales/proformaDocument';
+import { deductionsFromDocument, foreignTotalText, invoiceSheetFrom, linesFromDocument, readProformaDocument, richLines } from '@/lib/sales/proformaDocument';
 import { plainText } from '@/lib/sales/quotationDocument';
+import { companyCurrency, documentCurrencyProblem } from '@/lib/money/companyCurrency';
+import { documentInBase, documentRate, documentDecimals, AED_DOCUMENT, isForeign, toBaseFils, type DocumentCurrency } from '@/lib/money/documentCurrency';
 import { SalesError } from '@/lib/sales/service';
 import { syncSectionData } from '@/lib/sales/sectionData';
 
@@ -157,6 +160,8 @@ export type SalesInvoiceView = {
   amountDue: number;
   /** Sheet layout from the proforma editor. Null in lists and for proformas made in the old form. */
   document: unknown | null;
+  /** In lists: the total as it is on a sheet in another currency, such as "USD 1,050.00". */
+  foreignTotal?: string;
   receivableAccountId: string | null;
   paymentAccountId: string | null;
   paymentJournalEntryId: string | null;
@@ -412,7 +417,18 @@ function readPercent(value: number | undefined): number {
   return percent;
 }
 
-function cleanLines(lines: ProformaLineInput[]) {
+/** Lines at 0.00 are allowed for Non-Stock materials only: their cost is already an expense. */
+async function nonStockLineIds(companyId: string, lines: ProformaLineInput[], decimals: number): Promise<Set<string>> {
+  const ids = lines.flatMap((line) => (line.materialId && Number(line.unitPrice) < 0.5 / 10 ** decimals ? [line.materialId] : []));
+  if (ids.length === 0) return new Set();
+  const rows = await prisma.material.findMany({
+    where: { companyId, id: { in: ids }, stockType: { equals: NON_STOCK_TYPE, mode: 'insensitive' } },
+    select: { id: true },
+  });
+  return new Set(rows.map((row) => row.id));
+}
+
+function cleanLines(lines: ProformaLineInput[], nonStockIds: Set<string>, decimals: number) {
   const kept = lines.filter((line) => !isBlankLine(line));
   if (kept.length === 0) throw new SalesError('Add at least one line.');
   return kept.map((line) => {
@@ -431,13 +447,14 @@ function cleanLines(lines: ProformaLineInput[]) {
     if (quantity <= 0) throw new SalesError('Each line needs a quantity above zero.');
     let unitPriceFils: number;
     try {
-      unitPriceFils = decimalToFils(line.unitPrice);
+      unitPriceFils = decimalToFils(line.unitPrice, decimals);
     } catch (error) {
       asSalesError(error);
     }
-    if (unitPriceFils <= 0) throw new SalesError('Each line needs a unit price above zero.');
+    const free = Boolean(line.materialId && nonStockIds.has(line.materialId));
+    if (unitPriceFils <= 0 && !free) throw new SalesError('Each line needs a unit price above zero.');
     const lineTotal = lineTotalFils(quantity, unitPriceFils, percent);
-    if (lineTotal <= 0) throw new SalesError('Each line needs a total above zero.');
+    if (lineTotal <= 0 && !free) throw new SalesError('Each line needs a total above zero.');
     return {
       item,
       description: description || null,
@@ -453,7 +470,7 @@ function cleanLines(lines: ProformaLineInput[]) {
 }
 
 /** Blank rows are dropped. Each kept row needs a label and an amount above zero. */
-function cleanDeductions(rows: ProformaDeductionInput[]) {
+function cleanDeductions(rows: ProformaDeductionInput[], decimals: number) {
   const kept = rows.filter((row) => row.label.trim() || (Number.isFinite(row.amount) && row.amount !== 0));
   if (kept.length > MAX_DEDUCTIONS) throw new SalesError(`Use at most ${MAX_DEDUCTIONS} payment received rows.`);
   return kept.map((row) => {
@@ -462,7 +479,7 @@ function cleanDeductions(rows: ProformaDeductionInput[]) {
     if (label.length > 300) throw new SalesError('Payment received description is too long.');
     let amountFils: number;
     try {
-      amountFils = decimalToFils(row.amount);
+      amountFils = decimalToFils(row.amount, decimals);
     } catch (error) {
       asSalesError(error);
     }
@@ -522,7 +539,11 @@ const MAX_JOBS = 50;
  * The jobs on the sheet, in order, each from the same company and customer. Undefined keeps the saved jobs;
  * an empty list clears them. A body with only jobId (older callers) is read as a list of one.
  */
-async function readJobs(companyId: string, customerId: string, input: { jobId?: string | null; jobIds?: string[] }) {
+/**
+ * The jobs a proforma or invoice is for: parent jobs only. A variation is refused, except one this same
+ * document already has (saved before only parent jobs could be picked), so older documents still save.
+ */
+async function readJobs(companyId: string, customerId: string, input: { jobId?: string | null; jobIds?: string[] }, invoiceId?: string) {
   const raw = input.jobIds !== undefined
     ? input.jobIds
     : input.jobId === undefined
@@ -534,10 +555,23 @@ async function readJobs(companyId: string, customerId: string, input: { jobId?: 
   if (ids.length === 0) return [];
   const jobs = await prisma.job.findMany({
     where: { id: { in: ids }, companyId },
-    select: { id: true, customerId: true },
+    select: { id: true, customerId: true, parentJobId: true },
   });
   if (jobs.length !== ids.length) throw new SalesError('Choose a job.', 404);
   if (jobs.some((job) => job.customerId !== customerId)) throw new SalesError('This job belongs to another customer.');
+  const variations = jobs.filter((job) => job.parentJobId).map((job) => job.id);
+  if (variations.length) {
+    const kept = !invoiceId ? [] : await prisma.salesInvoice.findMany({
+      where: {
+        id: invoiceId,
+        companyId,
+        OR: [{ jobId: { in: variations } }, { jobs: { some: { jobId: { in: variations } } } }],
+      },
+      select: { jobId: true, jobs: { where: { jobId: { in: variations } }, select: { jobId: true } } },
+    });
+    const allowed = new Set(kept.flatMap((row) => [...(row.jobId ? [row.jobId] : []), ...row.jobs.map((entry) => entry.jobId)]));
+    if (variations.some((id) => !allowed.has(id))) throw new SalesError('Choose a parent job; variations cannot be picked here.');
+  }
   return ids;
 }
 
@@ -562,14 +596,29 @@ function deductionRows(companyId: string, deductions: CleanDeduction[]) {
   }));
 }
 
+function sheetCurrency(document: unknown): DocumentCurrency | undefined {
+  const sheet = readProformaDocument(document);
+  return sheet ? sheet.currency ?? AED_DOCUMENT : undefined;
+}
+
+/**
+ * The sheet's amounts, checked in its own currency and given back in the company's default currency,
+ * the one stock and accounts are kept in.
+ */
 async function totalsFor(
   companyId: string,
   lines: ProformaLineInput[],
   includeVat: boolean,
   deductions: ProformaDeductionInput[] = [],
+  currency?: DocumentCurrency,
 ) {
-  const cleaned = cleanLines(lines);
-  const cleanedDeductions = cleanDeductions(deductions);
+  if (currency) {
+    const problem = documentCurrencyProblem(currency, await companyCurrency(prisma, companyId));
+    if (problem) throw new SalesError(problem);
+  }
+  const decimals = isForeign(currency) ? documentDecimals({ currency }) : 2;
+  const cleaned = cleanLines(lines, await nonStockLineIds(companyId, lines, decimals), decimals);
+  const cleanedDeductions = cleanDeductions(deductions, decimals);
   const subtotalFils = cleaned.reduce((sum, line) => sum + line.lineTotalFils, 0);
   if (subtotalFils <= 0) throw new SalesError('The invoice total must be greater than zero.');
   const hundredths = await readVatHundredths(prisma, companyId);
@@ -583,7 +632,24 @@ async function totalsFor(
   if (deductionFils > subtotalFils + vatAmountFils) {
     throw new SalesError('Payment received cannot be more than the total.');
   }
-  return { cleaned, subtotalFils, vatFils: vatAmountFils, deductions: cleanedDeductions, deductionFils };
+  if (!isForeign(currency)) {
+    return { cleaned, subtotalFils, vatFils: vatAmountFils, deductions: cleanedDeductions, deductionFils };
+  }
+  const rate = documentRate({ currency }) ?? 1;
+  const base = documentInBase({ lineMinor: cleaned.map((line) => line.lineTotalFils), vatMinor: vatAmountFils, decimals, rate });
+  if (base.subtotalFils <= 0) throw new SalesError('The invoice total must be greater than zero.');
+  const baseDeductions = cleanedDeductions.map((row) => ({ ...row, amountFils: toBaseFils(row.amountFils, decimals, rate) }));
+  return {
+    cleaned: cleaned.map((line, index) => ({
+      ...line,
+      unitPriceFils: toBaseFils(line.unitPriceFils, decimals, rate),
+      lineTotalFils: base.lineFils[index],
+    })),
+    subtotalFils: base.subtotalFils,
+    vatFils: base.vatFils,
+    deductions: baseDeductions,
+    deductionFils: baseDeductions.reduce((sum, row) => sum + row.amountFils, 0),
+  };
 }
 
 async function allocateProformaNumber(tx: Tx, companyId: string) {
@@ -626,6 +692,22 @@ function lineRows(companyId: string, cleaned: StockLines) {
   }));
 }
 
+/** Totals of the sheets in another currency, by id. Only those sheets are read. */
+async function foreignTotals(companyId: string, ids: string[]): Promise<Map<string, string>> {
+  if (ids.length === 0) return new Map();
+  const [sheets, hundredths] = await Promise.all([
+    prisma.$queryRaw<Array<{ id: string; document: unknown }>>`
+      SELECT "id", "document" FROM "SalesInvoice"
+      WHERE "companyId" = ${companyId} AND "id" IN (${Prisma.join(ids)})
+        AND "document" #>> '{currency,code}' <> "document" #>> '{currency,base}'`,
+    readVatHundredths(prisma, companyId),
+  ]);
+  return new Map(sheets.flatMap((sheet) => {
+    const total = foreignTotalText(sheet.document, hundredths);
+    return total ? [[sheet.id, total] as const] : [];
+  }));
+}
+
 export async function listInvoices(companyId: string, scope: InvoiceListScope): Promise<SalesInvoiceView[]> {
   const rows = await prisma.salesInvoice.findMany({
     where: { companyId, ...invoiceListWhere(scope) },
@@ -634,7 +716,8 @@ export async function listInvoices(companyId: string, scope: InvoiceListScope): 
     orderBy: { createdAt: 'desc' },
     take: 200,
   });
-  const views = await presentMany(companyId, rows);
+  const totals = await foreignTotals(companyId, rows.map((row) => row.id));
+  const views = (await presentMany(companyId, rows)).map((view) => ({ ...view, foreignTotal: totals.get(view.id) }));
   // An older proforma that was converted in place is the invoice itself; on the proforma list it reads as Invoiced.
   return scope === 'proforma'
     ? views.map((view) => (view.status === 'DRAFT' ? view : { ...view, invoiceNumber: view.proformaNumber ?? view.invoiceNumber, listStatus: 'Invoiced' as const }))
@@ -711,8 +794,9 @@ export async function proformaSheetSource(companyId: string, customerId: string)
           select: { id: true, name: true, address: true, trnNumber: true, contactPerson: true, phone: true, email: true },
         })
       : Promise.resolve(null),
+    // Only parent jobs are offered; a variation is billed under its parent job.
     !customerId ? Promise.resolve([]) : prisma.job.findMany({
-      where: { companyId, customerId },
+      where: { companyId, customerId, parentJobId: null },
       select: { id: true, jobNumber: true, lpoNumber: true, projectName: true, projectDetails: true, site: true, status: true },
       orderBy: [{ createdAt: 'desc' }],
       take: 300,
@@ -819,7 +903,7 @@ export async function proformaJobSource(companyId: string, jobId: string, exclud
   const materials = lines.length
     ? await prisma.material.findMany({
         where: { companyId, isActive: true },
-        select: { id: true, ids: true, name: true, externalItemName: true, description: true, unit: true, sellingUom: { select: { unit: { select: { name: true } } } } },
+        select: { id: true, ids: true, name: true, externalItemName: true, description: true, unit: true, stockType: true, sellingUom: { select: { unit: { select: { name: true } } } } },
       })
     : [];
   const sold = materials.map(({ sellingUom, ...material }) => ({ ...material, unit: sellingUom?.unit.name ?? material.unit }));
@@ -862,7 +946,7 @@ export async function createProforma(raw: ProformaInput & { kind?: InvoiceKindNa
   if (!input.customerId.trim()) throw new SalesError('Choose a customer.');
   const invoiceDate = parseUtcDate(input.invoiceDate);
   assertNotAfterToday(input.invoiceDate);
-  const totals = await totalsFor(input.companyId, input.lines, input.includeVat, input.deductions ?? []);
+  const totals = await totalsFor(input.companyId, input.lines, input.includeVat, input.deductions ?? [], sheetCurrency(input.document));
   const { cleaned, subtotalFils, vatFils } = totals;
   const document = readDocument(input.document);
   const lpoNumber = readLpoNumber(input.lpoNumber);
@@ -935,7 +1019,7 @@ export async function updateProforma(raw: ProformaInput & { id: string }) {
   const invoiceDate = parseUtcDate(input.invoiceDate);
   assertNotAfterToday(input.invoiceDate);
   const deductionInput = input.deductions ?? await savedDeductions(input.companyId, input.id);
-  const totals = await totalsFor(input.companyId, input.lines, input.includeVat, deductionInput);
+  const totals = await totalsFor(input.companyId, input.lines, input.includeVat, deductionInput, sheetCurrency(input.document));
   const { cleaned, subtotalFils, vatFils } = totals;
   const document = readDocument(input.document);
   const lpoNumber = readLpoNumber(input.lpoNumber);
@@ -944,7 +1028,7 @@ export async function updateProforma(raw: ProformaInput & { id: string }) {
     select: { id: true },
   });
   if (!customer) throw new SalesError('Choose a customer.', 404);
-  const jobIds = await readJobs(input.companyId, customer.id, input);
+  const jobIds = await readJobs(input.companyId, customer.id, input, input.id);
   const jobId = jobIds === undefined ? undefined : jobIds[0] ?? null;
 
   try {
@@ -1447,7 +1531,7 @@ export async function correctPostedInvoice(raw: ProformaInput & { id: string }) 
   const invoiceDate = parseUtcDate(input.invoiceDate);
   assertNotAfterToday(input.invoiceDate);
   const deductionInput = input.deductions ?? await savedDeductions(input.companyId, input.id);
-  const totals = await totalsFor(input.companyId, input.lines, input.includeVat, deductionInput);
+  const totals = await totalsFor(input.companyId, input.lines, input.includeVat, deductionInput, sheetCurrency(input.document));
   const { cleaned, subtotalFils, vatFils } = totals;
   const document = readDocument(input.document);
   const lpoNumber = readLpoNumber(input.lpoNumber);
@@ -1456,7 +1540,7 @@ export async function correctPostedInvoice(raw: ProformaInput & { id: string }) 
     select: { id: true, name: true },
   });
   if (!customer) throw new SalesError('Choose a customer.', 404);
-  const jobIds = await readJobs(input.companyId, customer.id, input);
+  const jobIds = await readJobs(input.companyId, customer.id, input, input.id);
 
   try {
     await ensureAccountingDefaults(prisma, input.companyId);

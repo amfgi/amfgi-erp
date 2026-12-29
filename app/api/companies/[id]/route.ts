@@ -1,4 +1,5 @@
 import { auth }            from '@/auth';
+import { DEFAULT_CURRENCY_CHOICES } from '@/lib/money/currencies';
 import { canAccessSettingsPrintFormat } from '@/lib/auth/settingsAccess';
 import { prisma }          from '@/lib/db/prisma';
 import { GLOBAL_LIVE_UPDATE_COMPANY_ID, publishLiveUpdate } from '@/lib/live-updates/server';
@@ -144,6 +145,11 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
       )
     );
   }
+  const nextCurrency = isSA ? parsed.data.operationalSettings?.currencyCode?.toUpperCase() : undefined;
+  if (nextCurrency && !DEFAULT_CURRENCY_CHOICES.some((currency) => currency.code === nextCurrency)) {
+    return errorResponse('Choose a default currency from the list', 422);
+  }
+
   const company = await prisma.$transaction(async (tx) => {
     const existing = await tx.company.findUniqueOrThrow({
       where: { id },

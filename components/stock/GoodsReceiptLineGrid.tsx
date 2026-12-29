@@ -20,6 +20,7 @@ import {
   type MergeLineGridInputPropsOptions,
 } from '@/lib/stock/lineGridKeyboardNav';
 import { toMaterialSelectItem, type MaterialSelectItem } from '@/lib/stock/pagedSelectSearch';
+import { currencyDecimals } from '@/lib/money/currencies';
 import { cn } from '@/lib/utils';
 import type { Material } from '@/store/hooks';
 
@@ -326,6 +327,8 @@ interface GoodsReceiptLineGridProps {
   quantityLabel?: string;
   emptyMessage: string;
   duplicateMaterialIds?: readonly string[];
+  /** The currency unit costs and totals are typed in. */
+  currencyCode?: string;
   lineMarks?: Readonly<Record<string, { qty?: boolean; short?: boolean; unitCost?: boolean; uom?: boolean; extra?: boolean; hint?: string }>>;
   onUpdateLine: (id: string, field: keyof GoodsReceiptLineGridRow, value: string) => void;
   canCreateMaterial?: boolean;
@@ -346,6 +349,7 @@ export default function GoodsReceiptLineGrid({
   emptyMessage,
   duplicateMaterialIds,
   lineMarks,
+  currencyCode,
   onUpdateLine,
   canCreateMaterial = false,
   onRequestCreateMaterial,
@@ -805,7 +809,7 @@ export default function GoodsReceiptLineGrid({
                             <input
                               type="number"
                               min="0"
-                              step="0.01"
+                              step="any"
                               value={line.unitCost}
                               onChange={(event) => onUpdateLine(line.id, 'unitCost', event.target.value)}
                               placeholder="0.00"
@@ -828,7 +832,7 @@ export default function GoodsReceiptLineGrid({
                         return (
                           <div key={column.key} className={`${cellClassName} px-2 py-1.5 text-right`}>
                             <span className="block font-mono text-sm font-medium text-foreground">
-                              {total > 0 ? total.toFixed(2) : '—'}
+                              {total > 0 ? total.toFixed(currencyDecimals(currencyCode)) : '—'}
                             </span>
                           </div>
                         );

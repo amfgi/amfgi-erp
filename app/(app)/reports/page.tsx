@@ -51,7 +51,7 @@ const REPORT_SECTIONS: Array<{
         href: '/reports/job-profitability',
         title: 'Customer and job profitability',
         description:
-          'Variation jobs rolled up with customer, parent job, material budget, issued cost, returns, and reconcile-linked consumption.',
+          'Each parent job in total with its variations: material budget, issued cost, returns, and reconcile-linked consumption.',
         badge: 'Profitability',
         tone: 'emerald',
       },

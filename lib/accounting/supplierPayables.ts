@@ -36,7 +36,10 @@ import {
   type ChartAccountKey,
 } from '@/lib/accounting/rules';
 import { createStockAccounts, nextStockEntryKey, reverseStockEntry, splitFils, stockEntryStands } from '@/lib/accounting/stockLedger';
-import { epsilonToFils } from '@/lib/accounting/vatRate';
+import { readVatHundredths } from '@/lib/accounting/companyVat';
+import { epsilonToFils, vatFils } from '@/lib/accounting/vatRate';
+import { currencyDecimals } from '@/lib/money/currencies';
+import { readRate } from '@/lib/money/documentCurrency';
 import { EARLIER_OR_TODAY_MESSAGE, documentDateProblem } from '@/lib/documents/documentDateLimit';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
 import { PayableError, resolvePayableForPosting, supplierBalanceReportRows } from '@/lib/suppliers/supplierPayable';
@@ -149,9 +152,25 @@ export async function receiptBilledSubtotal(tx: Tx, companyId: string, receiptNu
   return batches.reduce((sum, batch) => sum + billedLineValue(batch), 0);
 }
 
-/** VAT at the rate the bill had, and the total, once its lines add up to a new subtotal. */
-export function correctedBillAmounts(input: { subtotalBefore: number; subtotalAfter: number; taxBefore: number }) {
-  const taxFils = input.subtotalBefore > 0 ? Math.round((toFils(input.taxBefore) * input.subtotalAfter) / input.subtotalBefore) : toFils(input.taxBefore);
+/**
+ * VAT at the rate the bill had, and the total, once its lines add up to a new subtotal. A bill that was at the
+ * company's VAT percent gets that percent of the new subtotal, so the rounding of the old VAT is not scaled up.
+ */
+export function correctedBillAmounts(input: {
+  subtotalBefore: number;
+  subtotalAfter: number;
+  taxBefore: number;
+  /** The company's VAT percent in hundredths. */
+  vatHundredths?: number;
+  /** How far, in fils, the old VAT may be off that percent because of rounding. */
+  roundingFils?: number;
+}) {
+  const taxBeforeFils = toFils(input.taxBefore);
+  const atCompanyRate = input.vatHundredths != null && taxBeforeFils > 0
+    && Math.abs(taxBeforeFils - (toFils(input.subtotalBefore) * input.vatHundredths) / 10000) <= (input.roundingFils ?? 0.5) + 1e-6;
+  const taxFils = atCompanyRate
+    ? vatFils(toFils(input.subtotalAfter), input.vatHundredths ?? 0)
+    : input.subtotalBefore > 0 ? Math.round((taxBeforeFils * input.subtotalAfter) / input.subtotalBefore) : taxBeforeFils;
   return { taxAmount: taxFils / 100, billAmount: (toFils(input.subtotalAfter) + taxFils) / 100 };
 }
 
@@ -166,10 +185,19 @@ export async function followCorrectedBill(
     where: { companyId: input.companyId, receiptNumber: input.receiptNumber },
     select: { id: true, meta: true },
   });
+  const vatHundredths = await readVatHundredths(tx, input.companyId);
   for (const batch of batches) {
     const header = parseReceiptHeaderMetadata(batch.meta);
     if (header.billAmount == null && header.taxAmount == null) continue;
-    const next = correctedBillAmounts({ subtotalBefore: input.subtotalBefore, subtotalAfter, taxBefore: header.includeTax ? header.taxAmount ?? 0 : 0 });
+    const rate = readRate(header.exchangeRate);
+    const next = correctedBillAmounts({
+      subtotalBefore: input.subtotalBefore,
+      subtotalAfter,
+      taxBefore: header.includeTax ? header.taxAmount ?? 0 : 0,
+      vatHundredths,
+      // VAT of a bill in another currency was rounded there first, then once more here.
+      roundingFils: header.currencyCode && rate != null ? 1 + 50 / 10 ** currencyDecimals(header.currencyCode) / rate : 0.5,
+    });
     await tx.stockBatch.update({
       where: { id: batch.id },
       data: {
@@ -179,6 +207,9 @@ export async function followCorrectedBill(
             ...header,
             ...(header.billAmount != null ? { billAmount: next.billAmount } : {}),
             ...(header.includeTax && header.taxAmount != null ? { taxAmount: next.taxAmount } : {}),
+            // The correction is made in the default currency, so the bill's own currency no longer describes it.
+            currencyCode: null,
+            exchangeRate: null,
           }) as Prisma.JsonObject),
         },
       },

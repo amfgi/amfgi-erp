@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/shadcn/input';
 import { Skeleton } from '@/components/ui/shadcn/skeleton';
 import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
 import { ListTable, TuckedCells } from '@/components/ui/ListTable';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import type { CustomerHistoryType, CustomerSalesFilter } from '@/lib/customers/customerHistoryRules';
 import { localTodayYmd } from '@/lib/suppliers/supplierHistoryRules';
 import { cn } from '@/lib/utils';
@@ -75,6 +76,7 @@ type Props =
     });
 
 export default function CustomerHistory(props: Props) {
+  const currencyCode = useCompanyCurrency();
   const { customerId, customerName, canReceive, onChanged } = props;
   const router = useRouter();
   const today = localTodayYmd();
@@ -205,7 +207,7 @@ export default function CustomerHistory(props: Props) {
           </Button>
           {picked.size > 0 ? (
             <div className="ml-auto flex flex-wrap items-center gap-2">
-              <span className="text-xs tabular-nums text-muted-foreground">{picked.size} selected, {formatCurrency(pickedFils / 100)}</span>
+              <span className="text-xs tabular-nums text-muted-foreground">{picked.size} selected, {formatCurrency(pickedFils / 100, currencyCode)}</span>
               <Button type="button" size="sm" variant="ghost" onClick={() => setPicked(new Map())}>Clear</Button>
               <Button type="button" size="sm" onClick={() => {
                 if (picked.size === 1) setReceiveId([...picked.keys()][0]);
@@ -303,8 +305,8 @@ export default function CustomerHistory(props: Props) {
                       <TuckedCells items={[{ label: 'Details', value: row.detail || '—' }]} />
                     </td>
                     <td className="list-tuck max-w-[9rem] truncate px-3 2xl:max-w-[16rem] py-2.5 text-xs text-muted-foreground" title={row.detail || undefined}>{row.detail || '—'}</td>
-                    <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{row.amount == null ? '—' : formatCurrency(row.amount)}</td>
-                    {showOpen ? <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{row.openAmount == null ? '—' : formatCurrency(row.openAmount)}</td> : null}
+                    <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{row.amount == null ? '—' : formatCurrency(row.amount, currencyCode)}</td>
+                    {showOpen ? <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{row.openAmount == null ? '—' : formatCurrency(row.openAmount, currencyCode)}</td> : null}
                     <td className="whitespace-nowrap px-3 py-2.5">
                       <Badge label={row.status} variant={statusVariant(row.status)} />
                     </td>

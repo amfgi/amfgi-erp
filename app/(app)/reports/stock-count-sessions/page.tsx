@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useSession } from 'next-auth/react';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import { formatDateTime as formatCalendarDateTime } from '@/lib/utils/formatters';
 
@@ -22,8 +23,8 @@ function formatQty(value: number) {
   });
 }
 
-function formatMoney(value: number) {
-  return `AED ${value.toLocaleString('en-AE', {
+function formatMoney(value: number, currencyCode: string) {
+  return `${currencyCode} ${value.toLocaleString('en-AE', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
@@ -101,6 +102,7 @@ const SESSION_TABLE_ROW =
   'border-b border-border odd:bg-background even:bg-muted/20 transition-colors hover:bg-muted/40';
 
 export default function StockCountSessionsReportPage() {
+  const currencyCode = useCompanyCurrency();
   const { data: session, status: sessionStatus } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
@@ -312,7 +314,7 @@ export default function StockCountSessionsReportPage() {
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.netVarianceQty)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
-                        {formatMoney(row.estimatedNetValue)}
+                        {formatMoney(row.estimatedNetValue, currencyCode)}
                       </td>
                       <td className="px-3 py-2.5 text-foreground">
                         <div>{row.createdByName || '-'}</div>
@@ -394,7 +396,7 @@ export default function StockCountSessionsReportPage() {
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.netVarianceQty)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
-                        {formatMoney(row.estimatedNetValue)}
+                        {formatMoney(row.estimatedNetValue, currencyCode)}
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
                         {row.avgApprovalHours == null
@@ -453,7 +455,7 @@ export default function StockCountSessionsReportPage() {
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.netVarianceQty)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
-                        {formatMoney(row.estimatedNetValue)}
+                        {formatMoney(row.estimatedNetValue, currencyCode)}
                       </td>
                       <td className="px-3 py-2.5 text-foreground">{formatDateTime(row.latestSessionAt)}</td>
                     </tr>

@@ -5,6 +5,7 @@ import { useDeferredValue, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { Eye, Pencil, Trash2 } from 'lucide-react';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
 
@@ -29,14 +30,15 @@ function formatNumber(value: number) {
   return new Intl.NumberFormat('en-US', { maximumFractionDigits: 3 }).format(value);
 }
 
-function formatMoney(value: number) {
-  return `AED ${value.toLocaleString('en-AE', {
+function formatMoney(value: number, currencyCode: string) {
+  return `${currencyCode} ${value.toLocaleString('en-AE', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
 }
 
 export default function IssueReconcilePage() {
+  const currencyCode = useCompanyCurrency();
   const { data: session, status } = useSession();
   const router = useRouter();
   const [historySearch, setHistorySearch] = useState('');
@@ -221,8 +223,8 @@ export default function IssueReconcilePage() {
                   <td className="px-4 py-3">
                     {formatNumber(entry.quantity)} {entry.unit}
                   </td>
-                  <td className="px-4 py-3">{formatMoney(entry.averageCost)}</td>
-                  <td className="px-4 py-3">{formatMoney(entry.totalCost)}</td>
+                  <td className="px-4 py-3">{formatMoney(entry.averageCost, currencyCode)}</td>
+                  <td className="px-4 py-3">{formatMoney(entry.totalCost, currencyCode)}</td>
                   <RowActionsCell
                     actions={[
                       { label: 'View', icon: Eye, onClick: () => setViewEntry(entry) },
@@ -312,10 +314,10 @@ export default function IssueReconcilePage() {
               {viewEntry.unit}
             </div>
             <div>
-              <span className="font-medium text-foreground">Average cost:</span> {formatMoney(viewEntry.averageCost)}
+              <span className="font-medium text-foreground">Average cost:</span> {formatMoney(viewEntry.averageCost, currencyCode)}
             </div>
             <div>
-              <span className="font-medium text-foreground">Total cost:</span> {formatMoney(viewEntry.totalCost)}
+              <span className="font-medium text-foreground">Total cost:</span> {formatMoney(viewEntry.totalCost, currencyCode)}
             </div>
             <div>
               <span className="font-medium text-foreground">Notes:</span> {viewEntry.notes || '-'}

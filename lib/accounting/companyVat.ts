@@ -46,6 +46,8 @@ export async function writeStockInVatHeader(
   companyId: string,
   receiptNumber: string,
   includeTax: boolean,
+  /** The VAT of a bill in another currency, already worked out there and converted. */
+  convertedTaxFils?: number,
 ): Promise<void> {
   const batches = await tx.stockBatch.findMany({
     where: { companyId, receiptNumber },
@@ -54,7 +56,7 @@ export async function writeStockInVatHeader(
   const billSubtotal = batches.reduce((sum, batch) => sum + billedAmount(batch.meta, batch.totalCost), 0);
   const subtotalFils = epsilonToFils(billSubtotal);
   const hundredths = await readVatHundredths(tx, companyId);
-  const taxFils = includeTax ? vatFils(subtotalFils, hundredths) : 0;
+  const taxFils = includeTax ? convertedTaxFils ?? vatFils(subtotalFils, hundredths) : 0;
   const taxAmount = includeTax ? Number(hundredthsToDecimalString(taxFils)) : null;
   const billAmount = Number(hundredthsToDecimalString(subtotalFils + taxFils));
 

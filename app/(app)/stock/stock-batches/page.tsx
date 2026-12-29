@@ -4,6 +4,7 @@ import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
 import { Eye } from 'lucide-react';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import { Input } from '@/components/ui/shadcn/input';
 import { buttonVariants } from '@/components/ui/shadcn/button';
@@ -11,13 +12,14 @@ import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/sh
 import DataTable from '@/components/ui/DataTable';
 import type { Column } from '@/components/ui/DataTable';
 import { cn } from '@/lib/utils';
+import { isNonStock } from '@/lib/materials/nonStock';
 import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
 import { DEFAULT_LIST_PAGE_SIZE } from '@/lib/pagination/serverList';
 import { useGetStockBatchesPageQuery, STOCK_BATCH_PAGE_SIZE_OPTIONS } from '@/store/hooks';
 import type { StockBatch } from '@/store/api/endpoints/stockBatches';
 
-function formatMoney(value: number) {
-  return `AED ${value.toLocaleString('en-AE', {
+function formatMoney(value: number, currencyCode: string) {
+  return `${currencyCode} ${value.toLocaleString('en-AE', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
@@ -61,6 +63,7 @@ function SectionShell({
 }
 
 export default function StockBatchesPage() {
+  const currencyCode = useCompanyCurrency();
   const { data: session, status } = useSession();
   const [todayMs] = useState(() => Date.now());
   const perms = (session?.user?.permissions ?? []) as string[];
@@ -123,7 +126,7 @@ export default function StockBatchesPage() {
     [batches, todayMs],
   );
   const availableValueOnPage = useMemo(
-    () => batches.reduce((sum, batch) => sum + batch.quantityAvailable * batch.unitCost, 0),
+    () => batches.reduce((sum, batch) => sum + (isNonStock(batch.stockType) ? 0 : batch.quantityAvailable * batch.unitCost), 0),
     [batches],
   );
   const materialCoverageOnPage = useMemo(
@@ -219,7 +222,7 @@ export default function StockBatchesPage() {
       sortable: true,
       render: (batch) => (
         <div className="text-foreground">
-          {formatMoney(batch.unitCost)}
+          {formatMoney(batch.unitCost, currencyCode)}
         </div>
       ),
     },
@@ -286,7 +289,7 @@ export default function StockBatchesPage() {
           },
           {
             label: 'Available value (page)',
-            value: formatMoney(availableValueOnPage),
+            value: formatMoney(availableValueOnPage, currencyCode),
             note: 'Available qty x base unit cost',
           },
           {
@@ -393,8 +396,8 @@ export default function StockBatchesPage() {
                     ...(selectedBatch.quantityAdjusted > 0
                       ? [['Adjusted', `${formatQty(selectedBatch.quantityAdjusted)} ${selectedBatch.materialUnit}`]]
                       : []),
-                    ['Base unit cost', formatMoney(selectedBatch.unitCost)],
-                    ['Batch value', formatMoney(selectedBatch.totalCost)],
+                    ['Base unit cost', formatMoney(selectedBatch.unitCost, currencyCode)],
+                    ['Batch value', formatMoney(isNonStock(selectedBatch.stockType) ? 0 : selectedBatch.totalCost, currencyCode)],
                     ['Supplier', selectedBatch.supplierName || 'Not linked'],
                     ['Latest usage', formatDate(selectedBatch.latestUsageDate)],
                   ].map(([label, value]) => (
@@ -479,10 +482,10 @@ export default function StockBatchesPage() {
                     Acetone base unit is <strong>kg</strong>.
                   </p>
                   <p>
-                    Receipt 1: buy <strong>1 drum = 190 kg</strong> for <strong>AED 950</strong>. The system saves batch cost as <strong>AED 5 per kg</strong>.
+                    Receipt 1: buy <strong>1 drum = 190 kg</strong> for <strong>{currencyCode} 950</strong>. The system saves batch cost as <strong>{currencyCode} 5 per kg</strong>.
                   </p>
                   <p>
-                    Receipt 2: later receive another <strong>100 kg</strong> for <strong>AED 520</strong>. That batch saves as <strong>AED 5.20 per kg</strong>.
+                    Receipt 2: later receive another <strong>100 kg</strong> for <strong>{currencyCode} 520</strong>. That batch saves as <strong>{currencyCode} 5.20 per kg</strong>.
                   </p>
                   <p>
                     Dispatch 210 kg: the system first consumes all 190 kg from the older batch, then takes 20 kg from the newer batch. This page lets the team see those layers clearly.

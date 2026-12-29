@@ -1,4 +1,4 @@
-import { jobTotal, shareInvoice, splitFils, sumJobMoney } from '@/lib/customers/customerJobMoney';
+import { addsToParent, familyCosts, familyTotalFils, jobTotal, shareInvoice, splitFils, sumJobMoney } from '@/lib/customers/customerJobMoney';
 
 describe('job total', () => {
   it('uses the LPO value, then the job work value', () => {
@@ -55,5 +55,35 @@ describe('job figures', () => {
 
   it('has nothing left to invoice to show without a job total', () => {
     expect(sumJobMoney(null, [])).toMatchObject({ toInvoiceFils: null, dueFils: 0 });
+  });
+});
+
+describe('parent job with variations', () => {
+  const value = (lpoFils: number, lpoNumber: string | null = null, workFils = 0) => ({ lpoFils, workFils, lpoNumber });
+
+  it('adds the LPO value of extra work', () => {
+    expect(familyTotalFils(value(48500000, 'LPO-1'), [value(1200000, 'LPO-2'), value(0)])).toBe(49700000);
+    expect(familyTotalFils(value(48500000, 'LPO-1'), [value(48500000, 'LPO-2')])).toBe(97000000);
+  });
+
+  it('does not add a copy of the parent value, or a job work value', () => {
+    expect(addsToParent(value(48500000, ' LPO-1'), value(48500000, 'LPO-1'))).toBe(false);
+    expect(addsToParent(value(500, null), value(500, ''))).toBe(false);
+    expect(familyTotalFils(value(48500000), [value(0, null, 900)])).toBe(48500000);
+  });
+
+  it('has no total when no job has a value', () => {
+    expect(familyTotalFils(value(0), [value(0)])).toBeNull();
+    expect(familyTotalFils(value(0), [value(700)])).toBe(700);
+  });
+
+  it('leaves out items made on the job when their material is in the cost', () => {
+    const costs = familyCosts([{ jobId: 'p', issuedFils: 5000, madeFils: 4000 }, { jobId: 'v', issuedFils: 3000, madeFils: 0 }]);
+    expect(costs.get('p')).toEqual({ costFils: 1000, madeFils: 4000 });
+    expect(costs.get('v')).toEqual({ costFils: 3000, madeFils: 0 });
+  });
+
+  it('keeps items made on the job when no other material was issued', () => {
+    expect(familyCosts([{ jobId: 'p', issuedFils: 4000, madeFils: 4000 }]).get('p')).toEqual({ costFils: 4000, madeFils: 0 });
   });
 });

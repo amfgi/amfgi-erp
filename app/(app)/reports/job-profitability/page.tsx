@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useSession } from 'next-auth/react';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
@@ -15,9 +16,9 @@ import { useSingleFlight } from '@/hooks/useSingleFlight';
 import { useGetJobProfitabilityQuery } from '@/store/hooks';
 import { cn } from '@/lib/utils';
 
-function formatMoney(value: number | null) {
+function formatMoney(value: number | null, currencyCode: string) {
   if (value == null) return '-';
-  return `AED ${value.toLocaleString('en-AE', {
+  return `${currencyCode} ${value.toLocaleString('en-AE', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
@@ -82,6 +83,7 @@ function SummaryTile({
 }
 
 export default function JobProfitabilityPage() {
+  const currencyCode = useCompanyCurrency();
   const { data: session, status: sessionStatus } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
@@ -150,7 +152,7 @@ export default function JobProfitabilityPage() {
       [
         row.customerName,
         row.parentJobNumber,
-        row.isParentJob ? '' : row.variationJobNumber,
+        row.isParentJob ? (row.variationCount > 0 ? 'Total' : '') : row.variationJobNumber,
         row.status,
         row.budgetMaterialCost == null ? '' : row.budgetMaterialCost.toFixed(2),
         row.netMaterialCost.toFixed(2),
@@ -191,8 +193,8 @@ export default function JobProfitabilityPage() {
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Insights</p>
           <h1 className="text-xl font-semibold tracking-tight text-foreground">Customer and job profitability</h1>
           <p className="text-sm text-muted-foreground">
-            Variation jobs rolled up with customer, parent job, material budget, issued cost, returns, and
-            reconcile-linked consumption.
+            Each parent job in total with its variations: material budget, issued cost, returns, and reconcile-linked
+            consumption. A variation shows its own cost.
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -219,8 +221,8 @@ export default function JobProfitabilityPage() {
         <SummaryTile label="Variations" value={summary?.totalVariations ?? 0} />
         <SummaryTile label="Customers" value={summary?.customersCovered ?? 0} />
         <SummaryTile label="Over budget" value={summary?.overBudgetCount ?? 0} emphasize />
-        <SummaryTile label="Budget cost" value={formatMoney(summary?.totalBudgetMaterialCost ?? 0)} />
-        <SummaryTile label="Net cost" value={formatMoney(summary?.totalNetMaterialCost ?? 0)} />
+        <SummaryTile label="Budget cost" value={formatMoney(summary?.totalBudgetMaterialCost ?? 0, currencyCode)} />
+        <SummaryTile label="Net cost" value={formatMoney(summary?.totalNetMaterialCost ?? 0, currencyCode)} />
         <SummaryTile label="Unbudgeted jobs" value={summary?.withUnbudgetedMaterialCount ?? 0} />
       </div>
 
@@ -256,8 +258,9 @@ export default function JobProfitabilityPage() {
           </div>
         </div>
         <p className="mt-3 text-xs text-muted-foreground">
-          Net cost = stock out minus returns. Reconcile cost is a subset of issued cost. Delivery note material is on the
-          parent job, so it has its own row; the budget stays on the variation rows.
+          Net cost = stock out minus returns. Reconcile cost is a subset of issued cost. A parent job shows the
+          total with its variations and the budget; a variation shows only its own cost. An item made on a job is not
+          added when it is delivered to that job, because its material is already counted.
         </p>
       </section>
 
@@ -319,7 +322,11 @@ export default function JobProfitabilityPage() {
                             </Link>
                           </p>
                           {row.isParentJob ? (
-                            <p className="text-muted-foreground">Material on the parent job itself</p>
+                            row.variationCount > 0 ? (
+                              <p className="font-medium text-foreground">
+                                Total with {row.variationCount} variation{row.variationCount === 1 ? '' : 's'}
+                              </p>
+                            ) : null
                           ) : (
                             <p className="text-muted-foreground">
                               Variation:{' '}
@@ -338,9 +345,16 @@ export default function JobProfitabilityPage() {
                       </td>
                       <td className="px-3 py-2.5 align-middle">{jobStatusBadge(row.status)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{row.budgetMaterialQuantity == null ? '-' : formatQty(row.budgetMaterialQuantity)}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatMoney(row.budgetMaterialCost)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatMoney(row.budgetMaterialCost, currencyCode)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.netMaterialQuantity)}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatMoney(row.netMaterialCost)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-foreground">
+                        {formatMoney(row.netMaterialCost, currencyCode)}
+                        {row.madeOnJobCost > 0.005 ? (
+                          <p className="text-xs text-muted-foreground">
+                            Made on this job, not added: {formatMoney(row.madeOnJobCost, currencyCode)}
+                          </p>
+                        ) : null}
+                      </td>
                       <td
                         className={cn(
                           'px-3 py-2.5 text-right tabular-nums',
@@ -349,7 +363,7 @@ export default function JobProfitabilityPage() {
                             : 'text-emerald-700 dark:text-emerald-300',
                         )}
                       >
-                        {formatMoney(row.materialCostVariance)}
+                        {formatMoney(row.materialCostVariance, currencyCode)}
                       </td>
                       <td
                         className={cn(
@@ -361,11 +375,11 @@ export default function JobProfitabilityPage() {
                       >
                         {formatPct(row.budgetVariancePct)}
                       </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{formatMoney(row.unbudgetedMaterialCost)}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{formatMoney(row.reconcileCost)}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{formatMoney(row.variationJobWorkValue)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{formatMoney(row.unbudgetedMaterialCost, currencyCode)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{formatMoney(row.reconcileCost, currencyCode)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{formatMoney(row.variationJobWorkValue, currencyCode)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
-                        {formatMoney(row.materialMarginAgainstVariationValue)}
+                        {formatMoney(row.materialMarginAgainstVariationValue, currencyCode)}
                       </td>
                     </tr>
                   ))

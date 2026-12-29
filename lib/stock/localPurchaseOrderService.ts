@@ -8,12 +8,15 @@ import { formatDocumentNumber, salesYearCode } from '@/lib/sales/format';
 import { nextSerialFromHighest } from '@/lib/sales/documentSerialSettings';
 import { lpoChangeProblem, summarizeLpoLines, type LpoReceivedSlice } from '@/lib/stock/lpoBalance';
 import { readVatHundredths } from '@/lib/accounting/companyVat';
+import { splitFils } from '@/lib/accounting/stockLedger';
 import { epsilonToFils, hundredthsToDecimalString, vatFils } from '@/lib/accounting/vatRate';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { computeFactorToBase } from '@/lib/utils/materialUom';
 import { parseReceiptCancellationMetadata } from '@/lib/utils/receiptCancellation';
 import { parseReceiptLineMetadata } from '@/lib/utils/receiptLineMetadata';
-import { linesFromLpoDocument, lpoSheetProblem, readLpoDocument, type LpoDocument } from '@/lib/stock/lpoDocument';
+import { linesFromLpoDocument, lpoSheetProblem, lpoTotals, readLpoDocument, type LpoDocument } from '@/lib/stock/lpoDocument';
+import { companyCurrency, documentCurrencyProblem } from '@/lib/money/companyCurrency';
+import { AED_DOCUMENT, documentDecimals, documentRate, isForeign, toBaseFils } from '@/lib/money/documentCurrency';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -51,21 +54,33 @@ export type LpoWriteInput = {
  * Reads the sheet when one is sent: its item rows become the lines, and its dates and VAT
  * replace the plain fields. Without a sheet the input is used as it is (older callers).
  */
-function fromSheet(input: LpoWriteInput): { input: LpoWriteInput; document: LpoDocument | null } {
+async function fromSheet(companyId: string, input: LpoWriteInput): Promise<{ input: LpoWriteInput; document: LpoDocument | null; taxAmount?: number | null }> {
   if (input.document == null) return { input, document: null };
   const document = readLpoDocument(input.document);
   if (!document) throw new LpoError('The LPO sheet could not be read');
   const problem = lpoSheetProblem(document);
   if (problem) throw new LpoError(problem);
   if (!document.date) throw new LpoError('Order date is required');
+  const currency = document.currency ?? AED_DOCUMENT;
+  const currencyProblem = documentCurrencyProblem(currency, await companyCurrency(prisma, companyId));
+  if (currencyProblem) throw new LpoError(currencyProblem);
+  const lines = linesFromLpoDocument(document);
+  const rate = documentRate(document);
+  const foreign = isForeign(currency) && rate != null ? rate : null;
   return {
     document,
+    // The sheet stays in its own currency. The saved lines and VAT are in the company's default one.
+    ...(foreign != null ? {
+      taxAmount: document.includeVat
+        ? toBaseFils(lpoTotals(document, await readVatHundredths(prisma, companyId)).vatFils, documentDecimals(document), foreign) / 100
+        : null,
+    } : {}),
     input: {
       ...input,
       orderDate: document.date,
       expectedDate: document.expectedDate || null,
       includeTax: document.includeVat,
-      lines: linesFromLpoDocument(document),
+      lines: foreign != null ? lines.map((line) => ({ ...line, unitCost: line.unitCost / foreign })) : lines,
     },
   };
 }
@@ -288,10 +303,23 @@ function billedQtyFor(slices: LpoReceivedSlice[] | undefined, materialId: string
   }, 0);
 }
 
+/**
+ * The subtotal of a sheet in another currency, as the supplier bill has it: the total is converted, and VAT comes off it.
+ * When the company's VAT percent changed after the LPO was saved, the subtotal is converted by itself.
+ */
+function foreignSubtotalFils(document: LpoDocument, rate: number, savedVatFils: number, vatHundredths: number): number {
+  const totals = lpoTotals(document, vatHundredths);
+  const decimals = documentDecimals(document);
+  return toBaseFils(totals.vatFils, decimals, rate) === savedVatFils
+    ? toBaseFils(totals.totalFils, decimals, rate) - savedVatFils
+    : toBaseFils(totals.subtotalFils, decimals, rate);
+}
+
 function present(
   record: DetailRecord,
   slices: LpoReceivedSlice[],
-  billedSlices: LpoReceivedSlice[] = [],
+  billedSlices: LpoReceivedSlice[],
+  vatHundredths: number,
   excludeReceiptNumber?: string | null,
 ) {
   const summary = summarizeLpoLines(
@@ -303,11 +331,24 @@ function present(
     excludeReceiptNumber,
   );
   const balanceByMaterial = new Map(summary.lines.map((line) => [line.materialId, line]));
-  const subtotal = record.lines.reduce(
-    (sum, line) => sum + decimalToNumberOrZero(line.quantity) * decimalToNumberOrZero(line.unitCost),
-    0,
-  );
+  const document = readLpoDocument(record.document);
+  const rate = document && isForeign(document.currency) ? documentRate(document) : null;
+  /** What each material costs on the sheet, when the sheet is in another currency. */
+  const sheetCost = new Map(document && rate != null ? linesFromLpoDocument(document).map((line) => [line.materialId, line.unitCost]) : []);
+  const subtotal = document && rate != null
+    ? foreignSubtotalFils(document, rate, record.includeTax ? epsilonToFils(decimalToNumberOrZero(record.taxAmount)) : 0, vatHundredths) / 100
+    : record.lines.reduce(
+      (sum, line) => sum + decimalToNumberOrZero(line.quantity) * decimalToNumberOrZero(line.unitCost),
+      0,
+    );
   const tax = record.includeTax ? decimalToNumberOrZero(record.taxAmount) : 0;
+  /** Line totals that add up to the converted subtotal. */
+  const lineTotals = rate != null
+    ? splitFils(epsilonToFils(subtotal), record.lines.map((line) => ({
+      materialId: line.materialId,
+      amount: (decimalToNumberOrZero(line.quantity) * (sheetCost.get(line.materialId) ?? 0)) / rate,
+    })))
+    : [];
   const receivedAgainstOrder = (slices ?? []).some((slice) => !slice.cancelled);
   return {
     id: record.id,
@@ -318,7 +359,7 @@ function present(
     expectedDate: record.expectedDate?.toISOString() ?? null,
     notes: record.notes,
     supplier: record.supplier,
-    document: readLpoDocument(record.document),
+    document,
     includeTax: record.includeTax,
     taxAmount: record.taxAmount == null ? null : decimalToNumberOrZero(record.taxAmount),
     subtotal,
@@ -341,6 +382,8 @@ function present(
         quantity: decimalToNumberOrZero(line.quantity),
         quantityUomId: line.quantityUomId,
         unitCost: decimalToNumberOrZero(line.unitCost),
+        ...(sheetCost.has(line.materialId) ? { currencyUnitCost: sheetCost.get(line.materialId) } : {}),
+        ...(rate != null ? { lineTotal: (lineTotals.find((row) => row.materialId === line.materialId)?.fils ?? 0) / 100 } : {}),
         warehouseId: line.warehouseId,
         warehouseName: line.warehouse.name,
         orderedQty: balance?.orderedQty ?? decimalToNumberOrZero(line.quantity),
@@ -359,7 +402,7 @@ async function loadDetail(companyId: string, id: string, excludeReceiptNumber?: 
   });
   if (!record) throw new LpoError('Local purchase order not found', 404);
   const grouped = await slicesInLpoUom(companyId, id);
-  return present(record, grouped.received.get(id) ?? [], grouped.billed.get(id) ?? [], excludeReceiptNumber);
+  return present(record, grouped.received.get(id) ?? [], grouped.billed.get(id) ?? [], await readVatHundredths(prisma, companyId), excludeReceiptNumber);
 }
 
 export async function listOpenLocalPurchaseOrders(
@@ -384,8 +427,9 @@ export async function listOpenLocalPurchaseOrders(
     orderBy: [{ orderDate: 'desc' }, { lpoNumber: 'desc' }],
   });
   const grouped = await slicesInLpoUom(companyId);
+  const vatHundredths = await readVatHundredths(prisma, companyId);
   return records
-    .map((record) => present(record, grouped.received.get(record.id) ?? [], grouped.billed.get(record.id) ?? []))
+    .map((record) => present(record, grouped.received.get(record.id) ?? [], grouped.billed.get(record.id) ?? [], vatHundredths))
     .filter((row) => status === 'all' || row.status === status);
 }
 
@@ -441,7 +485,7 @@ async function storedTaxAmount(companyId: string, includeTax: boolean, lines: Lp
 }
 
 export async function createLocalPurchaseOrder(companyId: string, rawInput: LpoWriteInput) {
-  const { input, document } = fromSheet(rawInput);
+  const { input, document, taxAmount: sheetTax } = await fromSheet(companyId, rawInput);
   const lines = validateLines(input.lines);
   const supplier = await prisma.supplier.findFirst({
     where: { id: input.supplierId, companyId },
@@ -451,7 +495,7 @@ export async function createLocalPurchaseOrder(companyId: string, rawInput: LpoW
   const lpoNumber = cleanText(input.lpoNumber) ?? (await assignNextLpoNumber(companyId));
   await assertNumberFree(companyId, lpoNumber);
   // Read before the transaction: the live server has one database connection, and the transaction holds it.
-  const taxAmount = await storedTaxAmount(companyId, Boolean(input.includeTax), lines);
+  const taxAmount = sheetTax !== undefined ? sheetTax : await storedTaxAmount(companyId, Boolean(input.includeTax), lines);
   const created = await prisma.$transaction(async (tx) => {
     const header = await tx.localPurchaseOrder.create({
       data: {
@@ -477,7 +521,7 @@ export async function updateLocalPurchaseOrder(companyId: string, id: string, ra
   if (!current.editable) {
     throw new LpoError('This LPO has already been received and can no longer be edited', 409);
   }
-  const { input, document } = fromSheet(rawInput);
+  const { input, document, taxAmount: sheetTax } = await fromSheet(companyId, rawInput);
   const lines = validateLines(input.lines);
   const supplier = await prisma.supplier.findFirst({
     where: { id: input.supplierId, companyId },
@@ -495,7 +539,7 @@ export async function updateLocalPurchaseOrder(companyId: string, id: string, ra
   }
   await assertNumberFree(companyId, lpoNumber, id);
   // Read before the transaction: the live server has one database connection, and the transaction holds it.
-  const taxAmount = await storedTaxAmount(companyId, Boolean(input.includeTax), lines);
+  const taxAmount = sheetTax !== undefined ? sheetTax : await storedTaxAmount(companyId, Boolean(input.includeTax), lines);
   await prisma.$transaction(async (tx) => {
     await tx.localPurchaseOrder.update({
       where: { id },

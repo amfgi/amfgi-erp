@@ -11,6 +11,9 @@ import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/shadcn/tooltip';
 import { ListTable } from '@/components/ui/ListTable';
+import { useVatRate } from '@/lib/accounting/useVatRate';
+import { rateText } from '@/lib/money/documentCurrency';
+import { lpoForeignTotal } from '@/lib/stock/lpoDocument';
 import { downloadQuotationPdf } from '@/lib/sales/downloadQuotationPdf';
 import {
   useDeleteLocalPurchaseOrderMutation,
@@ -79,6 +82,8 @@ export default function LpoViewModal({
   );
   const [remove, removeState] = useDeleteLocalPurchaseOrderMutation();
   const [printing, setPrinting] = useState(false);
+  const { hundredths } = useVatRate();
+  const foreignTotal = lpoForeignTotal(order?.document, hundredths);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const deleteOrder = () => {
@@ -186,7 +191,7 @@ export default function LpoViewModal({
                       <td className="px-3 py-2 text-right">{qty(line.receivedQty)}</td>
                       <td className="px-3 py-2 text-right">{qty(line.openQty)}</td>
                       <td className="px-3 py-2 text-right">{money(line.unitCost)}</td>
-                      <td className="px-3 py-2 text-right">{money(line.quantity * line.unitCost)}</td>
+                      <td className="px-3 py-2 text-right">{money(line.lineTotal ?? line.quantity * line.unitCost)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -207,6 +212,12 @@ export default function LpoViewModal({
                 <span>Total</span>
                 <span>{money(order.total)}</span>
               </div>
+              {foreignTotal && order.document?.currency ? (
+                <div className="flex justify-between text-muted-foreground">
+                  <span>{rateText(order.document.currency)}</span>
+                  <span>{foreignTotal}</span>
+                </div>
+              ) : null}
             </div>
             {order.notes ? <p className="whitespace-pre-line text-sm text-foreground">{order.notes}</p> : null}
           </div>

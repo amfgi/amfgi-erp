@@ -10,6 +10,9 @@ export interface ReceiptHeaderMetadata {
   includeTax: boolean | null;
   taxAmount: number | null;
   settlementJournalEntryId: string | null;
+  /** The supplier bill's own currency and rate (1 default = rate of it), when it is not the default one. Amounts here are in the default currency. */
+  currencyCode: string | null;
+  exchangeRate: string | null;
 }
 
 const EMPTY_HEADER: ReceiptHeaderMetadata = {
@@ -20,6 +23,8 @@ const EMPTY_HEADER: ReceiptHeaderMetadata = {
   includeTax: null,
   taxAmount: null,
   settlementJournalEntryId: null,
+  currencyCode: null,
+  exchangeRate: null,
 };
 
 function normalizeOptionalString(value: unknown): string | null {
@@ -62,6 +67,8 @@ export function parseReceiptHeaderMetadata(meta: unknown): ReceiptHeaderMetadata
     includeTax: typeof row.includeTax === 'boolean' ? row.includeTax : null,
     taxAmount: normalizeOptionalNumber(row.taxAmount),
     settlementJournalEntryId: normalizeOptionalString(row.settlementJournalEntryId),
+    currencyCode: normalizeOptionalString(row.currencyCode),
+    exchangeRate: normalizeOptionalString(row.exchangeRate),
   };
 }
 
@@ -73,6 +80,8 @@ export function buildStockBatchReceiptHeaderMeta(input: {
   includeTax?: boolean | null;
   taxAmount?: number | null;
   settlementJournalEntryId?: string | null;
+  currencyCode?: string | null;
+  exchangeRate?: string | null;
 }): Prisma.InputJsonValue | undefined {
   const lpoNumber = normalizeOptionalString(input.lpoNumber);
   const localPurchaseOrderId = normalizeOptionalString(input.localPurchaseOrderId);
@@ -93,6 +102,12 @@ export function buildStockBatchReceiptHeaderMeta(input: {
   if (billAmount != null) receiptHeader.billAmount = billAmount;
   if (includeTax != null) receiptHeader.includeTax = includeTax;
   if (taxAmount != null) receiptHeader.taxAmount = taxAmount;
+  const currencyCode = normalizeOptionalString(input.currencyCode);
+  const exchangeRate = normalizeOptionalString(input.exchangeRate);
+  if (currencyCode && exchangeRate) {
+    receiptHeader.currencyCode = currencyCode;
+    receiptHeader.exchangeRate = exchangeRate;
+  }
   if (settlementJournalEntryId) receiptHeader.settlementJournalEntryId = settlementJournalEntryId;
 
   return { [STOCK_BATCH_RECEIPT_HEADER_META_KEY]: receiptHeader };

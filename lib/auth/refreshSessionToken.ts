@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import type { Permission } from '@/lib/permissions';
 import { ALL_PERMISSIONS } from '@/lib/permissions';
+import { readCompanyOperationalSettings } from '@/lib/utils/companyOperationalSettings';
 import { resolvePermissionsForCompany, uniqueCompanyIdsFromAccess } from '@/lib/auth/resolvePermissions';
 
 type DbClient = Pick<Prisma.TransactionClient, 'user' | 'company' | 'userCompanyAccess' | 'userCompanyExtraPermission'>;
@@ -12,6 +13,7 @@ export type AuthJwtToken = {
   activeCompanyId?: string | null;
   activeCompanySlug?: string | null;
   activeCompanyName?: string | null;
+  activeCompanyCurrency?: string | null;
   permissions?: Permission[];
   allowedCompanyIds?: string[];
   linkedEmployeeId?: string | null;
@@ -66,15 +68,17 @@ export async function refreshAuthJwtTokenFromDb(
   if (companyId) {
     const company = await db.company.findUnique({
       where: { id: companyId },
-      select: { slug: true, name: true },
+      select: { slug: true, name: true, operationalSettings: true },
     });
     if (company) {
       token.activeCompanySlug = company.slug;
       token.activeCompanyName = company.name;
+      token.activeCompanyCurrency = readCompanyOperationalSettings(company.operationalSettings).currencyCode;
     }
   } else {
     token.activeCompanySlug = null;
     token.activeCompanyName = null;
+    token.activeCompanyCurrency = null;
   }
 
   return token;

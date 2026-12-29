@@ -93,25 +93,28 @@ export async function POST(
     (entry) => typeof entry === 'object' && entry !== null && (entry as { id?: unknown }).id === parsed.data.trackerId
   ) as { targetValue?: unknown; label?: unknown } | undefined;
   const target = Number(trackerDef?.targetValue ?? 0);
-  if (target > 0) {
-    const cumAgg = await prisma.jobItemProgressEntry.aggregate({
+  /** Checked again once the item is locked, so two entries sent together cannot both use the same remaining target. */
+  const overTarget = async (db: Pick<typeof prisma, 'jobItemProgressEntry'>) => {
+    if (target <= 0) return null;
+    const cumAgg = await db.jobItemProgressEntry.aggregate({
       where: { companyId, jobItemId: itemId, trackerId: parsed.data.trackerId },
       _sum: { quantity: true },
     });
     const currentCumulative = decimalToNumberOrZero(cumAgg._sum.quantity ?? 0);
     const remaining = Math.max(0, target - currentCumulative);
-    if (parsed.data.quantity > remaining) {
-      const label = typeof trackerDef?.label === 'string' ? trackerDef.label : 'tracker';
-      return errorResponse(
-        `Quantity exceeds remaining target for "${label}". Remaining: ${remaining.toLocaleString()}.`,
-        422
-      );
-    }
-  }
+    if (parsed.data.quantity <= remaining) return null;
+    const label = typeof trackerDef?.label === 'string' ? trackerDef.label : 'tracker';
+    return `Quantity exceeds remaining target for "${label}". Remaining: ${remaining.toLocaleString()}.`;
+  };
+  const targetProblem = await overTarget(prisma);
+  if (targetProblem) return errorResponse(targetProblem, 422);
 
   try {
     const entryDate = new Date(parsed.data.entryDate);
     const entry = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "JobItem" WHERE id = ${itemId} AND "companyId" = ${companyId} FOR UPDATE`;
+      const problem = await overTarget(tx);
+      if (problem) throw new Error(problem);
       const created = await tx.jobItemProgressEntry.create({
         data: {
           id: randomUUID(),

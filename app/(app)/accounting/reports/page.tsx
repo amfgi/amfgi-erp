@@ -17,7 +17,7 @@ const REPORTS = {
   supplier: {
     url: '/api/accounting/reports/supplier-balances',
     title: 'Supplier balances',
-    text: 'Full ledger balance, manual journal entries included, the same figure as Balance on the chart. A credit balance is the amount still owed. A debit balance is money paid ahead.',
+    text: 'Full ledger balance, manual journal entries included, the same figure as Balance on the chart. A minus (-) means the amount is still owed to the supplier. Without a minus it is money paid ahead.',
     column: 'Supplier',
     empty: 'No supplier ledgers yet. A ledger opens when that supplier is billed.',
     failed: 'Could not load supplier balances',
@@ -25,7 +25,7 @@ const REPORTS = {
   customer: {
     url: '/api/accounting/reports/customer-balances',
     title: 'Customer balances',
-    text: 'Full ledger balance, manual journal entries included, the same figure as Balance on the chart. A debit balance is what the customer still owes. A credit balance is money paid ahead.',
+    text: 'Full ledger balance, manual journal entries included, the same figure as Balance on the chart. Without a minus it is what the customer still owes. A minus (-) means the customer paid ahead.',
     column: 'Customer',
     empty: 'No customer ledgers yet. A ledger opens when that customer is invoiced.',
     failed: 'Could not load customer balances',
@@ -89,7 +89,7 @@ function BalanceCard({ kind }: { kind: keyof typeof REPORTS }) {
                     {row.name}
                   </Link>
                 </td>
-                <td className="px-3 py-2 text-right tabular-nums"><BalanceAmount align fils={row.balanceFils} /></td>
+                <td className="px-3 py-2 text-right tabular-nums"><BalanceAmount fils={row.balanceFils} /></td>
               </tr>
             ))}
           </tbody>

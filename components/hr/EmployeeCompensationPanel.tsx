@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Eye, Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { formatDate as formatCalendarDate, formatDateTime as formatCalendarDateTime } from '@/lib/utils/formatters';
 
 import Modal from '@/components/ui/Modal';
@@ -113,6 +114,7 @@ function formatDelta(delta: number | null) {
 }
 
 function CompensationDetailBody({ pkg }: { pkg: CompensationPackage }) {
+  const currencyCode = useCompanyCurrency();
   return (
     <div className="space-y-4 text-sm">
       <div className="grid gap-3 sm:grid-cols-2">
@@ -152,25 +154,25 @@ function CompensationDetailBody({ pkg }: { pkg: CompensationPackage }) {
         <div className="mt-2 grid gap-2 sm:grid-cols-3 tabular-nums">
           <div>
             <p className="text-xs text-muted-foreground">Basic</p>
-            <p className="font-medium">{formatMoney(pkg.monthlyBasic)} AED</p>
+            <p className="font-medium">{formatMoney(pkg.monthlyBasic)} {currencyCode}</p>
           </div>
           <div>
             <p className="text-xs text-muted-foreground">Salary components (net)</p>
-            <p className="font-medium">{formatMoney(pkg.totalAllowance)} AED</p>
+            <p className="font-medium">{formatMoney(pkg.totalAllowance)} {currencyCode}</p>
           </div>
           <div>
             <p className="text-xs text-muted-foreground">Total / month</p>
-            <p className="font-semibold">{formatMoney(pkg.totalMonthly)} AED</p>
+            <p className="font-semibold">{formatMoney(pkg.totalMonthly)} {currencyCode}</p>
           </div>
         </div>
         {pkg.dailyRate != null ? (
           <p className="mt-2 text-xs text-muted-foreground tabular-nums">
-            Daily rate: {formatMoney(pkg.dailyRate)} AED
+            Daily rate: {formatMoney(pkg.dailyRate)} {currencyCode}
           </p>
         ) : null}
         {pkg.wpsTransferAmount != null ? (
           <p className="mt-2 text-xs text-muted-foreground tabular-nums">
-            WPS transfer amount: {formatMoney(pkg.wpsTransferAmount)} AED
+            WPS transfer amount: {formatMoney(pkg.wpsTransferAmount)} {currencyCode}
           </p>
         ) : null}
       </div>
@@ -191,7 +193,7 @@ function CompensationDetailBody({ pkg }: { pkg: CompensationPackage }) {
                 </span>
                 <span>
                   {a.allowanceType.componentKind === 'DEDUCTION' ? '−' : ''}
-                  {formatMoney(a.amount)} AED
+                  {formatMoney(a.amount)} {currencyCode}
                 </span>
               </li>
             ))}
@@ -261,6 +263,7 @@ export default function EmployeeCompensationPanel({
   canEditPackage: boolean;
   canDelete: boolean;
 }) {
+  const currencyCode = useCompanyCurrency();
   const [packages, setPackages] = useState<CompensationPackage[]>([]);
   const [payTypes, setPayTypes] = useState<PayType[]>([]);
   const [allowanceTypes, setAllowanceTypes] = useState<AllowanceType[]>([]);
@@ -540,16 +543,16 @@ export default function EmployeeCompensationPanel({
           <p className="mt-2 tabular-nums">
             Basic {formatMoney(currentPackage.monthlyBasic)} + Components{' '}
             {formatMoney(currentPackage.totalAllowance)} ={' '}
-            <span className="font-semibold">{formatMoney(currentPackage.totalMonthly)} AED/mo</span>
+            <span className="font-semibold">{formatMoney(currentPackage.totalMonthly)} {currencyCode}/mo</span>
           </p>
           {currentPackage.dailyRate != null ? (
             <p className="mt-1 tabular-nums text-xs text-muted-foreground">
-              Daily rate: {formatMoney(currentPackage.dailyRate)} AED
+              Daily rate: {formatMoney(currentPackage.dailyRate)} {currencyCode}
             </p>
           ) : null}
           {currentPackage.wpsTransferAmount != null ? (
             <p className="mt-1 tabular-nums text-xs text-muted-foreground">
-              WPS transfer: {formatMoney(currentPackage.wpsTransferAmount)} AED
+              WPS transfer: {formatMoney(currentPackage.wpsTransferAmount)} {currencyCode}
             </p>
           ) : null}
           <p className="mt-1 text-xs text-muted-foreground">
@@ -718,7 +721,7 @@ export default function EmployeeCompensationPanel({
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className={labelClass}>Monthly basic (AED)</label>
+              <label className={labelClass}>Monthly basic ({currencyCode})</label>
               <Input
                 className="mt-1"
                 type="number"
@@ -730,7 +733,7 @@ export default function EmployeeCompensationPanel({
               />
             </div>
             <div>
-              <label className={labelClass}>Daily rate (AED)</label>
+              <label className={labelClass}>Daily rate ({currencyCode})</label>
               <Input
                 className="mt-1"
                 type="number"
@@ -744,7 +747,7 @@ export default function EmployeeCompensationPanel({
           </div>
 
           <div>
-            <label className={labelClass}>WPS transfer amount (AED)</label>
+            <label className={labelClass}>WPS transfer amount ({currencyCode})</label>
             <Input
               className="mt-1 max-w-xs"
               type="number"
@@ -770,7 +773,7 @@ export default function EmployeeCompensationPanel({
 
           {allowanceTypes.length > 0 ? (
             <div>
-              <p className={labelClass}>Salary components (AED / month)</p>
+              <p className={labelClass}>Salary components ({currencyCode} / month)</p>
               <div className="mt-2 grid gap-2 sm:grid-cols-2">
                 {allowanceTypes.map((t) => (
                   <div key={t.id}>
@@ -798,11 +801,11 @@ export default function EmployeeCompensationPanel({
                       Basic {formatMoney(Number(monthlyBasic) || 0)} + Components{' '}
                       {formatMoney(draftAllowanceTotal)} ={' '}
                       <span className="font-medium">
-                        {formatMoney((Number(monthlyBasic) || 0) + draftAllowanceTotal)} AED/mo
+                        {formatMoney((Number(monthlyBasic) || 0) + draftAllowanceTotal)} {currencyCode}/mo
                       </span>
                     </>
                   ) : dailyRateEnabled && dailyRate ? (
-                    <span className="font-medium">Daily rate {formatMoney(Number(dailyRate) || 0)} AED</span>
+                    <span className="font-medium">Daily rate {formatMoney(Number(dailyRate) || 0)} {currencyCode}</span>
                   ) : null}
                 </p>
               ) : null}

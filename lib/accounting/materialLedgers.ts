@@ -15,8 +15,10 @@ import {
 } from '@/lib/accounting/rules';
 import { isPettyCashAccount } from '@/lib/accounting/paymentMethod';
 import { moveMaterialStockAccount } from '@/lib/accounting/inventoryLedger';
+import { convertFromNonStock, convertToNonStock, defaultNonStockExpenseId } from '@/lib/accounting/nonStockLedger';
 import { loadMaterialStockValue } from '@/lib/accounting/stockLedger';
 import { AccountingError } from '@/lib/accounting/service';
+import { isNonStock } from '@/lib/materials/nonStock';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -166,10 +168,60 @@ function assertInventoryChoice(accountId: string | null, loaded: Awaited<ReturnT
   if (problem) throw new AccountingError(problem, 422);
 }
 
+type MaterialAccountChoices = { incomeAccountId?: string | null; cogsAccountId?: string | null; inventoryAccountId?: string | null };
+
+/** The accounts of a new material. A Non-Stock one has an expense account only, Purchases when none is chosen. */
+export async function newMaterialAccounts(
+  db: Db,
+  input: { companyId: string; stockType: string } & MaterialAccountChoices,
+): Promise<{ incomeAccountId: string | null; cogsAccountId: string | null; inventoryAccountId: string | null }> {
+  if (!isNonStock(input.stockType)) return resolveMaterialPostingAccounts(db, input);
+  await ensureAccountingDefaults(db, input.companyId);
+  const cogsAccountId = input.cogsAccountId?.trim() || (await defaultNonStockExpenseId(db, input.companyId));
+  await assertMaterialLedgerChoices(db, { companyId: input.companyId, incomeAccountId: null, cogsAccountId });
+  return { incomeAccountId: null, cogsAccountId, inventoryAccountId: null };
+}
+
+/**
+ * Saves changed accounts, and moves the stock value when the material becomes Non-Stock or stops being it. Call it
+ * before the new stock type is written.
+ */
+export async function saveMaterialAccounts(
+  tx: Prisma.TransactionClient,
+  input: { companyId: string; materialId: string; userId: string | null; previousStockType: string; stockType: string } & MaterialAccountChoices,
+): Promise<void> {
+  const { companyId, materialId, userId } = input;
+  const nonStock = isNonStock(input.stockType);
+  const typeChanged = nonStock !== isNonStock(input.previousStockType);
+  if (!typeChanged && !nonStock) {
+    if (!input.incomeAccountId && !input.cogsAccountId && !input.inventoryAccountId) return;
+    await ensureAccountingDefaults(tx, companyId);
+    await saveChangedMaterialLedgerChoices(tx, {
+      companyId,
+      materialId,
+      userId,
+      ...(input.incomeAccountId ? { incomeAccountId: input.incomeAccountId } : {}),
+      ...(input.cogsAccountId ? { cogsAccountId: input.cogsAccountId } : {}),
+      ...(input.inventoryAccountId ? { inventoryAccountId: input.inventoryAccountId } : {}),
+    });
+    return;
+  }
+  if (nonStock) {
+    if (!typeChanged && !input.cogsAccountId) return;
+    await ensureAccountingDefaults(tx, companyId);
+    await assertMaterialLedgerChoices(tx, { companyId, incomeAccountId: null, cogsAccountId: input.cogsAccountId ?? null });
+    if (typeChanged) await convertToNonStock(tx, { companyId, userId, materialId, expenseAccountId: input.cogsAccountId });
+    else await tx.material.update({ where: { id: materialId }, data: { cogsAccountId: input.cogsAccountId } });
+    return;
+  }
+  const accounts = await resolveMaterialPostingAccounts(tx, input);
+  await convertFromNonStock(tx, { companyId, userId, materialId, ...accounts });
+}
+
 /** Fills a missing choice with Sales of Product Income, Cost of sales or Inventory, then rejects a bad id. */
 export async function resolveMaterialPostingAccounts(
   db: Db,
-  input: { companyId: string; incomeAccountId?: string | null; cogsAccountId?: string | null; inventoryAccountId?: string | null },
+  input: { companyId: string } & MaterialAccountChoices,
 ): Promise<{ incomeAccountId: string; cogsAccountId: string; inventoryAccountId: string }> {
   await ensureAccountingDefaults(db, input.companyId);
   const defaults = await db.ledgerAccount.findMany({
@@ -316,8 +368,22 @@ function choiceLabels(loaded: Awaited<ReturnType<typeof loadRows>>, side: Materi
 export async function materialLedgerStatus(
   db: Db,
   companyId: string,
-  material: MaterialLinkSnapshot & { inventoryAccountId?: string | null },
+  material: MaterialLinkSnapshot & { inventoryAccountId?: string | null; stockType: string },
 ) {
+  if (isNonStock(material.stockType)) {
+    const loaded = await loadRows(db, companyId);
+    const expense = accountById(loaded.accounts, material.cogsAccountId);
+    return {
+      inventoryAccountId: null,
+      inventoryAccountName: null,
+      inventoryAccountProblem: null,
+      stockValue: 0,
+      incomeAccountName: null,
+      cogsAccountName: expense?.name ?? null,
+      incomeAccountProblem: null,
+      cogsAccountProblem: material.cogsAccountId ? materialAccountProblem('cost', expense, loaded.costParent, loaded.chain) : null,
+    };
+  }
   const [loaded, stockValue] = await Promise.all([
     loadRows(db, companyId),
     loadMaterialStockValue(db, companyId, material.id),
@@ -328,7 +394,7 @@ export async function materialLedgerStatus(
     inventoryAccountId,
     inventoryAccountName: inventoryAccount ? accountPathNames(loaded.accounts).get(inventoryAccount.id) ?? null : null,
     inventoryAccountProblem: materialInventoryAccountProblem(inventoryAccount, loaded.inventoryDefault),
-    /** What the stock on hand is worth. It moves along when the inventory account changes. */
+    /** What the stock on hand is worth, zero for Non-Stock. It moves along when the inventory account changes. */
     stockValue: Math.round(stockValue * 100) / 100,
     incomeAccountName: accountById(loaded.accounts, material.incomeAccountId)?.name ?? null,
     cogsAccountName: accountById(loaded.accounts, material.cogsAccountId)?.name ?? null,

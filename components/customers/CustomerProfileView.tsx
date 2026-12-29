@@ -17,8 +17,9 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/shadcn/aler
 import { Button } from '@/components/ui/shadcn/button';
 import { Skeleton } from '@/components/ui/shadcn/skeleton';
 import { ListTable } from '@/components/ui/ListTable';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { canManageAccounting } from '@/lib/accounting/access';
-import { balanceText, ledgerColumnTotals } from '@/lib/accounting/ledgerColumns';
+import { ledgerColumnTotals } from '@/lib/accounting/ledgerColumns';
 import type { MemoPart } from '@/lib/accounting/ledgerMemo';
 import { formatMoney } from '@/lib/accounting/rules';
 import { canDeleteCustomers, canEditCustomers } from '@/lib/auth/customerAccess';
@@ -193,6 +194,7 @@ function AccountLedgerCard({
 }) {
   const shared = ledgerSharedNames(link);
   const chartHref = link?.accountId ? `/accounting/chart?id=${encodeURIComponent(link.accountId)}` : null;
+  const ledgerFils = ledgerColumnTotals(report?.rows ?? []).netFils;
   const differs = report != null && openReceivable != null && Math.round(openReceivable * 100) !== report.totalFils;
   const recent = report ? report.rows.slice(-LEDGER_RECENT_ROWS).reverse() : [];
 
@@ -230,8 +232,11 @@ function AccountLedgerCard({
                 {reportState === 'loading' && !report ? (
                   <Skeleton className="mt-1 ml-auto h-6 w-24" />
                 ) : (
-                  <p className="mt-0.5 text-lg font-semibold tabular-nums">{report ? <BalanceAmount fils={ledgerColumnTotals(report.rows).netFils} /> : '—'}</p>
+                  <p className="mt-0.5 text-lg font-semibold tabular-nums">{report ? <BalanceAmount fils={ledgerFils} /> : '—'}</p>
                 )}
+                {report && ledgerFils !== 0 ? (
+                  <p className="text-xs text-muted-foreground">{ledgerFils < 0 ? 'Minus (-) means paid ahead' : 'Still to be received'}</p>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -383,6 +388,7 @@ function Section({ title, action, children }: { title: string; action?: ReactNod
 }
 
 export default function CustomerProfileView({ customerId }: { customerId: string }) {
+  const currencyCode = useCompanyCurrency();
   const router = useRouter();
   const searchParams = useSearchParams();
   const { data: session } = useSession();
@@ -527,7 +533,7 @@ export default function CustomerProfileView({ customerId }: { customerId: string
   const contacts = contactsForDisplay(customer);
   const figure = (value: number | null | undefined, money = false) => {
     if (summaryFailed || value == null) return '—';
-    return money ? formatCurrency(value) : String(value);
+    return money ? formatCurrency(value, currencyCode) : String(value);
   };
   const licenseDays = daysUntil(customer.tradeLicenseExpiry);
   const trnDays = daysUntil(customer.trnExpiry);
@@ -540,7 +546,7 @@ export default function CustomerProfileView({ customerId }: { customerId: string
   const otherEntries = summaryFailed ? 0 : summary?.otherEntries ?? 0;
   const receivableHint = otherEntries === 0
     ? 'Unpaid invoices'
-    : `Unpaid invoices ${formatCurrency(summary?.unpaidInvoices ?? 0)}, manual entries ${balanceText(Math.round(otherEntries * 100), (fils) => formatCurrency(fils / 100))}`;
+    : `Unpaid invoices ${formatCurrency(summary?.unpaidInvoices ?? 0, currencyCode)}, manual entries ${formatCurrency(otherEntries, currencyCode)}`;
   const paidAhead = !summaryFailed && (summary?.openReceivable ?? 0) < 0;
   const hasOpenReceivable = !summaryFailed && (summary?.openReceivable ?? 0) > 0;
   const variationCount = summary?.variationCount ?? 0;
@@ -548,7 +554,7 @@ export default function CustomerProfileView({ customerId }: { customerId: string
     ? 'Main jobs'
     : `${summary.activeJobCount} active${variationCount > 0 ? `, ${variationCount} variation${variationCount === 1 ? '' : 's'}` : ''}`;
   const stats: Array<{ label: string; value: string; hint: string; tab: TabId; type?: SalesFilter; highlight?: boolean }> = [
-    { label: 'Open receivable', value: paidAhead ? `${formatCurrency(Math.abs(summary?.openReceivable ?? 0))} Credit` : figure(summary?.openReceivable, true), hint: paidAhead ? `Paid ahead. ${receivableHint}` : receivableHint, tab: 'payments' as const, highlight: hasOpenReceivable },
+    { label: 'Open receivable', value: figure(summary?.openReceivable, true), hint: paidAhead ? `Minus (-) means paid ahead. ${receivableHint}` : receivableHint, tab: 'payments' as const, highlight: hasOpenReceivable },
     { label: 'Jobs', value: figure(summary?.jobCount), hint: jobsHint, tab: 'jobs' as const },
     { label: 'Invoices', value: figure(summary?.invoiceCount), hint: 'Posted, all time', tab: 'sales' as const, type: 'invoice' as const },
     { label: 'Files', value: figure(summary?.fileCount), hint: 'On Drive', tab: 'documents' as const },

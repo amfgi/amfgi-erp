@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { Eye } from 'lucide-react';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
 
@@ -80,6 +81,7 @@ function parseJobContacts(value: unknown): Array<{ name: string; number?: string
 }
 
 export default function DispatchPage() {
+  const currencyCode = useCompanyCurrency();
   const router = useRouter();
   const searchParams = useSearchParams();
   const { data: session, status } = useSession();
@@ -601,7 +603,7 @@ export default function DispatchPage() {
         className: 'text-right',
         render: (entry) => (
           <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-            {formatCurrency(entry.totalValuation)}
+            {formatCurrency(entry.totalValuation, currencyCode)}
           </span>
         ),
       },
@@ -641,7 +643,7 @@ export default function DispatchPage() {
         ),
       },
     ],
-    [],
+    [currencyCode],
   );
 
   if (status !== 'loading' && !canView) {
@@ -998,10 +1000,10 @@ export default function DispatchPage() {
                                   {material.quantity.toFixed(3)} <span className="text-muted-foreground text-xs">{material.materialUnit}</span>
                                 </td>
                                 <td className="px-3 py-2.5 text-right font-mono text-muted-foreground">
-                                  {formatCurrency(material.unitCost)}
+                                  {formatCurrency(material.unitCost, currencyCode)}
                                 </td>
                                 <td className="px-3 py-2.5 text-right font-mono font-semibold text-emerald-600 dark:text-emerald-400">
-                                  {formatCurrency(valuation)}
+                                  {formatCurrency(valuation, currencyCode)}
                                 </td>
                               </tr>
                             );
@@ -1086,7 +1088,7 @@ export default function DispatchPage() {
                     <div>
                       <p className="text-xs text-muted-foreground uppercase tracking-wide">Total Valuation</p>
                       <p className="text-xl font-bold text-emerald-600 dark:text-emerald-300 mt-1 tabular-nums">
-                        {formatCurrency(entry.totalValuation)}
+                        {formatCurrency(entry.totalValuation, currencyCode)}
                       </p>
                     </div>
                   </div>

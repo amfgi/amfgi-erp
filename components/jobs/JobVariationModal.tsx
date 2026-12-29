@@ -5,6 +5,7 @@ import Modal from '@/components/ui/Modal';
 import type { Job } from '@/store/api/endpoints/jobs';
 
 import { DateField } from '@/components/ui/DateField';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 interface JobVariationModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -76,6 +77,7 @@ export default function JobVariationModal({
   isLoading,
   editing,
 }: JobVariationModalProps) {
+  const currencyCode = useCompanyCurrency();
   const parentJob = parentJobId ? jobs.find((j) => j.id === parentJobId) : null;
 
   return (
@@ -222,7 +224,7 @@ export default function JobVariationModal({
 
           <div>
             <label className="block text-sm font-medium text-slate-300 mb-1.5">
-              Job Work Value (AED)
+              Job Work Value ({currencyCode})
             </label>
             <input
               type="number"

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { useVatRate } from '@/lib/accounting/useVatRate';
 import { formatVatPercent } from '@/lib/accounting/vatRate';
 import toast from 'react-hot-toast';
@@ -185,6 +186,7 @@ export function QuotationSheet({
   po?: { number: string; date: string; value: string } | null;
   sourceCustomerName?: string;
 }) {
+  const currencyCode = useCompanyCurrency();
   const sheetRef = useRef<HTMLDivElement>(null);
   const { hundredths: vatHundredths } = useVatRate();
   const vatRateLabel = vatHundredths == null ? null : formatVatPercent(vatHundredths);
@@ -274,7 +276,7 @@ export function QuotationSheet({
     });
   }, [acceptedOptionIndex, document.blocks]);
   function update(next: QuotationDocument) {
-    onChange?.(syncTotalCostWords(next));
+    onChange?.(syncTotalCostWords(next, currencyCode));
   }
 
   function noteHistory() {
@@ -476,7 +478,7 @@ export function QuotationSheet({
   function confirmRemoveSection() {
     if (!pendingRemoveSection) return;
     pushHistory();
-    update(removeBlock(documentRef.current, pendingRemoveSection.id));
+    update(removeBlock(documentRef.current, pendingRemoveSection.id, currencyCode));
     setSelectedSectionId(null);
     setPendingRemoveSection(null);
   }
@@ -861,7 +863,7 @@ export function QuotationSheet({
   }
 
   function restoreDocument(next: QuotationDocument) {
-    onChange?.(syncTotalCostWords(next));
+    onChange?.(syncTotalCostWords(next, currencyCode));
   }
 
   function undoEdit() {
@@ -1052,7 +1054,7 @@ export function QuotationSheet({
       return;
     }
     const block = type === 'option' ? defaultOption() : type === 'scope' ? defaultScope() : type === 'specification' ? defaultSpecification() : defaultBlank();
-    const next = insertBlock(document, block);
+    const next = insertBlock(document, block, currencyCode);
     if (next === document) return;
     pushHistory();
     jumpToSection(block.id, true);

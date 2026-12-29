@@ -4,6 +4,7 @@
  */
 import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
+import { readCompanyOperationalSettings } from '@/lib/utils/companyOperationalSettings';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 import { calculateFIFOConsumption, FIFO_BATCH_ORDER } from '@/lib/utils/fifoConsumption';
 import { buildTransactionActorFields } from '@/lib/utils/auditActor';
@@ -14,6 +15,9 @@ import { ensureCategoryRef, ensureWarehouseRef } from '@/lib/materialMasterData'
 import { applyMaterialWarehouseDelta, resolveEffectiveWarehouse } from '@/lib/warehouses/stockWarehouses';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
 import { z } from 'zod';
+import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
+import { saveMaterialAccounts } from '@/lib/accounting/materialLedgers';
+import { isNonStock, movementCost } from '@/lib/materials/nonStock';
 
 const TransferSchema = z.object({
   sourceCompanyId: z.string().optional(),
@@ -145,6 +149,13 @@ export async function POST(req: Request) {
         throw new Error('Source and destination cannot be the same');
       }
 
+      // The cost is copied as it is, so it only means the same when both companies use one currency.
+      const sourceCurrency = readCompanyOperationalSettings(srcCompany.operationalSettings).currencyCode;
+      const destinationCurrency = readCompanyOperationalSettings(destCompany.operationalSettings).currencyCode;
+      if (sourceCurrency !== destinationCurrency) {
+        throw new Error(`${srcCompany.name} uses ${sourceCurrency} and ${destCompany.name} uses ${destinationCurrency}. Stock can be transferred only between companies with the same default currency.`);
+      }
+
       const srcMaterial = await tx.material.findUnique({
         where: { id: materialId },
         include: {
@@ -169,6 +180,8 @@ export async function POST(req: Request) {
         materialId,
         warehouseId: sourceWarehouseId,
       });
+
+      if (isNonStock(srcMaterial.stockType)) await ensureAccountingDefaults(tx, srcCompanyId);
 
       let sourceBatches = await tx.stockBatch.findMany({
         where: {
@@ -290,6 +303,13 @@ export async function POST(req: Request) {
         });
         createdDestinationMaterial = { id: destMaterial.id, name: destMaterial.name };
       } else {
+        await saveMaterialAccounts(tx, {
+          companyId: destinationCompanyId,
+          materialId: destMaterial.id,
+          userId: session.user.id ?? null,
+          previousStockType: destMaterial.stockType,
+          stockType: srcMaterial.stockType,
+        });
         destMaterial = await tx.material.update({
           where: { id: destMaterial.id },
           data: {
@@ -324,8 +344,8 @@ export async function POST(req: Request) {
           notes: notes || null,
           date: txDate,
           ...actorFields,
-          totalCost,
-          averageCost,
+          totalCost: movementCost(srcMaterial.stockType, totalCost),
+          averageCost: movementCost(srcMaterial.stockType, averageCost),
         },
       });
 
@@ -355,8 +375,8 @@ export async function POST(req: Request) {
             batchId: String(batchUsed.batchId),
             batchNumber: batchUsed.batchNumber,
             quantityFromBatch: batchUsed.quantityFromBatch,
-            unitCost: batchUsed.unitCost,
-            costAmount: batchUsed.costAmount,
+            unitCost: movementCost(srcMaterial.stockType, batchUsed.unitCost),
+            costAmount: movementCost(srcMaterial.stockType, batchUsed.costAmount),
           },
         });
       }
@@ -420,8 +440,8 @@ export async function POST(req: Request) {
           notes: notes || null,
           date: txDate,
           ...actorFields,
-          totalCost,
-          averageCost,
+          totalCost: movementCost(srcMaterial.stockType, totalCost),
+          averageCost: movementCost(srcMaterial.stockType, averageCost),
         },
       });
 
@@ -449,8 +469,8 @@ export async function POST(req: Request) {
             batchId: inboundBatch.id,
             batchNumber: inboundBatch.batchNumber,
             quantityFromBatch: batchUsed.quantityFromBatch,
-            unitCost: batchUsed.unitCost,
-            costAmount: batchUsed.costAmount,
+            unitCost: movementCost(srcMaterial.stockType, batchUsed.unitCost),
+            costAmount: movementCost(srcMaterial.stockType, batchUsed.costAmount),
           },
         });
       }

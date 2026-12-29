@@ -1,5 +1,6 @@
 import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
+import { isNonStock } from '@/lib/materials/nonStock';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
 
@@ -55,6 +56,12 @@ export async function GET() {
       },
       orderBy: { updatedAt: 'desc' },
     });
+
+    const materials = await prisma.material.findMany({
+      where: { companyId, id: { in: [...new Set(sessions.flatMap((row) => row.lines.map((line) => line.materialId)))] } },
+      select: { id: true, stockType: true },
+    });
+    const nonStockIds = new Set(materials.filter((material) => isNonStock(material.stockType)).map((material) => material.id));
 
     const approvalIds = Array.from(
       new Set(sessions.map((row) => row.linkedAdjustmentApprovalId).filter((value): value is string => Boolean(value)))
@@ -123,7 +130,7 @@ export async function GET() {
 
       row.lines.forEach((line) => {
         const varianceQty = decimalToNumberOrZero(line.varianceQty);
-        const unitCost = decimalToNumberOrZero(line.unitCost);
+        const unitCost = nonStockIds.has(line.materialId) ? 0 : decimalToNumberOrZero(line.unitCost);
         if (Math.abs(varianceQty) < 0.001) return;
 
         varianceLineCount += 1;

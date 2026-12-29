@@ -5,6 +5,7 @@ import bcrypt      from 'bcryptjs';
 import type { Permission } from '@/lib/permissions';
 import { buildAuthCookieOptions, resolveAuthSecret, warnIfAuthMisconfigured } from '@/lib/auth/authEnv';
 import { refreshAuthJwtTokenFromDb } from '@/lib/auth/refreshSessionToken';
+import { DEFAULT_COMPANY_OPERATIONAL_SETTINGS } from '@/lib/utils/companyOperationalSettings';
 import { resolvePermissionsForCompany, uniqueCompanyIdsFromAccess } from '@/lib/auth/resolvePermissions';
 import { ensureActiveCompanyForLinkedEmployee } from '@/lib/auth/selfService';
 import { convertGoogleDriveUrl } from '@/lib/utils/googleDriveUrl';
@@ -25,6 +26,8 @@ declare module 'next-auth' {
       activeCompanyId:   string | null;
       activeCompanySlug: string | null;
       activeCompanyName: string | null;
+      /** Default currency of the active company, such as AED */
+      activeCompanyCurrency: string;
       permissions:       Permission[];
       allowedCompanyIds: string[];
       /** Signature image URL for print templates */
@@ -283,6 +286,7 @@ const config: NextAuthConfig = {
       session.user.activeCompanyId   = token.activeCompanyId ?? null;
       session.user.activeCompanySlug = token.activeCompanySlug ?? null;
       session.user.activeCompanyName = token.activeCompanyName ?? null;
+      session.user.activeCompanyCurrency = token.activeCompanyCurrency ?? DEFAULT_COMPANY_OPERATIONAL_SETTINGS.currencyCode;
       session.user.permissions       = token.permissions ?? [];
       session.user.allowedCompanyIds = token.allowedCompanyIds ?? [];
       session.user.image             = token.picture ?? session.user.image;

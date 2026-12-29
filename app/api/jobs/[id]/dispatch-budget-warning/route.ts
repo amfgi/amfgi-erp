@@ -1,5 +1,6 @@
 import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
+import { isNonStock } from '@/lib/materials/nonStock';
 import { resolveJobBudgetContext } from '@/lib/job-costing/budgetJobContext';
 import { buildStoredJobItemEstimate } from '@/lib/job-costing/buildStoredJobItemEstimate';
 import { getBudgetMaterialIdsFromJobItem } from '@/lib/job-costing/jobItemBudgetMaterialIds';
@@ -291,7 +292,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         pendingProjectedCost: 0,
       };
       current.pendingBaseQuantity += pendingBaseQuantity;
-      current.pendingProjectedCost += pendingBaseQuantity * (pricing?.baseUnitCost ?? 0);
+      current.pendingProjectedCost += isNonStock(material?.stockType) ? 0 : pendingBaseQuantity * (pricing?.baseUnitCost ?? 0);
       pendingByMaterial.set(line.materialId, current);
     }
 

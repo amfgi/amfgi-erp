@@ -26,13 +26,14 @@ export function BatchStocklistTable({ stock, currencyCode }: { stock: BatchStock
             <th className="px-3 py-3 text-right">In stock</th>
             <th className="px-3 py-3 text-right">Price</th>
             <th className="px-3 py-3 text-right">Value</th>
+            <th className="px-3 py-3 text-right">Avg. Value</th>
           </tr>
         </thead>
         <tbody>
           {stock.warehouses.map((warehouse) => (
             <Fragment key={warehouse.id}>
               <tr className="border-b border-slate-200 bg-emerald-50 dark:border-slate-800 dark:bg-emerald-950/40">
-                <th colSpan={6} scope="colgroup" className="px-3 py-2.5 text-left font-semibold">
+                <th colSpan={7} scope="colgroup" className="px-3 py-2.5 text-left font-semibold">
                   {warehouse.name}
                 </th>
               </tr>
@@ -67,12 +68,16 @@ export function BatchStocklistTable({ stock, currencyCode }: { stock: BatchStock
                     <td className={number}>{formatQuantity(row.quantity)} {item.unit}</td>
                     <td className={number}>{formatUnitPrice(row.unitCost, currencyCode)}</td>
                     <td className={number}>{formatAmount(row.value, currencyCode)}</td>
+                    <td className={cn(number, 'font-medium')}>
+                      {index === 0 ? (item.averageCost == null ? '—' : `${formatUnitPrice(item.averageCost, currencyCode)} / ${item.unit}`) : null}
+                    </td>
                   </tr>
                 )),
               )}
               <tr className="border-b border-slate-200 bg-slate-50 font-semibold dark:border-slate-800 dark:bg-slate-900/60">
                 <td colSpan={5} className="px-3 py-2.5">{warehouse.name} total</td>
                 <td className={number}>{formatAmount(warehouse.value, currencyCode)}</td>
+                <td />
               </tr>
             </Fragment>
           ))}
@@ -81,6 +86,7 @@ export function BatchStocklistTable({ stock, currencyCode }: { stock: BatchStock
           <tr className="bg-slate-100 font-semibold dark:bg-slate-900">
             <td colSpan={5} className="px-3 py-3">Grand total</td>
             <td className={number}>{formatAmount(stock.value, currencyCode)}</td>
+            <td />
           </tr>
         </tfoot>
       </table>

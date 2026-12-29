@@ -1145,10 +1145,10 @@ export function buildAreaFormulaOverrideMap(
   );
 }
 
-export function formatPreviewMoney(value: number) {
+export function formatPreviewMoney(value: number, currencyCode: string) {
   return new Intl.NumberFormat('en-AE', {
     style: 'currency',
-    currency: 'AED',
+    currency: currencyCode,
     maximumFractionDigits: 2,
   }).format(value || 0);
 }

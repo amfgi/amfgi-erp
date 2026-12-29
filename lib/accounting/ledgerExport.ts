@@ -2,7 +2,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import type { jsPDF as JsPdf } from 'jspdf';
 import * as XLSX from 'xlsx-js-style';
 
-import { balanceSide, balanceText, ledgerColumnLabels, ledgerColumnTotals } from '@/lib/accounting/ledgerColumns';
+import { ledgerColumnLabels, ledgerColumnTotals } from '@/lib/accounting/ledgerColumns';
 import { formatMoney } from '@/lib/accounting/rules';
 
 export type LedgerExportRow = {
@@ -50,22 +50,15 @@ function excelDate(value: string) {
 }
 
 function headingLines(input: LedgerExportInput) {
-  const balance = input.balanceFils == null ? null : balanceSide(input.balanceFils);
   return [
     input.accountName,
     `Type: ${input.typeName}`,
     `Period: ${input.period}`,
-    ...(balance
-      ? [`Balance, all dates: ${formatMoney(balance.fils)} ${balance.side}${input.hasSubaccounts ? ', subaccounts included' : ''}`.trim()]
-      : []),
+    ...(input.balanceFils == null
+      ? []
+      : [`Balance, all dates: ${formatMoney(input.balanceFils)}${input.hasSubaccounts ? ', subaccounts included' : ''}`]),
+    ledgerColumnLabels(input.isCash).minusNote,
   ];
-}
-
-function netLine(input: LedgerExportInput) {
-  const labels = ledgerColumnLabels(input.isCash);
-  const totals = ledgerColumnTotals(input.rows);
-  const label = totals.netFils === 0 ? 'Net' : totals.netFils > 0 ? labels.netDebit : labels.netCredit;
-  return { labels, totals, label };
 }
 
 /** Shown above the rows, so the first balance can be followed. Null when nothing was posted before the From date. */
@@ -185,14 +178,16 @@ export async function buildLedgerPdf(input: LedgerExportInput): Promise<Blob> {
     pdf.addImage(canvas.toDataURL('image/png'), 'PNG', right ? x - drawnW : x, y - height * 0.72, drawnW, height);
   };
 
-  const { labels, totals, label: netLabel } = netLine(input);
+  const labels = ledgerColumnLabels(input.isCash);
+  const totals = ledgerColumnTotals(input.rows);
+  const closingFils = input.openingFils + totals.netFils;
   const money = (fils: number) => (fils ? formatMoney(fils) : '');
   setFont(FONT_SIZE, true);
   const widest = (values: string[], least: number) => values.reduce((width, value) => Math.max(width, pdf.getTextWidth(value) + PAD * 2 + 0.5), least);
   const numW = widest(input.rows.map((row) => String(row.num)), 12);
-  const debitW = widest([labels.debit, formatMoney(totals.debitFils), formatMoney(totals.netFils), ...input.rows.map((row) => money(row.debitFils))], 24);
-  const creditW = widest([labels.credit, formatMoney(totals.creditFils), formatMoney(totals.netFils), ...input.rows.map((row) => money(row.creditFils))], 24);
-  const balanceW = widest(['Balance', balanceText(input.openingFils), ...input.rows.map((row) => balanceText(row.balanceFils))], 26);
+  const debitW = widest([labels.totalDebit, formatMoney(totals.debitFils), ...input.rows.map((row) => money(row.debitFils))], 24);
+  const creditW = widest([labels.totalCredit, formatMoney(totals.creditFils), ...input.rows.map((row) => money(row.creditFils))], 24);
+  const balanceW = widest(['Closing balance', formatMoney(input.openingFils), ...input.rows.map((row) => formatMoney(row.balanceFils))], 24);
   const typeW = widest(['Type', ...new Set(input.rows.map((row) => row.type))], 15);
   const dateW = 19;
   const textW = tableW - typeW - dateW - numW - debitW - creditW - balanceW;
@@ -252,7 +247,7 @@ export async function buildLedgerPdf(input: LedgerExportInput): Promise<Blob> {
 
   const opening = openingLabel(input);
   if (opening) {
-    const values = headers.map((_, index) => (index === moneyFrom - 2 ? opening : index === headers.length - 1 ? balanceText(input.openingFils) : ''));
+    const values = headers.map((_, index) => (index === moneyFrom - 2 ? opening : index === headers.length - 1 ? formatMoney(input.openingFils) : ''));
     drawBand(values.map((value, at) => wrap(value, widths[at] - PAD * 2, FONT_SIZE, false)));
   }
   for (let index = 0; index < input.rows.length; index += 1) {
@@ -268,7 +263,7 @@ export async function buildLedgerPdf(input: LedgerExportInput): Promise<Blob> {
       row.split,
       money(row.debitFils),
       money(row.creditFils),
-      balanceText(row.balanceFils),
+      formatMoney(row.balanceFils),
     ];
     let cells = values.map((value, at) => wrap(value, widths[at] - PAD * 2, FONT_SIZE, false));
     let left = Math.max(...cells.map((lines) => lines.length));
@@ -283,11 +278,13 @@ export async function buildLedgerPdf(input: LedgerExportInput): Promise<Blob> {
     }
   }
 
-  if (linesThatFit() < 4) nextPage();
-  const footer = (label: string, debit: string, credit: string) =>
-    drawBand(headers.map((_, index) => [index === 0 ? '' : index === moneyFrom - 1 ? label : index === moneyFrom ? debit : index === moneyFrom + 1 ? credit : '']), { bold: true, fill: true });
-  footer('Total', formatMoney(totals.debitFils), formatMoney(totals.creditFils));
-  footer(netLabel, totals.netFils >= 0 ? formatMoney(totals.netFils) : '', totals.netFils < 0 ? formatMoney(-totals.netFils) : '');
+  if (linesThatFit() < 3) nextPage();
+  const footer = [
+    [labels.totalDebit, formatMoney(totals.debitFils)],
+    [labels.totalCredit, formatMoney(totals.creditFils)],
+    ['Closing balance', formatMoney(closingFils)],
+  ];
+  drawBand(headers.map((_, index) => footer[index - moneyFrom] ?? ['']), { bold: true, fill: true });
 
   const pages = pdf.getNumberOfPages();
   for (let page = 1; page <= pages; page += 1) {
@@ -304,8 +301,6 @@ const edge = { style: 'thin', color: { rgb: 'A0A0A0' } };
 const BORDER = { top: edge, bottom: edge, left: edge, right: edge };
 const FILL = { patternType: 'solid', fgColor: { rgb: 'F1F5F9' } };
 const MONEY_FORMAT = '#,##0.00';
-/** Keeps the cell a number, debit less credit, and shows its side instead of a minus. */
-const BALANCE_FORMAT = '#,##0.00" Debit";#,##0.00" Credit";0.00';
 const EXCEL_LINE_PT = 13.5;
 const EXCEL_MAX_ROW_PT = 409;
 
@@ -315,7 +310,9 @@ function linesInColumn(value: string, characters: number) {
 }
 
 export async function buildLedgerExcel(input: LedgerExportInput): Promise<Blob> {
-  const { labels, totals, label: netLabel } = netLine(input);
+  const labels = ledgerColumnLabels(input.isCash);
+  const totals = ledgerColumnTotals(input.rows);
+  const closingFils = input.openingFils + totals.netFils;
   const headers = ['Type', 'Date', 'Num', ...(input.hasSubaccounts ? ['Account'] : []), 'Name', 'Memo', 'Split', labels.debit, labels.credit, 'Balance'];
   const lastCol = headers.length - 1;
   const moneyFrom = lastCol - 2;
@@ -335,9 +332,9 @@ export async function buildLedgerExcel(input: LedgerExportInput): Promise<Blob> 
     12,
     widest(input.rows.map((row) => String(row.num)), 8),
     ...textWidths,
-    widest([formatMoney(totals.debitFils), formatMoney(totals.netFils)], 14),
-    widest([formatMoney(totals.creditFils), formatMoney(totals.netFils)], 14),
-    widest([balanceText(input.openingFils), ...input.rows.map((row) => balanceText(row.balanceFils))], 18),
+    widest([formatMoney(totals.debitFils)], 14),
+    widest([formatMoney(totals.creditFils)], 14),
+    widest([formatMoney(input.openingFils), ...input.rows.map((row) => formatMoney(row.balanceFils))], 14),
   ];
 
   const merges: XLSX.Range[] = [];
@@ -368,11 +365,10 @@ export async function buildLedgerExcel(input: LedgerExportInput): Promise<Blob> 
   const styles = headers.map((_, c) => cell(c));
   const dateStyle = { ...styles[1], numFmt: 'dd/mm/yyyy' };
   const moneyStyle = { ...styles[moneyFrom], numFmt: MONEY_FORMAT };
-  const balanceStyle = { ...styles[lastCol], numFmt: BALANCE_FORMAT };
   const opening = openingLabel(input);
   if (opening) {
     headers.forEach((_, c) => put(r, c, c === moneyFrom - 2 ? opening : '', styles[c]));
-    put(r, lastCol, input.openingFils / 100, balanceStyle);
+    put(r, lastCol, input.openingFils / 100, moneyStyle);
     heights[r] = { hpt: linesInColumn(opening, widths[moneyFrom - 2]) * EXCEL_LINE_PT + 3 };
     r += 1;
   }
@@ -387,24 +383,21 @@ export async function buildLedgerExcel(input: LedgerExportInput): Promise<Blob> 
     else put(r, moneyFrom, '', styles[moneyFrom]);
     if (row.creditFils) put(r, creditCol, row.creditFils / 100, moneyStyle);
     else put(r, creditCol, '', styles[creditCol]);
-    put(r, lastCol, row.balanceFils / 100, balanceStyle);
+    put(r, lastCol, row.balanceFils / 100, moneyStyle);
     const lines = Math.max(...texts[index].map((value, at) => linesInColumn(value, textWidths[at])));
     heights[r] = { hpt: Math.min(EXCEL_MAX_ROW_PT, lines * EXCEL_LINE_PT + 3) };
     r += 1;
   }
 
-  const footer = (label: string, debit: number | null, credit: number | null) => {
-    const style = (c: number) => ({ font: { ...FONT, bold: true }, fill: FILL, border: BORDER, alignment: { horizontal: c >= moneyFrom ? 'right' : 'left', vertical: 'center' }, numFmt: MONEY_FORMAT });
-    headers.forEach((_, c) => {
-      const value = c === 0 ? label : c === moneyFrom ? debit : c === creditCol ? credit : null;
-      put(r, c, value ?? '', style(c));
-    });
-    merges.push({ s: { r, c: 0 }, e: { r, c: moneyFrom - 1 } });
-    heights[r] = { hpt: 18 };
-    r += 1;
-  };
-  footer('Total', totals.debitFils / 100, totals.creditFils / 100);
-  footer(netLabel, totals.netFils >= 0 ? totals.netFils / 100 : null, totals.netFils < 0 ? -totals.netFils / 100 : null);
+  const footer = [totals.debitFils / 100, totals.creditFils / 100, closingFils / 100];
+  headers.forEach((_, c) => {
+    const right = c >= moneyFrom;
+    const value = right ? footer[c - moneyFrom] : c === 0 ? `${labels.totalDebit}, ${labels.totalCredit.toLowerCase()} and closing balance` : '';
+    put(r, c, value, { font: { ...FONT, bold: true }, fill: FILL, border: BORDER, alignment: { horizontal: 'right', vertical: 'center' }, numFmt: MONEY_FORMAT });
+  });
+  merges.push({ s: { r, c: 0 }, e: { r, c: moneyFrom - 1 } });
+  heights[r] = { hpt: 18 };
+  r += 1;
 
   sheet['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: r - 1, c: lastCol } });
   sheet['!merges'] = merges;

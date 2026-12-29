@@ -14,7 +14,7 @@ import { applyMaterialWarehouseDelta } from '@/lib/warehouses/stockWarehouses';
 import { canViewFormulaMaterialsApi } from '@/lib/permissions/stockModuleAccess';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
 import { postMaterialOpeningStock } from '@/lib/accounting/inventoryLedger';
-import { resolveMaterialPostingAccounts } from '@/lib/accounting/materialLedgers';
+import { newMaterialAccounts } from '@/lib/accounting/materialLedgers';
 import { AccountingError } from '@/lib/accounting/service';
 import { isDynamicStockAssembly } from '@/lib/utils/materialAssembly';
 import { lowStockMaterialsFromSql } from '@/lib/stock/lowStock';
@@ -307,8 +307,9 @@ export async function POST(req: Request) {
       name: parsed.data.warehouse,
     });
 
-    const accounts = await resolveMaterialPostingAccounts(tx, {
+    const accounts = await newMaterialAccounts(tx, {
       companyId,
+      stockType: parsed.data.stockType,
       incomeAccountId: parsed.data.incomeAccountId,
       cogsAccountId: parsed.data.cogsAccountId,
       inventoryAccountId: parsed.data.inventoryAccountId,

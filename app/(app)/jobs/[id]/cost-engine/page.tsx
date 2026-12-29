@@ -8,6 +8,7 @@ import { Check, Eye, Pencil, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { cn } from '@/lib/utils';
 import { formatDate, formatDateTime } from '@/lib/utils/formatters';
 import Modal from '@/components/ui/Modal';
@@ -188,8 +189,8 @@ function normalizeNumber(value: unknown) {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
-function formatMoney(value: unknown) {
-  return `AED ${normalizeNumber(value).toLocaleString('en-AE', {
+function formatMoney(value: unknown, currencyCode: string) {
+  return `${currencyCode} ${normalizeNumber(value).toLocaleString('en-AE', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
@@ -1068,6 +1069,7 @@ interface JobCostEnginePageProps {
 }
 
 export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEnginePageProps = {}) {
+  const currencyCode = useCompanyCurrency();
   const params = useParams();
   const router = useRouter();
   const { data: session } = useSession();
@@ -2276,7 +2278,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
             <CardContent className="p-4">
               <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Cost & snapshots</p>
               <p className="mt-2 text-xl font-semibold tabular-nums text-foreground">
-                {formatMoney(displayResult?.summary.totalQuotedMaterialCost ?? 0)}
+                {formatMoney(displayResult?.summary.totalQuotedMaterialCost ?? 0, currencyCode)}
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
                 {pricingModeLabel(activePricingMode)} · {formatDays(displayResult?.summary.totalEstimatedCompletionDays ?? 0)}
@@ -2403,8 +2405,8 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                 </p>
               </div>
               <div className="text-xs text-emerald-900 dark:text-emerald-100">
-                <div>Baseline quoted: {formatMoney(comparisonBaseline.result.summary.totalQuotedMaterialCost)}</div>
-                <div>Live quoted: {formatMoney(displayResult.summary.totalQuotedMaterialCost)}</div>
+                <div>Baseline quoted: {formatMoney(comparisonBaseline.result.summary.totalQuotedMaterialCost, currencyCode)}</div>
+                <div>Live quoted: {formatMoney(displayResult.summary.totalQuotedMaterialCost, currencyCode)}</div>
               </div>
             </div>
 
@@ -2412,7 +2414,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
               <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 px-4 py-3 dark:border-emerald-500/20 dark:bg-emerald-500/10">
                 <p className="text-[11px] uppercase tracking-[0.16em] text-emerald-800 dark:text-emerald-200">Material drift</p>
                 <p className="mt-1 text-lg font-semibold text-foreground">
-                  {formatMoney(displayResult.summary.totalQuotedMaterialCost - comparisonBaseline.result.summary.totalQuotedMaterialCost)}
+                  {formatMoney(displayResult.summary.totalQuotedMaterialCost - comparisonBaseline.result.summary.totalQuotedMaterialCost, currencyCode)}
                 </p>
               </div>
               <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 px-4 py-3 dark:border-emerald-500/20 dark:bg-emerald-500/10">
@@ -2453,7 +2455,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                 <label key={snapshot.materialId} className="rounded-2xl border border-border bg-card p-3 text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground dark:border-border">
                   {snapshot.materialName}
                   <div className="mt-1 text-[11px] normal-case tracking-normal text-muted-foreground">
-                    {snapshot.baseUnit} · posting-date base {formatMoney(snapshot.baseUnitCost)}
+                    {snapshot.baseUnit} · posting-date base {formatMoney(snapshot.baseUnitCost, currencyCode)}
                   </div>
                   <div className="mt-2 flex overflow-hidden rounded-xl border border-border bg-white focus-within:border-emerald-300 dark:border-border dark:bg-background">
                     <input
@@ -2474,7 +2476,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                       className="min-w-0 flex-1 bg-transparent px-3 py-2.5 text-sm font-normal normal-case tracking-normal text-foreground outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                     />
                     <span className="border-l border-border px-3 py-2.5 text-sm font-medium normal-case tracking-normal text-muted-foreground dark:border-border">
-                      AED
+                      {currencyCode}
                     </span>
                   </div>
                 </label>
@@ -2544,7 +2546,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                 </div>
                 <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                   <div className="text-right text-xs text-muted-foreground sm:mr-2">
-                    <div>{formatMoney(snapshot.totalQuotedMaterialCost)}</div>
+                    <div>{formatMoney(snapshot.totalQuotedMaterialCost, currencyCode)}</div>
                     <div>{formatDays(snapshot.totalEstimatedCompletionDays)}</div>
                   </div>
                   <RowActions
@@ -2698,12 +2700,12 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                   </td>
                   <td className="px-4 py-3 text-right text-foreground">
                     {formatQty(material.expectedIssuedBaseQuantity)} {material.baseUnit}
-                    <div className="mt-1 text-xs text-muted-foreground">{formatMoney(material.expectedIssuedCost)}</div>
+                    <div className="mt-1 text-xs text-muted-foreground">{formatMoney(material.expectedIssuedCost, currencyCode)}</div>
                   </td>
-                  <td className="px-4 py-3 text-right text-foreground">{formatMoney(material.quotedCost)}</td>
+                  <td className="px-4 py-3 text-right text-foreground">{formatMoney(material.quotedCost, currencyCode)}</td>
                   <td className="px-4 py-3 text-right text-foreground">
                     {formatQty(material.actualIssuedBaseQuantity)} {material.baseUnit}
-                    <div className="mt-1 text-xs text-muted-foreground">{formatMoney(material.actualIssuedCost)}</div>
+                    <div className="mt-1 text-xs text-muted-foreground">{formatMoney(material.actualIssuedCost, currencyCode)}</div>
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className={
@@ -2749,7 +2751,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                     <div className={material.quantityVariance >= 0 ? 'text-emerald-600 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-300'}>
                       {formatQty(material.quantityVariance)} {material.baseUnit}
                     </div>
-                    <div className="mt-1 text-xs text-muted-foreground">{formatMoney(material.costVariance)}</div>
+                    <div className="mt-1 text-xs text-muted-foreground">{formatMoney(material.costVariance, currencyCode)}</div>
                   </td>
                   <td className="px-4 py-3 text-xs text-muted-foreground">{material.pricingSource.replaceAll('_', ' ')}</td>
                 </tr>
@@ -2787,7 +2789,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
           </div>
           <div className="bg-card px-5 py-4">
             <p className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground">Procurement exposure</p>
-            <p className="mt-2 text-2xl font-semibold text-foreground">{formatMoney(procurementSummary.totalToProcureCost)}</p>
+            <p className="mt-2 text-2xl font-semibold text-foreground">{formatMoney(procurementSummary.totalToProcureCost, currencyCode)}</p>
           </div>
         </div>
 
@@ -2819,7 +2821,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                     {formatQty(row.toProcureQuantity)} {row.baseUnit}
                   </td>
                   <td className="px-4 py-3 text-right text-foreground">
-                    {formatMoney(row.estimatedProcurementCost)}
+                    {formatMoney(row.estimatedProcurementCost, currencyCode)}
                   </td>
                 </tr>
               ))}
@@ -2903,14 +2905,14 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                   <div className="rounded-xl border border-border bg-muted/40/90 px-4 py-3 dark:border-border dark:bg-muted/30">
                     <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Internal material budget</p>
                     <p className="mt-1.5 text-2xl font-semibold tabular-nums text-foreground">
-                      {formatMoney(combinedProgressStats.internalMaterialBudget)}
+                      {formatMoney(combinedProgressStats.internalMaterialBudget, currencyCode)}
                     </p>
                     {combinedProgressStats.lpoRemainingAfterConsumption !== null ? (
                       <div className="mt-2 space-y-1 border-t border-border pt-2 text-xs text-muted-foreground">
                         <p>
                           <span className="text-muted-foreground">LPO − consumption: </span>
                           <span className="font-semibold tabular-nums text-foreground">
-                            {formatMoney(combinedProgressStats.lpoRemainingAfterConsumption)}
+                            {formatMoney(combinedProgressStats.lpoRemainingAfterConsumption, currencyCode)}
                           </span>
                         </p>
                         {combinedProgressStats.internalBudgetVsLpoRemaining !== null ? (
@@ -2925,7 +2927,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                                     : 'text-foreground'
                               }`}
                             >
-                              {formatMoney(combinedProgressStats.internalBudgetVsLpoRemaining)}
+                              {formatMoney(combinedProgressStats.internalBudgetVsLpoRemaining, currencyCode)}
                             </span>
                           </p>
                         ) : null}
@@ -2937,14 +2939,14 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                   <div className="rounded-xl border border-border bg-muted/40/90 px-4 py-3 dark:border-border dark:bg-muted/30">
                     <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">LPO / contract value</p>
                     <p className="mt-1.5 text-2xl font-semibold tabular-nums text-foreground">
-                      {combinedProgressStats.lpoValue !== null ? formatMoney(combinedProgressStats.lpoValue) : '—'}
+                      {combinedProgressStats.lpoValue !== null ? formatMoney(combinedProgressStats.lpoValue, currencyCode) : '—'}
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">From job LPO</p>
                   </div>
                   <div className="rounded-xl border border-border bg-muted/40/90 px-4 py-3 dark:border-border dark:bg-muted/30">
                     <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Actual consumption</p>
                     <p className="mt-1.5 text-2xl font-semibold tabular-nums text-foreground">
-                      {formatMoney(combinedProgressStats.totalActualMaterialCost)}
+                      {formatMoney(combinedProgressStats.totalActualMaterialCost, currencyCode)}
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
                       All job issues and returns (budgeted materials plus extras from dispatch / delivery notes, each material once)
@@ -2959,7 +2961,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                           : 'text-foreground'
                       }`}
                     >
-                      {formatMoney(combinedProgressStats.remainingInternalBudget)}
+                      {formatMoney(combinedProgressStats.remainingInternalBudget, currencyCode)}
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
                       Internal plan total minus actual consumption (quoted plan vs issued cost)
@@ -4036,6 +4038,7 @@ function BudgetInput({
   value: string;
   onChange: (value: string) => void;
 }) {
+  const currencyCode = useCompanyCurrency();
   if (field.inputType === 'boolean') {
     const enabled = value === 'true';
     return (
@@ -4075,7 +4078,7 @@ function BudgetInput({
       id: material.id,
       label: material.name,
       searchText: `${material.name} ${material.unit} ${Number(material.unitCost ?? 0).toFixed(2)}`,
-      description: `${material.unit} - AED ${Number(material.unitCost ?? 0).toFixed(2)}`,
+      description: `${material.unit} - ${currencyCode} ${Number(material.unitCost ?? 0).toFixed(2)}`,
     }));
     return (
       <label className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">

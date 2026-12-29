@@ -22,6 +22,8 @@ export interface ReceiptMaterial {
   displayQuantity?: number;
   /** Unit cost as entered on the receipt form (per purchase UOM). */
   displayUnitCost?: number;
+  /** Unit cost as typed, when the supplier bill is in another currency. */
+  currencyUnitCost?: number;
   /** Quantity on the supplier invoice. Missing on older receipts, which were billed for the received quantity. */
   billQuantity?: number;
   /** Purchase unit name typed on the receipt. */
@@ -39,6 +41,9 @@ export interface ReceiptEntry {
   billAmount?: number;
   includeTax?: boolean;
   taxAmount?: number;
+  /** The supplier bill's own currency and rate. Amounts here are in the default currency. */
+  currencyCode?: string;
+  exchangeRate?: string;
   notes?: string;
   status: 'active' | 'cancelled';
   cancelledAt?: string | null;

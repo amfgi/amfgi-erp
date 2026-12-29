@@ -2,7 +2,10 @@ import { Prisma } from '@prisma/client';
 import { auth } from '@/auth';
 import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
 import { createDispatchExpensePoster, reverseDispatchExpenseJournal } from '@/lib/accounting/dispatchExpense';
-import { writeStockInVatHeader } from '@/lib/accounting/companyVat';
+import { readVatHundredths, writeStockInVatHeader } from '@/lib/accounting/companyVat';
+import { vatFils } from '@/lib/accounting/vatRate';
+import { companyCurrency, documentCurrencyProblem } from '@/lib/money/companyCurrency';
+import { AED_DOCUMENT, cleanDocumentCurrency, documentDecimals, documentRate, isForeign, receiptInBase } from '@/lib/money/documentCurrency';
 import { postReceiptVendorBill } from '@/lib/accounting/supplierPayables';
 import {
   documentDateProblem,
@@ -71,6 +74,7 @@ import {
   issueSubcontractDeliveryNote,
   reverseSubcontractIssue,
 } from '@/lib/stock/subcontractDeliveryNote';
+import { movementCost } from '@/lib/materials/nonStock';
 
 type DeliveryNoteCustomItemPayload = {
   lineNo?: string;
@@ -222,6 +226,7 @@ const LineSchema = z.object({
   quantity:       z.number().finite().min(0),
   billQuantity:   z.number().finite().min(0).optional(),
   quantityUomId:  z.string().optional(),
+  /// In the currency of the bill. Stock and accounts get it in the company's default currency.
   unitCost:       z.number().finite().min(0).optional(),
   returnQty:      z.number().finite().min(0).optional(),
   warehouseId:    optionalNonEmptyString(),
@@ -267,6 +272,7 @@ const BatchSchema = z.object({
   billAmount:    z.number().finite().optional(),
   includeTax:    z.boolean().optional(),
   taxAmount:     z.number().finite().optional(),
+  currency:      z.object({ code: z.string().max(3), rate: z.string().max(24), base: z.string().max(3) }).optional(),
   warehouseId:   optionalNonEmptyString(),
   materialUpdates: z.array(z.object({
     materialId: z.string(),
@@ -323,6 +329,64 @@ const BatchSchema = z.object({
     { message: 'Job is required for dispatch delivery notes with materials', path: ['jobId'] }
   );
 
+const ENTRY_CHANGED_MESSAGE = 'This entry was already changed or deleted. Refresh the page and check it again.';
+
+/**
+ * Saving an entry replaces the stock lines the user had open. When someone saved it since, those lines are gone and
+ * the new ones would be posted on top of the other save, so the stock and its journal entry would count twice.
+ */
+async function assertEntryUnchanged(
+  tx: Prisma.TransactionClient,
+  companyId: string,
+  transactionIds: string[],
+  deliveryNoteId: string | null,
+) {
+  if (deliveryNoteId) {
+    await tx.$queryRaw`SELECT id FROM "DeliveryNote" WHERE id = ${deliveryNoteId} AND "companyId" = ${companyId} FOR UPDATE`;
+    const added = await tx.transaction.findFirst({
+      where: { companyId, deliveryNoteId, type: 'STOCK_OUT', id: { notIn: transactionIds } },
+      select: { id: true },
+    });
+    if (added) throw new Error(ENTRY_CHANGED_MESSAGE);
+  }
+  if (transactionIds.length === 0) return;
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM "Transaction"
+    WHERE "companyId" = ${companyId} AND id IN (${Prisma.join(transactionIds)})
+    ORDER BY id
+    FOR UPDATE
+  `;
+  if (rows.length !== transactionIds.length) throw new Error(ENTRY_CHANGED_MESSAGE);
+}
+
+type ReceiptLine = z.infer<typeof LineSchema> & { currencyUnitCost?: number };
+
+/** A supplier bill in another currency: its lines and VAT in the company's default currency. */
+async function receiptLinesInBase(
+  companyId: string,
+  sent: { code: string; rate: string; base: string },
+  lines: ReceiptLine[],
+  includeTax: boolean,
+): Promise<{ error: string } | { lines: ReceiptLine[]; foreignBill?: { currencyCode: string; exchangeRate: string; taxFils: number } }> {
+  const currency = cleanDocumentCurrency(sent) ?? AED_DOCUMENT;
+  const problem = documentCurrencyProblem(currency, await companyCurrency(prisma, companyId));
+  if (problem) return { error: problem };
+  const rate = documentRate({ currency });
+  if (!isForeign(currency) || rate == null) return { lines };
+  const hundredths = includeTax ? await readVatHundredths(prisma, companyId) : 0;
+  const { unitCosts, taxFils } = receiptInBase({
+    lines: lines.map((line) => ({ billQuantity: line.billQuantity ?? line.quantity, unitCost: line.unitCost ?? 0 })),
+    vat: (subtotalMinor) => (includeTax ? vatFils(subtotalMinor, hundredths) : 0),
+    decimals: documentDecimals({ currency }),
+    rate,
+  });
+  return {
+    // Without a unit cost the material's own price is used, and that is in the default currency already.
+    lines: lines.map((line, index) => (line.unitCost == null ? line : { ...line, unitCost: unitCosts[index], currencyUnitCost: line.unitCost })),
+    foreignBill: { currencyCode: currency.code, exchangeRate: String(rate), taxFils },
+  };
+}
+
 export const maxDuration = 120;
 
 export async function POST(req: Request) {
@@ -337,7 +401,7 @@ export async function POST(req: Request) {
 
   const {
     type,
-    lines,
+    lines: sentLines,
     receiptNumber,
     lpoNumber,
     localPurchaseOrderId,
@@ -404,6 +468,13 @@ export async function POST(req: Request) {
     }
   }
 
+  const converted = type === 'STOCK_IN' && parsed.data.currency
+    ? await receiptLinesInBase(companyId, parsed.data.currency, sentLines, includeTax === true)
+    : { lines: sentLines };
+  if ('error' in converted) return errorResponse(converted.error, 422);
+  const lines: ReceiptLine[] = converted.lines;
+  const foreignBill = 'foreignBill' in converted ? converted.foreignBill : undefined;
+
   try {
     const actorFields = buildTransactionActorFields(session.user);
     let dispatchLinesBeforeSnapshot: DispatchRevisionLine[] | null = null;
@@ -445,6 +516,19 @@ export async function POST(req: Request) {
         }
         return expensePoster;
       };
+
+      await assertEntryUnchanged(
+        tx,
+        companyId,
+        [...new Set(existingTransactionIds ?? [])],
+        type === 'STOCK_OUT' && isDeliveryNote && deliveryType !== 'SUBCONTRACT' ? existingDeliveryNoteId?.trim() || null : null,
+      );
+      if (type === 'STOCK_IN' && receiptNumber) {
+        // A receipt with a price is refused by its vendor bill. Without a price there is no bill, so check the number itself.
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`receipt:${companyId}:${receiptNumber}`}, 0))::text`;
+        const used = await tx.stockBatch.findFirst({ where: { companyId, receiptNumber }, select: { id: true } });
+        if (used) throw new Error(`Receipt number ${receiptNumber} is already saved. Check it in the goods receipt list.`);
+      }
 
       if (type === 'STOCK_OUT' && isDeliveryNote && existingTransactionIds && existingTransactionIds.length > 0) {
         const firstExisting = await tx.transaction.findFirst({
@@ -967,7 +1051,7 @@ export async function POST(req: Request) {
             throw new Error(`Cannot fulfill ${baseQuantity} units of ${mat.name}`);
           }
 
-          const totalCost = fifoResult.totalCost + shortfallQuantity * fallbackUnitCost;
+          const totalCost = movementCost(mat.stockType, fifoResult.totalCost + shortfallQuantity * fallbackUnitCost);
           const averageCost = baseQuantity > 0 ? totalCost / baseQuantity : 0;
 
           // Update batch quantities and create TransactionBatch entries
@@ -978,8 +1062,8 @@ export async function POST(req: Request) {
             batchLinkData.push({
               batchNumber: batchUsed.batchNumber,
               quantityFromBatch: batchUsed.quantityFromBatch,
-              unitCost: batchUsed.unitCost,
-              costAmount: batchUsed.costAmount,
+              unitCost: movementCost(mat.stockType, batchUsed.unitCost),
+              costAmount: movementCost(mat.stockType, batchUsed.costAmount),
               batchId: prismaId,
             });
           }
@@ -1145,8 +1229,8 @@ export async function POST(req: Request) {
                   batchId: createdReturnBatch.id,
                   batchNumber: createdReturnBatch.batchNumber,
                   quantityFromBatch: syntheticBatch.quantityReceived,
-                  unitCost: syntheticBatch.unitCost,
-                  costAmount: syntheticBatch.totalCost,
+                  unitCost: movementCost(mat.stockType, syntheticBatch.unitCost),
+                  costAmount: movementCost(mat.stockType, syntheticBatch.totalCost),
                 },
               });
             }
@@ -1189,6 +1273,7 @@ export async function POST(req: Request) {
                 quantityUomId: line.quantityUomId,
                 displayQuantity: line.quantity,
                 displayUnitCost: line.unitCost ?? null,
+                currencyUnitCost: line.currencyUnitCost ?? null,
                 billQuantity: line.billQuantity ?? line.quantity,
               }),
               buildStockBatchReceiptHeaderMeta({
@@ -1198,6 +1283,8 @@ export async function POST(req: Request) {
                 billAmount,
                 includeTax,
                 taxAmount,
+                currencyCode: foreignBill?.currencyCode,
+                exchangeRate: foreignBill?.exchangeRate,
               })
             ),
           });
@@ -1262,7 +1349,7 @@ export async function POST(req: Request) {
       }
 
       if (type === 'STOCK_IN' && receiptNumber && supplierId) {
-        await writeStockInVatHeader(tx, companyId, receiptNumber, includeTax === true);
+        await writeStockInVatHeader(tx, companyId, receiptNumber, includeTax === true, foreignBill?.taxFils);
         await postReceiptVendorBill(tx, {
           companyId,
           userId: session.user.id ?? null,

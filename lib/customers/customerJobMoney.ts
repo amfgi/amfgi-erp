@@ -27,6 +27,54 @@ export function jobTotal(job: { lpoFils: number; workFils: number }): { totalFil
   return null;
 }
 
+export type JobValue = {
+  lpoFils: number;
+  workFils: number;
+  lpoNumber: string | null;
+};
+
+/**
+ * Whether a variation's value is extra money on top of its parent job.
+ * Only an LPO value is: a job work value says what a part of the job is worth. A variation used to start as a
+ * copy of its parent, so the same value on the same LPO is the parent's own money.
+ */
+export function addsToParent(variation: JobValue, parent: JobValue): boolean {
+  if (variation.lpoFils <= 0) return false;
+  return variation.lpoFils !== parent.lpoFils || (variation.lpoNumber ?? '').trim() !== (parent.lpoNumber ?? '').trim();
+}
+
+/** What a parent job is worth with its variations. Null when no job in the family has a value. */
+export function familyTotalFils(parent: JobValue, variations: JobValue[]): number | null {
+  const own = jobTotal(parent)?.totalFils ?? 0;
+  const extra = variations.filter((variation) => addsToParent(variation, parent)).reduce((sum, variation) => sum + variation.lpoFils, 0);
+  return own + extra > 0 ? own + extra : null;
+}
+
+export type JobCost = {
+  costFils: number;
+  /** Items made on the same job, left out because the material they were made from is already in the cost. */
+  madeFils: number;
+};
+
+/**
+ * Whether items made on a job family (a parent job and its variations) and then delivered to it are left out of
+ * its cost. They are while other material was issued to the family: that material is the cost of the item.
+ */
+export function leavesMadeItemsOut(rows: Array<{ issuedFils: number; madeFils: number }>): boolean {
+  return rows.reduce((sum, row) => sum + row.issuedFils - row.madeFils, 0) > 0;
+}
+
+/** Material cost of each job in a family, without the items made on it (see leavesMadeItemsOut). */
+export function familyCosts(rows: Array<{ jobId: string; issuedFils: number; madeFils: number }>): Map<string, JobCost> {
+  const leaveOut = leavesMadeItemsOut(rows);
+  return new Map(rows.map((row) => [
+    row.jobId,
+    leaveOut
+      ? { costFils: row.issuedFils - row.madeFils, madeFils: row.madeFils }
+      : { costFils: row.issuedFils, madeFils: 0 },
+  ]));
+}
+
 /** Splits an amount by weight. The parts always add up to the amount exactly. */
 export function splitFils(amountFils: number, weights: number[]): number[] {
   const weightSum = weights.reduce((sum, weight) => sum + weight, 0);

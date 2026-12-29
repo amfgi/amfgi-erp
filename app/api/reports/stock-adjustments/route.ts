@@ -1,5 +1,6 @@
 import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
+import { isNonStock } from '@/lib/materials/nonStock';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
 
@@ -82,6 +83,7 @@ export async function GET() {
             select: {
               id: true,
               name: true,
+              stockType: true,
               unitCost: true,
             },
           })
@@ -118,6 +120,7 @@ export async function GET() {
         material.id,
         {
           name: material.name,
+          nonStock: isNonStock(material.stockType),
           unitCost: decimalToNumberOrZero(material.unitCost),
         },
       ])
@@ -155,12 +158,12 @@ export async function GET() {
         const qty = Number(line.quantityDelta ?? 0);
         if (!Number.isFinite(qty) || Math.abs(qty) < 0.0005) return;
 
-        const fallbackUnitCost =
-          typeof line.unitCost === 'number' && Number.isFinite(line.unitCost)
+        const material = typeof line.materialId === 'string' ? materialMap.get(line.materialId) : undefined;
+        const fallbackUnitCost = material?.nonStock
+          ? 0
+          : typeof line.unitCost === 'number' && Number.isFinite(line.unitCost)
             ? line.unitCost
-            : typeof line.materialId === 'string'
-              ? materialMap.get(line.materialId)?.unitCost ?? 0
-              : 0;
+            : material?.unitCost ?? 0;
 
         if (qty > 0) grossIncreaseQty += qty;
         if (qty < 0) grossDecreaseQty += Math.abs(qty);

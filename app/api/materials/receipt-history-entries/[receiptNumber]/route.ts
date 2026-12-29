@@ -101,6 +101,7 @@ export async function GET(
         ...(lineMeta.quantityUomId ? { quantityUomId: lineMeta.quantityUomId } : {}),
         ...(lineMeta.displayQuantity != null ? { displayQuantity: lineMeta.displayQuantity } : {}),
         ...(lineMeta.displayUnitCost != null ? { displayUnitCost: lineMeta.displayUnitCost } : {}),
+        ...(lineMeta.currencyUnitCost != null ? { currencyUnitCost: lineMeta.currencyUnitCost } : {}),
         ...(lineMeta.billQuantity != null ? { billQuantity: lineMeta.billQuantity } : {}),
         ...(displayUnit ? { displayUnit } : {}),
       };
@@ -124,6 +125,8 @@ export async function GET(
       billAmount,
       includeTax: headerMetadata.includeTax ?? undefined,
       taxAmount: headerMetadata.taxAmount ?? undefined,
+      currencyCode: headerMetadata.currencyCode ?? undefined,
+      exchangeRate: headerMetadata.exchangeRate ?? undefined,
       status: cancellationMetadata.isCancelled ? 'cancelled' : 'active',
       cancelledAt: cancellationMetadata.cancelledAt,
       cancellationReason: cancellationMetadata.cancellationReason,

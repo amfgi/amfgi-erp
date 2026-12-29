@@ -1,11 +1,12 @@
 import { splitMaterialIds } from '@/lib/pagination/materialSearchRelevance';
 
+import { isNonStock } from './nonStock';
 import { productLabel, type NamedMaterial } from './materialNames';
 
-export type MatchableMaterial = NamedMaterial & { id: string; unit: string };
+export type MatchableMaterial = NamedMaterial & { id: string; unit: string; stockType?: string };
 
 /** A material found for a text, as the Product column shows and links it. */
-export type MatchedMaterial = { id: string; product: string; unit: string };
+export type MatchedMaterial = { id: string; product: string; unit: string; nonStock?: true };
 
 function clean(value: string | null | undefined): string {
   return (value ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -45,7 +46,7 @@ export function matchMaterial(text: string, materials: MatchableMaterial[]): Mat
     if (found.length > 1) return null;
     if (found.length === 1) {
       const [material] = found;
-      return { id: material.id, product: productLabel(material, sameId(material) ?? idInside(material) ?? ''), unit: material.unit };
+      return { id: material.id, product: productLabel(material, sameId(material) ?? idInside(material) ?? ''), unit: material.unit, ...(isNonStock(material.stockType) ? { nonStock: true } : {}) };
     }
   }
   return null;

@@ -5,7 +5,9 @@
  * The server rebuilds LocalPurchaseOrderLine rows from the sheet, so receiving and billing
  * keep working as before.
  */
-import { epsilonToFils, vatFils } from '@/lib/accounting/vatRate';
+import { FALLBACK_CURRENCY, findCurrency } from '@/lib/money/currencies';
+import { cleanDocumentCurrency, documentCode, documentDecimals, isForeign, priceInDocument, type DocumentCurrency } from '@/lib/money/documentCurrency';
+import { vatFils } from '@/lib/accounting/vatRate';
 import { DEFAULT_TRN, looseHtml, plainText, sanitizeRichText, type RichText } from '@/lib/sales/quotationDocument';
 import { filsInWords, filsText, readNumber, richLines } from '@/lib/sales/proformaDocument';
 
@@ -29,6 +31,8 @@ export type LpoRow = {
   quantity: string;
   unitPrice: string;
   extras: Record<string, RichText>;
+  /** The default currency price the rate was filled from, so it can follow the sheet's currency and rate. */
+  pricedFrom?: number;
   /** Row background, such as #dbeafe. Empty for none. */
   shade?: string;
 };
@@ -62,6 +66,8 @@ export type LpoDocument = {
   columns: LpoColumn[];
   widths?: Record<string, number>;
   rows: LpoRow[];
+  /** The currency the sheet is written in and its exchange rate. Missing means AED. */
+  currency?: DocumentCurrency;
   /** Row heights in mm the user dragged, by row id; 'header' is the column titles. */
   rowHeights?: Record<string, number>;
   includeVat: boolean;
@@ -239,17 +245,53 @@ export function lpoColumnWidths(document: Pick<LpoDocument, 'columns' | 'widths'
 
 // ---------------------------------------------------------------- money
 
+/** Whole minor units (fils, cents) of an amount, rounded as the supplier bill is. */
+function toMinor(amount: number, decimals: number): number {
+  if (!Number.isFinite(amount)) return 0;
+  return Math.round((amount + Number.EPSILON) * 10 ** decimals);
+}
+
+/** A default currency price in the sheet's currency. Rates keep up to 4 decimal places. */
+export function lpoPrice(price: number, sheet: { currency?: DocumentCurrency }): string {
+  return priceInDocument(price, sheet, 4);
+}
+
+function lpoFilledIn(row: LpoRow, sheet: { currency?: DocumentCurrency }): boolean {
+  const price = readNumber(row.unitPrice);
+  return row.pricedFrom !== undefined && price != null && price === readNumber(lpoPrice(row.pricedFrom, sheet));
+}
+
+/** A rate changed by the system: its default currency price goes through the same change, so nothing is rounded twice. */
+export function changeLpoRate(row: LpoRow, sheet: { currency?: DocumentCurrency }, change: (price: string) => string): LpoRow {
+  if (row.pricedFrom === undefined || !lpoFilledIn(row, sheet)) return { ...row, unitPrice: change(row.unitPrice) };
+  const text = change(String(row.pricedFrom));
+  const base = readNumber(text);
+  if (!base) return { ...row, unitPrice: change(row.unitPrice) };
+  return { ...row, pricedFrom: base, unitPrice: isForeign(sheet.currency) ? lpoPrice(base, sheet) : text };
+}
+
+/** Puts the sheet in another currency, or at another rate. Rates filled in from the system are converted; typed ones stay. */
+export function withLpoCurrency(document: LpoDocument, currency: DocumentCurrency | undefined): LpoDocument {
+  const next: LpoDocument = { ...document };
+  delete next.currency;
+  if (currency) next.currency = currency;
+  next.rows = document.rows.map((row) => (
+    row.pricedFrom !== undefined && lpoFilledIn(row, document) ? { ...row, unitPrice: lpoPrice(row.pricedFrom, next) } : row
+  ));
+  return next;
+}
+
 export type LpoRowMoney = { quantity: number; unitCost: number; totalFils: number; vatFils: number };
 
 /** A row is priced when it has a quantity above zero and a rate of zero or more. Others are text rows. */
-export function lpoRowMoney(row: LpoRow, includeVat: boolean, vatHundredths: number | null | undefined): LpoRowMoney | null {
+export function lpoRowMoney(row: LpoRow, includeVat: boolean, vatHundredths: number | null | undefined, decimals = 2): LpoRowMoney | null {
   const rawQuantity = readNumber(row.quantity);
   const rawPrice = readNumber(row.unitPrice);
   if (rawQuantity == null || rawQuantity <= 0 || rawPrice == null || rawPrice < 0) return null;
   const quantity = Math.round(rawQuantity * 1000) / 1000;
   const unitCost = Math.round(rawPrice * 10000) / 10000;
   if (quantity <= 0) return null;
-  const totalFils = epsilonToFils(quantity * unitCost);
+  const totalFils = toMinor(quantity * unitCost, decimals);
   return { quantity, unitCost, totalFils, vatFils: includeVat ? vatFils(totalFils, vatHundredths ?? 0) : 0 };
 }
 
@@ -261,22 +303,30 @@ export function lpoTotals(document: LpoDocument, vatHundredths: number | null | 
     const money = lpoRowMoney(row, false, null);
     return sum + (money ? money.quantity * money.unitCost : 0);
   }, 0);
-  const subtotalFils = epsilonToFils(subtotal);
+  const subtotalFils = toMinor(subtotal, documentDecimals(document));
   const vat = document.includeVat ? vatFils(subtotalFils, vatHundredths ?? 0) : 0;
   return { subtotalFils, vatFils: vat, totalFils: subtotalFils + vat };
 }
 
+/** The total as it is on a sheet in another currency, such as "USD 1,050.00". Null in the default currency. */
+export function lpoForeignTotal(document: LpoDocument | null | undefined, vatHundredths: number | null | undefined): string | null {
+  if (!document || !isForeign(document.currency) || vatHundredths == null) return null;
+  return `${document.currency.code} ${filsText(lpoTotals(document, vatHundredths).totalFils, documentDecimals(document))}`;
+}
+
 /** "Nine Thousand … and Sixty Fils Only", following the total until the user writes their own. */
-export function lpoAmountWords(totalFils: number) {
-  const words = filsInWords(totalFils);
+export function lpoAmountWords(totalFils: number, code = FALLBACK_CURRENCY) {
+  const words = filsInWords(totalFils, code);
   if (!words) return '';
   const sentence = words.toLowerCase().replace(/\b[a-z]/g, (letter) => letter.toUpperCase()).replace(/\bAnd\b/g, 'and');
-  return sentence;
+  // Names such as US Dollars keep their capitals.
+  const units = findCurrency(code)?.units;
+  return units ? sentence.replace(new RegExp(`\\b${units}\\b`, 'i'), units) : sentence;
 }
 
 export function syncLpoWords(document: LpoDocument, vatHundredths: number | null | undefined): LpoDocument {
   if (document.amountWordsCustomized) return document;
-  const amountWords = lpoAmountWords(lpoTotals(document, vatHundredths).totalFils);
+  const amountWords = lpoAmountWords(lpoTotals(document, vatHundredths).totalFils, documentCode(document));
   return amountWords === document.amountWords ? document : { ...document, amountWords };
 }
 
@@ -425,6 +475,7 @@ function cleanRows(value: unknown, columns: LpoColumn[]): LpoRow[] {
       quantity: shortText(record.quantity, LIMITS.number),
       unitPrice: shortText(record.unitPrice, LIMITS.number),
       extras: Object.fromEntries(customIds.map((id) => [id, text(extrasIn[id], 20_000)])),
+      ...(typeof record.pricedFrom === 'number' && record.pricedFrom > 0 && Number.isFinite(record.pricedFrom) ? { pricedFrom: record.pricedFrom } : {}),
       ...(shade ? { shade } : {}),
     }];
   });
@@ -486,6 +537,8 @@ export function readLpoDocument(value: unknown): LpoDocument | null {
   if (widths) document.widths = widths;
   const rowHeights = cleanSizes(record.rowHeights, ['header', ...document.rows.map((row) => row.id)]);
   if (rowHeights) document.rowHeights = rowHeights;
+  const currency = cleanDocumentCurrency(record.currency);
+  if (currency) document.currency = currency;
   if (record.amountWordsCustomized === true) document.amountWordsCustomized = true;
   const fileName = shortText(record.fileName, 180).trim();
   if (fileName) document.fileName = fileName;
@@ -581,6 +634,9 @@ export function linkLpoMaterial(document: LpoDocument, rowId: string, material: 
     const description = row.materialId && plainText(row.description).trim() !== row.materialName.trim()
       ? row.description
       : [escapeHtml(material.name), ...rest.map(escapeHtml)].join('<br>');
+    // The material's price is in the default currency.
+    const price = readNumber(material.unitPrice);
+    const fills = !row.unitPrice.trim() && price != null && price > 0;
     return {
       ...row,
       materialId: material.id,
@@ -588,7 +644,7 @@ export function linkLpoMaterial(document: LpoDocument, rowId: string, material: 
       description,
       quantityUomId: material.quantityUomId ?? '',
       unit: material.unit,
-      unitPrice: row.unitPrice.trim() ? row.unitPrice : material.unitPrice,
+      ...(fills ? { unitPrice: isForeign(document.currency) ? lpoPrice(price, document) : material.unitPrice, pricedFrom: price } : {}),
     };
   });
   if (!changed) return document;

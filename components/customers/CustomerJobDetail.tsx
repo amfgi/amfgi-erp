@@ -10,14 +10,15 @@ import { Button } from '@/components/ui/shadcn/button';
 import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
 import type { CustomerJob, CustomerJobInvoiceRow } from '@/components/customers/CustomerJobs';
 import { ListTable } from '@/components/ui/ListTable';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import type { JobMoney } from '@/lib/customers/customerJobMoney';
 import { cn } from '@/lib/utils';
 import { formatCurrency, formatDate } from '@/lib/utils/formatters';
 
 const TOTAL_LABEL = { lpo: 'LPO value', work: 'Job work value' } as const;
 
-function money(fils: number) {
-  return formatCurrency(fils / 100);
+function money(fils: number, currencyCode: string) {
+  return formatCurrency(fils / 100, currencyCode);
 }
 
 function invoiceVariant(status: string): BadgeVariant {
@@ -64,6 +65,7 @@ export default function CustomerJobDetail({
   variations,
   invoices,
   canViewTotals,
+  canViewMoney,
   canReceive,
   editHref,
   onSelect,
@@ -72,12 +74,13 @@ export default function CustomerJobDetail({
   onPaymentsChanged,
 }: {
   job: CustomerJob;
-  /** Null when this user may not see payments. */
+  /** Null on a variation, which is billed on its parent job, and when this user may not see payments. */
   jobMoney: JobMoney | null;
   parent: CustomerJob | null;
-  variations: Array<{ job: CustomerJob; money: JobMoney | null }>;
+  variations: CustomerJob[];
   invoices: CustomerJobInvoiceRow[];
   canViewTotals: boolean;
+  canViewMoney: boolean;
   canReceive: boolean;
   /** Null when this user may not edit jobs. */
   editHref: string | null;
@@ -87,6 +90,7 @@ export default function CustomerJobDetail({
   onMenu: ((event: MouseEvent) => void) | null;
   onPaymentsChanged: () => void;
 }) {
+  const currencyCode = useCompanyCurrency();
   const router = useRouter();
   const [receiveId, setReceiveId] = useState<string | null>(null);
   const ledgerHref = `/customers/jobs/${job.id}`;
@@ -95,8 +99,12 @@ export default function CustomerJobDetail({
   const counted = invoices.filter((invoice) => invoice.counted);
   const lastReceived = counted.map((invoice) => invoice.lastReceivedOn ?? '').sort().at(-1);
   const shared = counted.some((invoice) => invoice.jobNumbers.length > 1);
-  // A variation starts as a copy of its job, so the same LPO and value is most likely the same money.
-  const sameLpo = parent && total != null && total === parent.totalFils && job.lpoNumber === parent.lpoNumber;
+  // The parent job first, then its variations.
+  const family = [job, ...variations];
+  const costFils = job.cost ? family.reduce((sum, item) => sum + (item.cost?.costFils ?? 0), 0) : null;
+  const madeFils = family.reduce((sum, item) => sum + (item.cost?.madeFils ?? 0), 0);
+  const extraCount = variations.filter((item) => item.addsToParent).length;
+  const variationWord = variations.length === 1 ? '1 variation' : `${variations.length} variations`;
   const bar = jobMoney ? Math.max(total ?? 0, jobMoney.invoicedFils) : 0;
   const share = (fils: number) => `${bar > 0 ? (fils / bar) * 100 : 0}%`;
   const facts = [
@@ -160,38 +168,62 @@ export default function CustomerJobDetail({
           </div>
         </div>
 
-        {canViewTotals ? (
-          <div className={cn('mt-4 grid grid-cols-2 gap-2', jobMoney && 'xl:grid-cols-4')}>
-            <Figure
-              label="Job total"
-              value={total == null ? 'Not set' : money(total)}
-              hint={job.totalSource
-                ? sameLpo ? `Same LPO as ${parent.jobNumber}` : TOTAL_LABEL[job.totalSource]
-                : editHref
-                  ? <button type="button" className="font-medium text-foreground underline-offset-2 hover:underline" data-nav-href={editHref} onClick={() => router.push(editHref)}>Add the LPO value</button>
-                  : 'No LPO value'}
-            />
+        {canViewTotals || costFils != null ? (
+          <div className={cn('mt-4 grid grid-cols-2 gap-2', jobMoney && 'sm:grid-cols-3')}>
+            {canViewTotals ? (
+              <Figure
+                label={parent ? 'Variation value' : 'Job total'}
+                value={total == null ? 'Not set' : money(total, currencyCode)}
+                hint={total == null
+                  ? parent
+                    ? 'Part of the parent job'
+                    : editHref
+                      ? <button type="button" className="font-medium text-foreground underline-offset-2 hover:underline" data-nav-href={editHref} onClick={() => router.push(editHref)}>Add the LPO value</button>
+                      : 'No LPO value'
+                  : parent
+                    ? job.addsToParent
+                      ? 'Added to the parent job total'
+                      : job.valueSource === 'work' ? 'Job work value, part of the parent job' : 'Same as the parent job, not added'
+                    : extraCount > 0
+                      ? `With ${extraCount === 1 ? '1 variation' : `${extraCount} variations`}`
+                      : job.valueSource ? TOTAL_LABEL[job.valueSource] : ''}
+              />
+            ) : null}
+            {jobMoney ? (
+              <Figure
+                label="Invoiced"
+                value={money(jobMoney.invoicedFils, currencyCode)}
+                hint={jobMoney.invoicedFils > 0 ? 'With VAT' : 'No invoice yet'}
+              />
+            ) : null}
+            {costFils != null ? (
+              <Figure
+                label="Material cost"
+                value={money(costFils, currencyCode)}
+                hint={variations.length > 0 ? `With ${variationWord}` : 'Issued less returned'}
+              />
+            ) : null}
             {jobMoney ? (
               <>
                 <Figure
                   label="Received"
-                  value={money(jobMoney.receivedFils)}
+                  value={money(jobMoney.receivedFils, currencyCode)}
                   hint={lastReceived ? `Last on ${formatDate(lastReceived)}` : 'Nothing received yet'}
                   tone={jobMoney.receivedFils > 0 ? 'green' : undefined}
                 />
                 <Figure
                   label="Due"
-                  value={money(jobMoney.dueFils)}
+                  value={money(jobMoney.dueFils, currencyCode)}
                   hint={jobMoney.dueFils > 0 ? 'Invoiced, not received' : counted.length > 0 ? 'All invoices paid' : 'No invoice yet'}
                   tone={jobMoney.dueFils > 0 ? 'amber' : undefined}
                 />
                 <Figure
                   label="Not invoiced yet"
-                  value={jobMoney.toInvoiceFils == null ? '—' : money(jobMoney.toInvoiceFils)}
+                  value={jobMoney.toInvoiceFils == null ? '—' : money(jobMoney.toInvoiceFils, currencyCode)}
                   hint={jobMoney.toInvoiceFils == null
                     ? 'Needs a job total'
                     : jobMoney.overInvoicedFils > 0
-                      ? `Invoiced ${money(jobMoney.overInvoicedFils)} above total`
+                      ? `Invoiced ${money(jobMoney.overInvoicedFils, currencyCode)} above total`
                       : jobMoney.toInvoiceFils > 0 ? 'Job total less invoices' : 'Fully invoiced'}
                 />
               </>
@@ -203,18 +235,93 @@ export default function CustomerJobDetail({
           <div className="mt-3">
             <div
               role="img"
-              aria-label={`Received ${money(jobMoney.receivedFils)}, due ${money(jobMoney.dueFils)}, of ${money(bar)}`}
+              aria-label={`Received ${money(jobMoney.receivedFils, currencyCode)}, due ${money(jobMoney.dueFils, currencyCode)}, of ${money(bar, currencyCode)}`}
               className="flex h-2 gap-0.5 overflow-hidden rounded-full bg-muted"
             >
               <span className="bg-emerald-600" style={{ width: share(jobMoney.receivedFils) }} />
               <span className="bg-amber-500" style={{ width: share(jobMoney.dueFils) }} />
             </div>
             <p className="mt-1.5 text-xs text-muted-foreground">
-              {Math.floor((jobMoney.receivedFils / bar) * 100)}% {total == null ? 'of the invoices ' : ''}received. Invoiced {money(jobMoney.invoicedFils)} with VAT.
+              {Math.floor((jobMoney.receivedFils / bar) * 100)}% {total == null ? 'of the invoices ' : 'of the job total '}received.
             </p>
           </div>
         ) : null}
+        {madeFils > 0 ? (
+          <p className="mt-2 text-xs text-muted-foreground">
+            {money(madeFils, currencyCode)} of items made on this job and then delivered is left out of the cost, because the material they were made from is already in it.
+          </p>
+        ) : null}
+        {parent && canViewMoney ? (
+          <p className="mt-3 text-sm text-muted-foreground">
+            Invoices and payments are on the parent job.{' '}
+            <button type="button" onClick={() => onSelect(parent.id)} className="font-medium text-foreground underline-offset-2 hover:underline">
+              Open {parent.jobNumber}
+            </button>
+          </p>
+        ) : null}
       </section>
+
+      {variations.length > 0 ? (
+        <section className="rounded-2xl border border-border bg-card p-4 shadow-sm">
+          <h3 className={HEADING}>{costFils == null ? 'Parent job and variations' : 'Cost by variation'}</h3>
+          <ListTable className="mt-3 rounded-xl border border-border">
+            <table className="w-full text-left text-sm">
+              <thead className={HEAD}>
+                <tr>
+                  <th className="px-3 py-2 font-medium">Job</th>
+                  {canViewTotals ? <th className="px-3 py-2 text-right font-medium">Value</th> : null}
+                  {costFils != null ? <th className="px-3 py-2 text-right font-medium">Material cost</th> : null}
+                  {costFils != null ? <th className="px-3 py-2 text-right font-medium">% of cost</th> : null}
+                  <th className="px-3 py-2 font-medium">Status</th>
+                  <RowActionsHead />
+                </tr>
+              </thead>
+              <tbody>
+                {family.map((item) => {
+                  const isParent = item.id === job.id;
+                  const detail = isParent ? 'Parent job itself, delivery notes included' : item.description || item.projectName;
+                  const cost = item.cost?.costFils ?? 0;
+                  const added = isParent || item.addsToParent;
+                  return (
+                    <tr
+                      key={item.id}
+                      {...(isParent ? undefined : openOnDoubleClick(() => onSelect(item.id)))}
+                      className={cn('border-t border-border transition-colors', !isParent && 'cursor-pointer hover:bg-muted/50')}
+                    >
+                      <td className="px-3 py-2">
+                        <p className="font-medium">{item.jobNumber}</p>
+                        {detail ? <p className="line-clamp-1 break-words text-xs text-muted-foreground">{detail}</p> : null}
+                      </td>
+                      {canViewTotals ? (
+                        <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                          {item.valueFils == null ? '—' : <span className={cn(!added && 'text-muted-foreground')}>{money(item.valueFils, currencyCode)}</span>}
+                          {item.valueFils != null && !added ? <span className="block text-xs text-muted-foreground">Not added</span> : null}
+                        </td>
+                      ) : null}
+                      {costFils != null ? <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{money(cost, currencyCode)}</td> : null}
+                      {costFils != null ? (
+                        <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-muted-foreground">
+                          {costFils > 0 ? `${((cost / costFils) * 100).toFixed(1)}%` : '—'}
+                        </td>
+                      ) : null}
+                      <td className="px-3 py-2"><StatusBadge status={item.status} /></td>
+                      <RowActionsCell actions={[!isParent && { label: 'View', icon: Eye, onClick: () => onSelect(item.id) }]} />
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className="border-t border-border bg-muted/30 font-semibold">
+                  <td className="px-3 py-2">Total</td>
+                  {canViewTotals ? <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{total == null ? '—' : money(total, currencyCode)}</td> : null}
+                  {costFils != null ? <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{money(costFils, currencyCode)}</td> : null}
+                  <td colSpan={costFils != null ? 3 : 2} />
+                </tr>
+              </tfoot>
+            </table>
+          </ListTable>
+        </section>
+      ) : null}
 
       {jobMoney ? (
         <section className="rounded-2xl border border-border bg-card p-4 shadow-sm">
@@ -249,12 +356,13 @@ export default function CustomerJobDetail({
                           <p className="whitespace-nowrap font-medium">{invoice.reference}</p>
                           <p className="text-xs text-muted-foreground">
                             {formatDate(invoice.occurredOn)}
+                            {invoice.variationNumbers.length > 0 ? ` · Made on ${invoice.variationNumbers.join(', ')}` : null}
                             {others.length > 0 ? <span title={others.join(', ')}> · Shared with {others.length === 1 ? others[0] : `${others.length} jobs`}</span> : null}
                           </p>
                         </td>
-                        <td className={cn('whitespace-nowrap px-3 py-2 text-right tabular-nums', !invoice.counted && 'text-muted-foreground')}>{money(invoice.share.totalFils)}</td>
-                        <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{invoice.counted ? money(invoice.share.paidFils) : '—'}</td>
-                        <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{invoice.counted ? money(invoice.share.openFils) : '—'}</td>
+                        <td className={cn('whitespace-nowrap px-3 py-2 text-right tabular-nums', !invoice.counted && 'text-muted-foreground')}>{money(invoice.share.totalFils, currencyCode)}</td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{invoice.counted ? money(invoice.share.paidFils, currencyCode) : '—'}</td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{invoice.counted ? money(invoice.share.openFils, currencyCode) : '—'}</td>
                         <td className="whitespace-nowrap px-3 py-2"><Badge label={invoice.status} variant={invoiceVariant(invoice.status)} /></td>
                         <RowActionsCell
                           actions={[
@@ -278,43 +386,6 @@ export default function CustomerJobDetail({
               A shared invoice shows only this job&apos;s part, split by the job totals, or equally when a job has no total.
             </p>
           ) : null}
-        </section>
-      ) : null}
-
-      {variations.length > 0 ? (
-        <section className="rounded-2xl border border-border bg-card p-4 shadow-sm">
-          <h3 className={HEADING}>Variations</h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">Each has its own figures. They are not in the figures above.</p>
-          <ListTable className="mt-3 rounded-xl border border-border">
-            <table className="w-full text-left text-sm">
-              <thead className={HEAD}>
-                <tr>
-                  <th className="px-3 py-2 font-medium">Variation</th>
-                  {canViewTotals ? <th className="px-3 py-2 text-right font-medium">Job total</th> : null}
-                  {jobMoney ? <th className="px-3 py-2 text-right font-medium">Received</th> : null}
-                  {jobMoney ? <th className="px-3 py-2 text-right font-medium">Due</th> : null}
-                  <th className="px-3 py-2 font-medium">Status</th>
-                  <RowActionsHead />
-                </tr>
-              </thead>
-              <tbody>
-                {variations.map(({ job: item, money: figures }) => (
-                  <tr
-                    key={item.id}
-                    {...openOnDoubleClick(() => onSelect(item.id))}
-                    className="cursor-pointer border-t border-border transition-colors hover:bg-muted/50"
-                  >
-                    <td className="px-3 py-2 font-medium">{item.jobNumber}</td>
-                    {canViewTotals ? <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{item.totalFils == null ? '—' : money(item.totalFils)}</td> : null}
-                    {figures ? <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{money(figures.receivedFils)}</td> : null}
-                    {figures ? <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{money(figures.dueFils)}</td> : null}
-                    <td className="px-3 py-2"><StatusBadge status={item.status} /></td>
-                    <RowActionsCell actions={[{ label: 'View', icon: Eye, onClick: () => onSelect(item.id) }]} />
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </ListTable>
         </section>
       ) : null}
 

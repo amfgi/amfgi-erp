@@ -13,7 +13,7 @@ export const FORMULA_PREVIEW_SCENARIOS: FormulaPreviewScenario[] = [
   {
     id: 'office',
     label: 'Office employee',
-    description: 'Monthly 3000 AED, 1 absent day, 1 paid sick leave',
+    description: 'Monthly 3000, 1 absent day, 1 paid sick leave',
     month: '2026-06',
     compensation: { monthlyBasic: 3000, monthlyAllowance: 0, dailyRate: 0 },
     lines: [
@@ -46,7 +46,7 @@ export const FORMULA_PREVIEW_SCENARIOS: FormulaPreviewScenario[] = [
   {
     id: 'daily_driver',
     label: 'Daily driver',
-    description: '120 AED/day, 9h standard + 1h OT on second day',
+    description: '120 a day, 9h standard + 1h OT on second day',
     month: '2026-06',
     compensation: { monthlyBasic: 0, monthlyAllowance: 0, dailyRate: 120 },
     lines: [

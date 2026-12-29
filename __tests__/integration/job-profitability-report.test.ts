@@ -30,7 +30,7 @@ describe('Job profitability report', () => {
     (auth as unknown as jest.Mock).mockReset();
   });
 
-  it('rolls up budget, actual, returns, unbudgeted, and reconcile consumption by variation job', async () => {
+  it('shows the family total and budget on the parent job, and only its own material on a variation', async () => {
     const customer = await prisma.customer.create({
       data: {
         companyId: ctx.amfgiCompany.id,
@@ -198,8 +198,7 @@ describe('Job profitability report', () => {
     expect(row.customerName).toBe(customer.name);
     expect(row.parentJobNumber).toBe(parentJob.jobNumber);
     expect(row.variationJobNumber).toBe(variationJob.jobNumber);
-    expect(row.budgetMaterialCost).toBe(50);
-    expect(row.budgetMaterialQuantity).toBe(5);
+    expect(row.budgetMaterialCost).toBeNull();
     expect(row.issuedMaterialCost).toBe(84);
     expect(row.returnedMaterialCost).toBe(10);
     expect(row.netMaterialCost).toBe(74);
@@ -207,15 +206,17 @@ describe('Job profitability report', () => {
     expect(row.unbudgetedMaterialCount).toBe(1);
     expect(row.unbudgetedMaterialCost).toBe(24);
     expect(row.reconcileCost).toBe(24);
-    expect(row.materialCostVariance).toBe(24);
+    expect(row.materialCostVariance).toBeNull();
     expect(row.materialMarginAgainstVariationValue).toBe(426);
 
     const parentRow = payload.data.rows.find((entry: { variationJobId: string }) => entry.variationJobId === parentJob.id);
     expect(parentRow.isParentJob).toBe(true);
-    expect(parentRow.netMaterialCost).toBe(30);
-    expect(parentRow.unbudgetedMaterialCount).toBe(0);
-    expect(parentRow.budgetMaterialCost).toBeNull();
-    expect(parentRow.materialCostVariance).toBeNull();
+    expect(parentRow.variationCount).toBe(1);
+    expect(parentRow.netMaterialCost).toBe(104);
+    expect(parentRow.unbudgetedMaterialCost).toBe(24);
+    expect(parentRow.budgetMaterialCost).toBe(50);
+    expect(parentRow.budgetMaterialQuantity).toBe(5);
+    expect(parentRow.materialCostVariance).toBe(54);
 
     expect(payload.data.summary.totalVariations).toBeGreaterThanOrEqual(1);
     expect(payload.data.summary.overBudgetCount).toBeGreaterThanOrEqual(1);

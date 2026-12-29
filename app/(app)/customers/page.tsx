@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useDeferredValue, useEffect, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { Eye } from 'lucide-react';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
 import { formatCurrency, formatDate as formatCalendarDate } from '@/lib/utils/formatters';
@@ -71,6 +72,7 @@ function compactNumber(value: number) {
 const TUCKED_HEADERS = ['Source', 'Compliance', 'Address'];
 
 export default function CustomersPage() {
+  const currencyCode = useCompanyCurrency();
   const router = useRouter();
   const searchParams = useSearchParams();
   const { data: session, status } = useSession();
@@ -489,10 +491,11 @@ export default function CustomersPage() {
                       <td className="whitespace-nowrap px-4 py-4 text-right text-sm tabular-nums">
                         {customer.openReceivable ? (
                           <span className={cn('font-medium', customer.openReceivable > 0 ? 'text-amber-800 dark:text-amber-200' : 'text-foreground')}>
-                            {formatCurrency(Math.abs(customer.openReceivable))}{customer.openReceivable < 0 ? ' Credit' : ''}
+                            {formatCurrency(customer.openReceivable, currencyCode)}
+                            {customer.openReceivable < 0 ? <span className="block text-xs font-normal text-muted-foreground">Paid ahead</span> : null}
                           </span>
                         ) : (
-                          <span className="text-muted-foreground">{formatCurrency(0)}</span>
+                          <span className="text-muted-foreground">{formatCurrency(0, currencyCode)}</span>
                         )}
                       </td>
                     ) : null}

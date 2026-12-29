@@ -18,6 +18,8 @@ export type AttendanceReportPersonalRow = {
 };
 
 export type AttendanceReportDraft = {
+  /** The company's default currency, for the money on the report. */
+  currencyCode: string;
   company: string;
   employee: string;
   period: string;
@@ -67,8 +69,8 @@ export function formatLateDuration(minutes: number): string {
   return `${rest}m`;
 }
 
-export function formatMoneyAed(amount: number): string {
-  return `${amount.toLocaleString('en-US', { maximumFractionDigits: 2 })} AED`;
+export function formatReportMoney(amount: number, currencyCode = 'AED'): string {
+  return `${amount.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${currencyCode}`;
 }
 
 export function dayCountLabel(count: number, trailingPeriod = false): string {
@@ -130,12 +132,12 @@ export function visaRemainingLabel(today: string, endDate: string): string {
   return `${parts.join(', ')}.`;
 }
 
-function openPackageSalary(pkg: HistorySalaryPackage | null): string {
+function openPackageSalary(pkg: HistorySalaryPackage | null, currencyCode: string): string {
   if (!pkg) return '';
   const basic = pkg.monthlyBasic ?? 0;
   const hasComponent = pkg.totalMonthly !== basic || pkg.deductions.length > 0;
   if (pkg.monthlyBasic == null && !hasComponent) return '';
-  return `${pkg.totalMonthly} AED.`;
+  return `${pkg.totalMonthly} ${currencyCode}.`;
 }
 
 function currentVisa(report: EmployeeHistoryReport, today: string) {
@@ -206,7 +208,7 @@ export function attendanceSummaryRows(
   }
   if (sectionSelected(sections, 'pay')) rows.push({ label: 'Pay runs', value: String(report.pay?.lines.length ?? 0) });
   if (sectionSelected(sections, 'advances')) {
-    rows.push({ label: 'Advances', value: report.advances ? formatMoneyAed(report.advances.total) : '' });
+    rows.push({ label: 'Advances', value: report.advances ? formatReportMoney(report.advances.total, draft.currencyCode) : '' });
   }
   if (sectionSelected(sections, 'fines')) rows.push({ label: 'Fines', value: draft.fineTotal, field: 'fineTotal', fine: true });
   if (sectionSelected(sections, 'visa')) rows.push({ label: 'Visa', value: String(report.visaPeriods?.length ?? 0) });
@@ -229,8 +231,9 @@ export function buildAttendanceReportDraft(input: {
   report: EmployeeHistoryReport;
   sections: HistorySectionSelection;
   today?: string;
+  currencyCode?: string;
 }): AttendanceReportDraft {
-  const { report, sections } = input;
+  const { report, sections, currencyCode = 'AED' } = input;
   const today = input.today ?? dubaiTodayYmd();
   const block = report.attendanceAndLeave;
   const absentOn = show(sections, 'absent') && Boolean(block);
@@ -257,14 +260,15 @@ export function buildAttendanceReportDraft(input: {
     generated: displayDate(today),
     joinDate: displayDate(report.employee.hireDate),
     service: servicePhrase(report, today),
-    currentSalary: openPackageSalary(salaryOn ? openPackage : null),
+    currencyCode,
+    currentSalary: openPackageSalary(salaryOn ? openPackage : null, currencyCode),
     unauthorizedLeave: absentOn && block && block.unauthorisedDays > 0 ? dayCountLabel(block.unauthorisedDays, true) : '',
     totalLeave: leaveOn && block ? dayCountLabel(totalLeaveDays(block), true) : '',
     personal: personalOn ? personalRows(report) : [],
     absentDays: absentOn && block ? String(block.absentDays) : '',
     lateDays: absentOn && block ? String(block.lateDays) : '',
     timeLate: absentOn && block ? formatLateDuration(block.lateMinutes) : '',
-    fineTotal: finesOn && report.fines ? formatMoneyAed(report.fines.total) : '',
+    fineTotal: finesOn && report.fines ? formatReportMoney(report.fines.total, currencyCode) : '',
     eidIssue: eid ? displayDate(eid.issueDate) : '',
     eidExpiry: eid ? displayDate(eid.expiryDate) : '',
     visaExpiresWithin: visa ? visaRemainingLabel(today, visa.endDate) : '',

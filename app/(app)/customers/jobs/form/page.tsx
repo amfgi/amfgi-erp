@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { cn } from '@/lib/utils';
 import MultiSelectDropdown from '@/components/ui/MultiSelectDropdown';
 import JobSerialModal from '@/components/jobs/JobSerialModal';
@@ -202,6 +203,7 @@ function Section({
 }
 
 export default function CustomerJobFormPage() {
+  const currencyCode = useCompanyCurrency();
   const router = useRouter();
   const searchParams = useSearchParams();
   const { data: session } = useSession();
@@ -235,6 +237,9 @@ export default function CustomerJobFormPage() {
     if (mode === 'variation' && parentJob) {
       return {
         ...buildFormFromJob(parentJob),
+        // The value stays with the parent job. A variation has one only for extra work.
+        lpoValue: '',
+        jobWorkValue: '',
         jobNumber: '',
         variationSuffix: nextVariationSuffix,
       };
@@ -665,7 +670,7 @@ export default function CustomerJobFormPage() {
                 <input value={form.projectName} onChange={(event) => updateField('projectName', event.target.value)} className={INPUT_CLASS} />
               </label>
               <label className={LABEL_CLASS}>
-                Job work value (AED)
+                Job work value ({currencyCode})
                 <input type="number" step="0.01" value={form.jobWorkValue} onChange={(event) => updateField('jobWorkValue', event.target.value)} className={INPUT_CLASS} />
               </label>
             </div>
@@ -695,6 +700,7 @@ export default function CustomerJobFormPage() {
               <label className={LABEL_CLASS}>
                 LPO value (incl. VAT)
                 <input type="number" step="0.01" value={form.lpoValue} onChange={(event) => updateField('lpoValue', event.target.value)} className={INPUT_CLASS} />
+                {isVariation ? <span className="text-xs font-normal normal-case tracking-normal text-muted-foreground">Only for extra work with its own value. It is added to the parent job total. Leave empty for a phase of the parent job.</span> : null}
               </label>
             </div>
             <label className={LABEL_CLASS}>

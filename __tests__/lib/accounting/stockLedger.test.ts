@@ -38,6 +38,11 @@ describe('a corrected purchase price', () => {
   it('keeps the bill at the same VAT rate', () => {
     expect(correctedBillAmounts({ subtotalBefore: 1240, subtotalAfter: 1340, taxBefore: 62 })).toEqual({ taxAmount: 67, billAmount: 1407 });
     expect(correctedBillAmounts({ subtotalBefore: 100, subtotalAfter: 110.55, taxBefore: 0 })).toEqual({ taxAmount: 0, billAmount: 110.55 });
+    // Rounding in the old VAT is not scaled up: 0.02 on 0.45 is 5%.
+    expect(correctedBillAmounts({ subtotalBefore: 0.45, subtotalAfter: 450, taxBefore: 0.02, vatHundredths: 500 })).toEqual({ taxAmount: 22.5, billAmount: 472.5 });
+    expect(correctedBillAmounts({ subtotalBefore: 280.94, subtotalAfter: 270, taxBefore: 14.07, vatHundredths: 500, roundingFils: 2.9 })).toEqual({ taxAmount: 13.5, billAmount: 283.5 });
+    // A bill at another percent keeps it.
+    expect(correctedBillAmounts({ subtotalBefore: 100, subtotalAfter: 200, taxBefore: 15, vatHundredths: 500 })).toEqual({ taxAmount: 30, billAmount: 230 });
   });
 });
 

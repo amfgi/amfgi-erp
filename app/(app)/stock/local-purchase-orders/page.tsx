@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useVatRate } from '@/lib/accounting/useVatRate';
+import { lpoForeignTotal } from '@/lib/stock/lpoDocument';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
@@ -70,7 +72,14 @@ function LpoStatusBadge({ order }: { order: LocalPurchaseOrderDetail }) {
     : <Badge label="Unprocessed" variant="yellow" />;
 }
 
+/** The total as it is on the sheet, when the LPO is in another currency. */
+function ForeignTotal({ order, hundredths }: { order: LocalPurchaseOrderDetail; hundredths: number | null }) {
+  const total = lpoForeignTotal(order.document, hundredths);
+  return total ? <span className="block text-xs font-normal text-muted-foreground">{total}</span> : null;
+}
+
 export default function LocalPurchaseOrdersPage() {
+  const { hundredths } = useVatRate();
   const router = useRouter();
   const searchParams = useSearchParams();
   const [searchQuery, setSearchQuery] = useState(() => searchParams.get('search') ?? '');
@@ -226,7 +235,7 @@ export default function LocalPurchaseOrdersPage() {
                 </div>
                 <div className="mt-1 flex items-start justify-between gap-3 pr-2">
                   <span className="min-w-0 break-words">{order.supplierName}</span>
-                  <span className="shrink-0 font-semibold tabular-nums">{formatTotal(order.total)}</span>
+                  <span className="shrink-0 font-semibold text-right tabular-nums">{formatTotal(order.total)}<ForeignTotal order={order} hundredths={hundredths} /></span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="min-w-0 text-xs text-muted-foreground">
@@ -272,7 +281,7 @@ export default function LocalPurchaseOrdersPage() {
                       <span className="mt-0.5 block text-xs text-muted-foreground @3xl:hidden">{dateAndItems(order)}</span>
                     </td>
                     <td className="hidden px-3 py-2 text-right @3xl:table-cell">{order.lineCount}</td>
-                    <td className="whitespace-nowrap px-3 py-2 text-right">{formatTotal(order.total)}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right">{formatTotal(order.total)}<ForeignTotal order={order} hundredths={hundredths} /></td>
                     <td className="px-3 py-2">
                       <LpoStatusBadge order={order} />
                       {order.partReceived ? <span className="mt-0.5 block pl-2.5 text-xs text-amber-700 @3xl:hidden">Part received</span> : null}

@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { isNonStock } from '@/lib/materials/nonStock';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 
 type Tx = Prisma.TransactionClient;
@@ -13,6 +14,20 @@ export function sourceBatchIdFromMeta(meta: unknown): string | null {
 }
 
 /**
+ * The unit cost of an issue after the purchase price of its layer is corrected. A Non-Stock issue went out at zero
+ * and stays there.
+ */
+export function issueCostAfterCorrection(input: {
+  stockType: string | null | undefined;
+  issueUnitCost: number;
+  layerUnitCostBefore: number;
+  layerUnitCostAfter: number;
+}): number {
+  const wentOutAtZero = input.issueUnitCost === 0 && (isNonStock(input.stockType) || input.layerUnitCostBefore > 0);
+  return wentOutAtZero ? 0 : input.layerUnitCostAfter;
+}
+
+/**
  * A transfer copies the unit cost into a new layer at the destination. When the cost of the source layer is corrected,
  * the copy, everything issued from it and every later transfer of it take the same cost.
  * Returns how much the cost of each stock transaction changed.
@@ -21,6 +36,7 @@ export async function repriceMovedLayer(
   tx: Tx,
   input: {
     companyId: string;
+    stockType: string | null | undefined;
     transferOutId: string;
     sourceBatchId: string;
     quantity: number;
@@ -61,16 +77,23 @@ export async function repriceMovedLayer(
   });
   for (const link of links) {
     const quantity = decimalToNumberOrZero(link.quantityFromBatch);
-    const costAmount = quantity * input.unitCostAfter;
+    const unitCost = issueCostAfterCorrection({
+      stockType: input.stockType,
+      issueUnitCost: decimalToNumberOrZero(link.unitCost),
+      layerUnitCostBefore: decimalToNumberOrZero(moved.batch.unitCost),
+      layerUnitCostAfter: input.unitCostAfter,
+    });
+    const costAmount = quantity * unitCost;
     await tx.transactionBatch.update({
       where: { id: link.id },
-      data: { unitCost: input.unitCostAfter, costAmount },
+      data: { unitCost, costAmount },
     });
     add(link.transactionId, costAmount - decimalToNumberOrZero(link.costAmount));
 
     if (link.transaction.type !== 'TRANSFER_OUT') continue;
     const further = await repriceMovedLayer(tx, {
       companyId: input.companyId,
+      stockType: input.stockType,
       transferOutId: link.transactionId,
       sourceBatchId: moved.batch.id,
       quantity,

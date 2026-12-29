@@ -32,6 +32,7 @@ import {
   lpoHasColumn,
   lpoRowMoney,
   lpoTotals,
+  changeLpoRate,
   linkLpoMaterial,
   richLines,
   unlinkLpoMaterial,
@@ -42,6 +43,7 @@ import {
   type LpoInfoRow,
   type LpoRow,
 } from '@/lib/stock/lpoDocument';
+import { documentCode, documentDecimals } from '@/lib/money/documentCurrency';
 import type { Material } from '@/store/hooks';
 
 const OPTIONAL_LABELS: Record<(typeof LPO_OPTIONAL_COLUMNS)[number], string> = {
@@ -74,10 +76,10 @@ function rowHasContent(row: LpoRow) {
     || Object.values(row.extras).some((value) => filled(value));
 }
 
-function rateText(value: string) {
+function rateText(value: string, places: number) {
   const number = Number(value.replace(/,/g, ''));
   if (!value.trim() || !Number.isFinite(number)) return value;
-  const decimals = Math.min(4, Math.max(2, (value.split('.')[1] ?? '').replace(/0+$/, '').length));
+  const decimals = Math.min(4, Math.max(places, (value.split('.')[1] ?? '').replace(/0+$/, '').length));
   return number.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 }
 
@@ -186,6 +188,11 @@ function materialUnitOptions(material: Material) {
   ];
 }
 
+/** A blank rate stays blank: the material's own price would be in the default currency, not the sheet's. */
+function convertedRate(price: string, material: Material, fromUomId: string, toUomId: string) {
+  return price.trim() ? convertLineUnitCost(price, material, fromUomId, toUomId) : price;
+}
+
 export type LpoSheetMaterialTools = {
   materials: Record<string, Material>;
   searchMaterials: (query: string) => Promise<MaterialSelectItem[]>;
@@ -246,6 +253,8 @@ export function LpoSheet({
   const searchTimer = useRef<number | null>(null);
   const searchSeq = useRef(0);
   const totals = lpoTotals(document, vatHundredths);
+  const code = documentCode(document);
+  const decimals = documentDecimals(document);
   const vatPercentText = vatHundredths == null ? '' : `${formatVatPercent(vatHundredths)}%`;
   const showSign = document.showSign;
   // A row with nothing in it is only a place to type; it stays off the PDF.
@@ -395,11 +404,10 @@ export function LpoSheet({
     act({
       ...document,
       rows: document.rows.map((entry) => (entry.id === row.id ? {
-        ...entry,
+        ...changeLpoRate(entry, document, (price) => convertedRate(price, material, entry.quantityUomId, uomId)),
         quantityUomId: uomId,
         unit: option?.label ?? entry.unit,
         quantity: convertLineQuantity(entry.quantity, material, entry.quantityUomId, uomId),
-        unitPrice: convertLineUnitCost(entry.unitPrice, material, entry.quantityUomId, uomId),
       } : entry)),
     });
   }
@@ -525,7 +533,7 @@ export function LpoSheet({
   }
 
   function cell(row: LpoRow, column: LpoColumn) {
-    const money = lpoRowMoney(row, document.includeVat, vatHundredths);
+    const money = lpoRowMoney(row, document.includeVat, vatHundredths, decimals);
     if (column.kind === 'sl') return <span className="block text-center">{serials.get(row.id) ?? ''}</span>;
     if (column.kind === 'description') {
       return (
@@ -576,11 +584,11 @@ export function LpoSheet({
       );
     }
     if (column.kind === 'vatPercent') return <span className="block text-center">{money && document.includeVat ? vatPercentText : ''}</span>;
-    if (column.kind === 'vatAmount') return <span className="block whitespace-nowrap text-right tabular-nums">{money && document.includeVat ? filsText(money.vatFils) : ''}</span>;
-    if (column.kind === 'total') return <span className="block whitespace-nowrap text-right tabular-nums">{money ? filsText(money.totalFils) : ''}</span>;
+    if (column.kind === 'vatAmount') return <span className="block whitespace-nowrap text-right tabular-nums">{money && document.includeVat ? filsText(money.vatFils, decimals) : ''}</span>;
+    if (column.kind === 'total') return <span className="block whitespace-nowrap text-right tabular-nums">{money ? filsText(money.totalFils, decimals) : ''}</span>;
     const key = column.kind as 'quantity' | 'unitPrice';
     if (readOnly) {
-      return <span className={`block whitespace-nowrap tabular-nums ${key === 'unitPrice' ? 'text-right' : 'text-center'}`}>{key === 'unitPrice' && money ? rateText(row.unitPrice) : row[key]}</span>;
+      return <span className={`block whitespace-nowrap tabular-nums ${key === 'unitPrice' ? 'text-right' : 'text-center'}`}>{key === 'unitPrice' && money ? rateText(row.unitPrice, decimals) : row[key]}</span>;
     }
     return (
       <input
@@ -929,11 +937,11 @@ export function LpoSheet({
 
   function renderTotals() {
     // An LPO saved before the sheet existed has no words yet; show the automatic ones.
-    const words = document.amountWordsCustomized ? document.amountWords : lpoAmountWords(totals.totalFils);
+    const words = document.amountWordsCustomized ? document.amountWords : lpoAmountWords(totals.totalFils, code);
     const row = (key: string, label: ReactNode, amount: string, big = false) => (
       <tr key={key}>
         <td className={`${CELL} py-1 font-bold ${big ? 'text-[13pt]' : 'text-[11pt]'}`}>{label}</td>
-        <td className={`${CELL} whitespace-nowrap py-1 text-right tabular-nums ${big ? 'font-bold' : ''}`}>AED {amount}</td>
+        <td className={`${CELL} whitespace-nowrap py-1 text-right tabular-nums ${big ? 'font-bold' : ''}`}>{code} {amount}</td>
       </tr>
     );
     return (
@@ -942,9 +950,9 @@ export function LpoSheet({
           <table className="sheet-joined w-[40%] border-collapse">
             <colgroup><col style={{ width: '48%' }} /><col style={{ width: '52%' }} /></colgroup>
             <tbody>
-              {row('subtotal', 'Subtotal', filsText(totals.subtotalFils))}
-              {document.includeVat ? row('vat', 'VAT Total', filsText(totals.vatFils)) : null}
-              {row('total', 'Total', filsText(totals.totalFils), true)}
+              {row('subtotal', 'Subtotal', filsText(totals.subtotalFils, decimals))}
+              {document.includeVat ? row('vat', 'VAT Total', filsText(totals.vatFils, decimals)) : null}
+              {row('total', 'Total', filsText(totals.totalFils, decimals), true)}
             </tbody>
           </table>
         </div>
@@ -953,7 +961,7 @@ export function LpoSheet({
             <span className="shrink-0 font-bold">Amount in words:</span>
             <RichText value={words} readOnly={readOnly} className="min-w-0 flex-1" onChange={(amountWords) => edit({ ...document, amountWords, amountWordsCustomized: true }, 'words')} />
             {!readOnly && document.amountWordsCustomized ? (
-              <button type="button" className="quotation-edit-only shrink-0 rounded border border-slate-400 px-1 text-[10px]" onClick={() => act({ ...document, amountWordsCustomized: false, amountWords: lpoAmountWords(totals.totalFils) })}>Auto</button>
+              <button type="button" className="quotation-edit-only shrink-0 rounded border border-slate-400 px-1 text-[10px]" onClick={() => act({ ...document, amountWordsCustomized: false, amountWords: lpoAmountWords(totals.totalFils, code) })}>Auto</button>
             ) : null}
           </div>
         )}

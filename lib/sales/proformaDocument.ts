@@ -1,13 +1,16 @@
 /**
  * The proforma A4 sheet, kept as JSON on SalesInvoice.document (same idea as SalesQuery.quotationDocument).
- * Money on the sheet is worked out in fils with the same helpers the server posts with, so the sheet and
+ * Money on the sheet is worked out in whole minor units (fils) of the sheet's own currency with the same helpers the server posts with, so the sheet and
  * the saved totals agree. The server rebuilds SalesInvoiceLine and SalesInvoiceDeduction rows from it.
  */
 import { DEFAULT_TRN, looseHtml, moneyWordsUnderThousand, plainText, sameRichText, sanitizeRichText, type RichText } from '@/lib/sales/quotationDocument';
 import { sameWords, stillNamesMaterial, type StockChoice } from '@/lib/sales/invoiceStockRules';
 import type { MatchedMaterial } from '@/lib/materials/matchMaterial';
 import { visibleMaterialName, productLabel, type NamedMaterial } from '@/lib/materials/materialNames';
+import { isNonStock } from '@/lib/materials/nonStock';
 import { amountDueFils, lineTotalFils, proformaVatFils } from '@/lib/sales/invoicePosting';
+import { FALLBACK_CURRENCY, currencyDecimals, findCurrency } from '@/lib/money/currencies';
+import { cleanDocumentCurrency, documentCode, documentDecimals, isForeign, priceInDocument, type DocumentCurrency } from '@/lib/money/documentCurrency';
 
 export type ProformaColumnKind = 'sl' | 'product' | 'description' | 'unit' | 'quantity' | 'unitPrice' | 'percent' | 'total' | 'custom';
 
@@ -23,6 +26,8 @@ export type ProformaRow = {
   unitPrice: string;
   percent: string;
   extras: Record<string, RichText>;
+  /** The default currency price the unit price was filled from, so it can follow the sheet's currency and rate. */
+  pricedFrom?: number;
   /** Row background, such as #dbeafe. Empty for none. */
   shade?: string;
   /**
@@ -31,6 +36,8 @@ export type ProformaRow = {
    */
   materialId?: string;
   materialName?: string;
+  /** The picked material is Non-Stock, so the row may be sold at 0.00. */
+  nonStock?: boolean;
   /** Set when the user ticked or unticked the row's stock on an invoice. Missing goes by the usual rule. */
   stock?: StockChoice;
 };
@@ -193,6 +200,8 @@ export type ProformaDocument = {
   /** Header lines taken off the sheet. */
   hiddenFields?: ProformaHeaderField[];
   fileName?: string;
+  /** The currency the sheet is written in and its exchange rate. Missing means AED. */
+  currency?: DocumentCurrency;
 };
 
 export const PROFORMA_TITLE = 'PROFORMA INVOICE';
@@ -237,9 +246,9 @@ const FIXED_COLUMNS: Record<Exclude<ProformaColumnKind, 'custom'>, string> = {
   description: 'ITEM DESCRIPTION',
   unit: 'UNIT',
   quantity: 'QUANTITY',
-  unitPrice: 'UNIT PRICE (AED)',
+  unitPrice: 'UNIT PRICE',
   percent: 'PERCENTAGE',
-  total: 'TOTAL VALUE (AED)',
+  total: 'TOTAL VALUE',
 };
 
 /** The item and money columns. They can move but never leave the table. */
@@ -265,8 +274,12 @@ function newId() {
   return typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `id-${Math.random().toString(36).slice(2)}`;
 }
 
-export function fixedColumn(kind: Exclude<ProformaColumnKind, 'custom'>): ProformaColumn {
-  return { id: kind, kind, name: FIXED_COLUMNS[kind] };
+function fixedColumnName(kind: Exclude<ProformaColumnKind, 'custom'>, code: string) {
+  return kind === 'unitPrice' || kind === 'total' ? `${FIXED_COLUMNS[kind]} (${code})` : FIXED_COLUMNS[kind];
+}
+
+export function fixedColumn(kind: Exclude<ProformaColumnKind, 'custom'>, code = FALLBACK_CURRENCY): ProformaColumn {
+  return { id: kind, kind, name: fixedColumnName(kind, code) };
 }
 
 export function customColumn(name = 'COLUMN'): ProformaColumn {
@@ -279,21 +292,61 @@ export function emptyProformaRow(): ProformaRow {
 
 /**
  * The unit price a row takes when a material is picked: the material's sale price. A price the user
- * typed stays. One an earlier pick filled in follows the new material, blank when it has no sale price.
+ * typed stays. One an earlier pick filled in follows the new material, blank when it has no sale price. A Non-Stock
+ * material starts at 0.00.
  */
-export function pickedUnitPrice(current: string, earlierFill: string | undefined, salePrice: number | null | undefined): string {
+export function pickedUnitPrice(
+  current: string,
+  earlierFill: string | undefined,
+  salePrice: number | null | undefined,
+  nonStock = false,
+  sheet: { currency?: DocumentCurrency } = {},
+): string {
   const typed = current.trim();
   if (typed && typed !== earlierFill) return current;
-  return salePrice && salePrice > 0 ? salePrice.toFixed(2) : '';
+  if (nonStock) return (0).toFixed(documentDecimals(sheet));
+  return salePrice && salePrice > 0 ? priceInDocument(salePrice, sheet) : '';
+}
+
+/** True while the unit price is the one the system filled in, not one the user typed. */
+export function isFilledIn(row: Pick<ProformaRow, 'unitPrice' | 'pricedFrom'>, sheet: { currency?: DocumentCurrency }): boolean {
+  return row.pricedFrom !== undefined && row.unitPrice !== '' && row.unitPrice === priceInDocument(row.pricedFrom, sheet);
+}
+
+/** Marks a price the system filled in with the default currency price behind it. A typed price has none. */
+export function withPriceSource(row: ProformaRow, unitPrice: string, base: number | null | undefined, sheet: { currency?: DocumentCurrency }): ProformaRow {
+  const next: ProformaRow = { ...row, unitPrice };
+  delete next.pricedFrom;
+  return base && base > 0 && priceInDocument(base, sheet) === unitPrice ? { ...next, pricedFrom: base } : next;
+}
+
+/**
+ * Puts the sheet in another currency, or at another rate. Prices filled in from the system are converted;
+ * a price typed by hand stays as typed. The words and recorded payments are put in step by the caller.
+ */
+export function withCurrency(document: ProformaDocument, currency: DocumentCurrency | undefined): ProformaDocument {
+  const before = documentCode(document);
+  const next: ProformaDocument = { ...document };
+  delete next.currency;
+  if (currency) next.currency = currency;
+  const after = documentCode(next);
+  next.columns = document.columns.map((column) => (
+    column.kind !== 'custom' && column.name === fixedColumnName(column.kind, before) ? { ...column, name: fixedColumnName(column.kind, after) } : column
+  ));
+  next.rows = document.rows.map((row) => (
+    row.pricedFrom && row.unitPrice === priceInDocument(row.pricedFrom, document) ? { ...row, unitPrice: priceInDocument(row.pricedFrom, next) } : row
+  ));
+  return next;
 }
 
 /** Puts a picked material on a row: Product, the visible name as the description's first line, and the link by id. */
-export function withPickedMaterial(row: ProformaRow, material: NamedMaterial & { id: string }, search = ''): ProformaRow {
+export function withPickedMaterial(row: ProformaRow, material: NamedMaterial & { id: string; stockType?: string }, search = ''): ProformaRow {
   const next: ProformaRow = { ...row };
   delete next.stock;
+  delete next.nonStock;
   const product = productLabel(material, search);
   const rest = richLines(row.description).slice(1).map(escapeHtml);
-  return { ...next, product, description: [escapeHtml(visibleMaterialName(material)), ...rest].join('<br>'), materialId: material.id, materialName: product };
+  return { ...next, product, description: [escapeHtml(visibleMaterialName(material)), ...rest].join('<br>'), materialId: material.id, materialName: product, ...(isNonStock(material.stockType) ? { nonStock: true } : {}) };
 }
 
 /** Sets what Product says. An emptied Product lets go of the material. */
@@ -302,6 +355,7 @@ export function withProduct(row: ProformaRow, product: string): ProformaRow {
   if (!product.trim()) {
     delete next.materialId;
     delete next.materialName;
+    delete next.nonStock;
     delete next.stock;
   }
   return next;
@@ -423,7 +477,7 @@ export function emptyProformaDocument(input?: {
     infoRows: [],
     customer: { name: '', address: '', trn: '', contact: '', phone: '', ...input?.customer },
     project: input?.project ?? '',
-    columns: (['sl', 'product', 'description', 'unit', 'quantity', 'unitPrice', 'total'] as const).map(fixedColumn),
+    columns: (['sl', 'product', 'description', 'unit', 'quantity', 'unitPrice', 'total'] as const).map((kind) => fixedColumn(kind)),
     rows: [emptyProformaRow()],
     includeVat: input?.includeVat ?? true,
     deductions: [],
@@ -483,24 +537,28 @@ export function readNumber(value: string | null | undefined): number | null {
 
 export type RowMoney = { quantity: number; unitPriceFils: number; percent: number; totalFils: number };
 
-/** A row is priced when it has a quantity and a unit price above zero. Others are text rows (headings, notes). */
-export function rowMoney(row: ProformaRow, usePercent: boolean): RowMoney | null {
+/**
+ * A row is priced when it has a quantity and a unit price above zero. Others are text rows (headings, notes).
+ * A row of a Non-Stock material counts at 0.00 too, also when its price is left blank.
+ */
+export function rowMoney(row: ProformaRow, usePercent: boolean, decimals = 2): RowMoney | null {
   const rawQuantity = readNumber(row.quantity);
-  const rawPrice = readNumber(row.unitPrice);
-  if (rawQuantity == null || rawPrice == null || rawQuantity <= 0 || rawPrice <= 0) return null;
+  const free = Boolean(row.nonStock && rowMaterialId(row));
+  const rawPrice = readNumber(row.unitPrice) ?? (free && !row.unitPrice.trim() ? 0 : null);
+  if (rawQuantity == null || rawPrice == null || rawQuantity <= 0 || rawPrice < 0 || (rawPrice === 0 && !free)) return null;
   const quantity = Math.round(rawQuantity * 1000) / 1000;
-  const unitPriceFils = Math.round(rawPrice * 100);
+  const unitPriceFils = Math.round(rawPrice * 10 ** decimals);
   const rawPercent = usePercent ? readNumber(row.percent) : 100;
   const percent = rawPercent == null ? 100 : Math.round(rawPercent * 1000) / 1000;
-  if (quantity <= 0 || unitPriceFils <= 0 || percent <= 0) return null;
+  if (quantity <= 0 || (unitPriceFils <= 0 && !free) || percent <= 0) return null;
   const totalFils = lineTotalFils(quantity, unitPriceFils, percent);
-  return totalFils > 0 ? { quantity, unitPriceFils, percent, totalFils } : null;
+  return totalFils > 0 || free ? { quantity, unitPriceFils, percent, totalFils } : null;
 }
 
-export function deductionFils(row: ProformaDeductionRow): number {
+export function deductionFils(row: ProformaDeductionRow, decimals = 2): number {
   const amount = readNumber(row.amount);
   if (amount == null || amount <= 0) return 0;
-  return Math.round(amount * 100);
+  return Math.round(amount * 10 ** decimals);
 }
 
 export type ProformaTotals = {
@@ -513,15 +571,23 @@ export type ProformaTotals = {
 
 export function proformaTotals(document: ProformaDocument, vatHundredths: number | null | undefined): ProformaTotals {
   const usePercent = hasColumn(document, 'percent');
-  const subtotalFils = document.rows.reduce((sum, row) => sum + (rowMoney(row, usePercent)?.totalFils ?? 0), 0);
+  const decimals = documentDecimals(document);
+  const subtotalFils = document.rows.reduce((sum, row) => sum + (rowMoney(row, usePercent, decimals)?.totalFils ?? 0), 0);
   const vat = subtotalFils > 0 ? proformaVatFils(subtotalFils, document.includeVat, vatHundredths ?? undefined) : 0;
   const grossFils = subtotalFils + vat;
-  const deductions = document.deductions.reduce((sum, row) => sum + deductionFils(row), 0);
+  const deductions = document.deductions.reduce((sum, row) => sum + deductionFils(row, decimals), 0);
   return { subtotalFils, vatFils: vat, grossFils, deductionFils: deductions, grandFils: amountDueFils(grossFils, deductions) };
 }
 
-export function filsText(fils: number) {
-  return (fils / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** The total as it is on a sheet in another currency, such as "USD 1,050.00". Null in the default currency. */
+export function foreignTotalText(value: unknown, vatHundredths: number | null | undefined): string | null {
+  const document = readProformaDocument(value);
+  if (!document || !isForeign(document.currency) || vatHundredths == null) return null;
+  return `${document.currency.code} ${filsText(proformaTotals(document, vatHundredths).grossFils, documentDecimals(document))}`;
+}
+
+export function filsText(fils: number, decimals = 2) {
+  return (fils / 10 ** decimals).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 }
 
 function wholeWords(value: number) {
@@ -538,31 +604,37 @@ function wholeWords(value: number) {
   ].filter(Boolean).join(' ');
 }
 
-/** "SIX THOUSAND FIVE HUNDRED TEN ONLY", or with fils "… AND ONE FILS ONLY". Empty for zero. */
-export function filsInWords(fils: number) {
+/**
+ * "SIX THOUSAND FIVE HUNDRED TEN ONLY", or with fils "… AND ONE FILS ONLY". Another currency than AED is
+ * named: "ONE THOUSAND US DOLLARS AND FIFTY CENTS ONLY". Empty for zero.
+ */
+export function filsInWords(fils: number, code = FALLBACK_CURRENCY) {
   if (!Number.isInteger(fils) || fils <= 0) return '';
-  const dirhams = Math.floor(fils / 100);
-  const rest = fils % 100;
-  const main = dirhams > 0 ? wholeWords(dirhams).toUpperCase() : '';
-  const small = rest > 0 ? `${wholeWords(rest).toUpperCase()} FILS` : '';
+  const factor = 10 ** currencyDecimals(code);
+  const whole = Math.floor(fils / factor);
+  const rest = fils % factor;
+  const currency = findCurrency(code);
+  const unit = code === FALLBACK_CURRENCY ? '' : ` ${(currency?.units ?? code).toUpperCase()}`;
+  const main = whole > 0 ? `${wholeWords(whole).toUpperCase()}${unit}` : '';
+  const small = rest > 0 ? `${wholeWords(rest).toUpperCase()} ${(currency?.subunits ?? 'FILS').toUpperCase()}` : '';
   return `${[main, small].filter(Boolean).join(' AND ')} ONLY`;
 }
 
 /** "AED6510.00" with no thousands separator, as the sample note writes it. */
-export function noteAmount(grandFils: number) {
-  return (grandFils / 100).toFixed(2);
+export function noteAmount(grandFils: number, decimals = 2) {
+  return (grandFils / 10 ** decimals).toFixed(decimals);
 }
 
-export function defaultNote(grandFils: number) {
+export function defaultNote(grandFils: number, code = FALLBACK_CURRENCY) {
   if (grandFils <= 0) return '';
-  return `Please release the payment Amount AED${noteAmount(grandFils)}/- (${filsInWords(grandFils)}) as per the LPO payment terms.`;
+  return `Please release the payment Amount ${code}${noteAmount(grandFils, currencyDecimals(code))}/- (${filsInWords(grandFils, code)}) as per the LPO payment terms.`;
 }
 
 /** Keeps the in-words line and the note in step with the grand total until the user writes their own. */
 export function syncProformaWords(document: ProformaDocument, vatHundredths: number | null | undefined): ProformaDocument {
   const { grandFils } = proformaTotals(document, vatHundredths);
-  const amountWords = document.amountWordsCustomized ? document.amountWords : filsInWords(grandFils);
-  const note = document.noteCustomized ? document.note : defaultNote(grandFils);
+  const amountWords = document.amountWordsCustomized ? document.amountWords : filsInWords(grandFils, documentCode(document));
+  const note = document.noteCustomized ? document.note : defaultNote(grandFils, documentCode(document));
   if (amountWords === document.amountWords && note === document.note) return document;
   return { ...document, amountWords, note };
 }
@@ -607,9 +679,10 @@ export function rowMaterialId(row: Pick<ProformaRow, 'product' | 'description' |
 export function linesFromDocument(document: ProformaDocument): ProformaLineFromSheet[] {
   const usePercent = hasColumn(document, 'percent');
   const useUnit = hasColumn(document, 'unit');
+  const decimals = documentDecimals(document);
   const lines: ProformaLineFromSheet[] = [];
   document.rows.forEach((row, index) => {
-    const money = rowMoney(row, usePercent);
+    const money = rowMoney(row, usePercent, decimals);
     if (!money) return;
     const [first = '', ...rest] = richLines(row.description);
     const item = (first || `Item ${index + 1}`).slice(0, 200);
@@ -618,7 +691,7 @@ export function linesFromDocument(document: ProformaDocument): ProformaLineFromS
       item,
       description: description || null,
       quantity: money.quantity,
-      unitPrice: money.unitPriceFils / 100,
+      unitPrice: money.unitPriceFils / 10 ** decimals,
       unit: useUnit ? row.unit.trim().slice(0, 20) || null : null,
       percent: money.percent,
       materialId: rowMaterialId(row),
@@ -630,10 +703,11 @@ export function linesFromDocument(document: ProformaDocument): ProformaLineFromS
 
 /** Deduction rows with an amount. A row without a label is called "Payment received". */
 export function deductionsFromDocument(document: ProformaDocument) {
+  const decimals = documentDecimals(document);
   return document.deductions.flatMap((row) => {
-    const fils = deductionFils(row);
+    const fils = deductionFils(row, decimals);
     if (fils <= 0) return [];
-    return [{ label: plainText(row.label).slice(0, 300) || 'Payment received', amount: fils / 100 }];
+    return [{ label: plainText(row.label).slice(0, 300) || 'Payment received', amount: fils / 10 ** decimals }];
   });
 }
 
@@ -656,7 +730,7 @@ function cleanShade(value: unknown): string | undefined {
   return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : undefined;
 }
 
-function cleanColumns(value: unknown): ProformaColumn[] {
+function cleanColumns(value: unknown, code: string): ProformaColumn[] {
   const input = Array.isArray(value) ? value : [];
   const seen = new Set<string>();
   const columns: ProformaColumn[] = [];
@@ -677,7 +751,7 @@ function cleanColumns(value: unknown): ProformaColumn[] {
     }
     if (seen.has(kind)) continue;
     seen.add(kind);
-    columns.push({ id: kind, kind, name: plainText(String(record.name ?? '')).slice(0, 60) || FIXED_COLUMNS[kind] });
+    columns.push({ id: kind, kind, name: plainText(String(record.name ?? '')).slice(0, 60) || fixedColumnName(kind, code) });
   }
   // Sheets saved before the Product column get it on the left of the description.
   if (!seen.has('product')) {
@@ -686,7 +760,7 @@ function cleanColumns(value: unknown): ProformaColumn[] {
   }
   for (const kind of REQUIRED_COLUMNS) {
     if (!seen.has(kind)) {
-      const column = fixedColumn(kind as Exclude<ProformaColumnKind, 'custom'>);
+      const column = fixedColumn(kind as Exclude<ProformaColumnKind, 'custom'>, code);
       if (kind === 'total') columns.push(column);
       else columns.splice(Math.max(0, columns.findIndex((entry) => entry.kind === 'total')), 0, column);
       seen.add(kind);
@@ -731,6 +805,7 @@ function cleanRows(value: unknown, columns: ProformaColumn[]): ProformaRow[] {
     const shade = cleanShade(record.shade);
     const materialId = shortText(record.materialId, 80).trim();
     const materialName = shortText(record.materialName, 500).trim();
+    const nonStock = record.nonStock === true;
     const stock = record.stock === 'take' || record.stock === 'keep' ? record.stock : undefined;
     const description = text(record.description);
     // A row linked before the Product column shows the name it was linked by.
@@ -746,8 +821,9 @@ function cleanRows(value: unknown, columns: ProformaColumn[]): ProformaRow[] {
       unitPrice: shortText(record.unitPrice, LIMITS.number),
       percent: shortText(record.percent, LIMITS.number) || '100',
       extras: Object.fromEntries(customIds.map((id) => [id, text(extrasIn[id], 20_000)])),
+      ...(typeof record.pricedFrom === 'number' && record.pricedFrom > 0 && Number.isFinite(record.pricedFrom) ? { pricedFrom: record.pricedFrom } : {}),
       ...(shade ? { shade } : {}),
-      ...(materialId && materialName ? { materialId, materialName, ...(stock ? { stock } : {}) } : {}),
+      ...(materialId && materialName ? { materialId, materialName, ...(nonStock ? { nonStock } : {}), ...(stock ? { stock } : {}) } : {}),
     }];
   });
 }
@@ -774,7 +850,8 @@ export function isProformaDocument(value: unknown): value is ProformaDocument {
 export function readProformaDocument(value: unknown): ProformaDocument | null {
   if (!isProformaDocument(value)) return null;
   const record = value as ProformaDocument & Record<string, unknown>;
-  const columns = cleanColumns(record.columns);
+  const currency = cleanDocumentCurrency(record.currency);
+  const columns = cleanColumns(record.columns, documentCode({ currency }));
   const customer = record.customer && typeof record.customer === 'object' ? record.customer : ({} as ProformaCustomer);
   const date = typeof record.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(record.date) ? record.date : '';
   const document: ProformaDocument = {
@@ -842,6 +919,7 @@ export function readProformaDocument(value: unknown): ProformaDocument | null {
     ? [...new Set(record.hiddenFields.filter((key): key is ProformaHeaderField => typeof key === 'string' && fieldKeys.has(key)))]
     : [];
   if (hiddenFields.length) document.hiddenFields = hiddenFields;
+  if (currency) document.currency = currency;
   if (record.showNote === false) document.showNote = false;
   if (widths) document.widths = widths;
   if (record.amountWordsCustomized === true) document.amountWordsCustomized = true;
@@ -870,12 +948,17 @@ export function proformaAutosaveKey(fields: Record<string, string | boolean | nu
 
 // ---------------------------------------------------------------- job prefill and payments received
 
-/** A payment already recorded for the job, as the sheet needs it. */
+/** A payment already recorded for the job, as the sheet needs it. Its amount is in the default currency. */
 export type ProformaPayment = { key: string; date: string; amountFils: number };
 
 export function dayText(ymd: string) {
   const [year, month, day] = ymd.split('-');
   return year && month && day ? `${day}-${month}-${year}` : ymd;
+}
+
+/** A recorded payment in the sheet's currency. */
+export function paymentAmount(payment: ProformaPayment, document: Pick<ProformaDocument, 'currency'>) {
+  return priceInDocument(payment.amountFils / 100, document);
 }
 
 export function paymentRowLabel(payment: ProformaPayment) {
@@ -898,7 +981,7 @@ export function syncJobPayments(document: ProformaDocument, payments: ProformaPa
       changed = true;
       return [];
     }
-    const amount = (payment.amountFils / 100).toFixed(2);
+    const amount = paymentAmount(payment, document);
     if (row.amount === amount) return [row];
     changed = true;
     return [{ ...row, amount }];
@@ -906,7 +989,7 @@ export function syncJobPayments(document: ProformaDocument, payments: ProformaPa
   const present = new Set(kept.flatMap((row) => (row.source ? [row.source] : [])));
   const added = payments
     .filter((payment) => !present.has(payment.key) && !skipped.has(payment.key))
-    .map((payment) => ({ id: newId(), label: paymentRowLabel(payment), amount: (payment.amountFils / 100).toFixed(2), source: payment.key }));
+    .map((payment) => ({ id: newId(), label: paymentRowLabel(payment), amount: paymentAmount(payment, document), source: payment.key }));
   if (!changed && added.length === 0) return document;
   return { ...document, deductions: [...kept, ...added].slice(0, LIMITS.deductions) };
 }
@@ -923,7 +1006,7 @@ export function setPaymentShown(document: ProformaDocument, payment: ProformaPay
   };
   if (!next.skippedPayments?.length) delete next.skippedPayments;
   if (!shown || next.deductions.some((row) => row.source === payment.key)) return next;
-  const row = { id: newId(), label: paymentRowLabel(payment), amount: (payment.amountFils / 100).toFixed(2), source: payment.key };
+  const row = { id: newId(), label: paymentRowLabel(payment), amount: paymentAmount(payment, document), source: payment.key };
   return { ...next, deductions: [...next.deductions, row].slice(0, LIMITS.deductions) };
 }
 
@@ -961,19 +1044,18 @@ export function contactWithPhone(name: string, phone: string): string {
 }
 
 /** Quoted items as rows. A matched material fills Product and the unit; the quotation's own words and price stay. */
-function jobItemRows(items: ProformaJobPrefill['items']): ProformaRow[] {
-  return items.slice(0, LIMITS.rows).map((line) => ({
+function jobItemRows(items: ProformaJobPrefill['items'], sheet: Pick<ProformaDocument, 'currency'>): ProformaRow[] {
+  return items.slice(0, LIMITS.rows).map((line) => withPriceSource({
     ...emptyProformaRow(),
     description: [line.item, line.description].filter(Boolean).map(escapeHtml).join('<br>').replace(/\n/g, '<br>'),
     quantity: line.quantity > 0 ? String(line.quantity) : '',
-    unitPrice: line.unitPrice > 0 ? line.unitPrice.toFixed(2) : '',
-    ...(line.material ? { product: line.material.product, unit: line.material.unit, materialId: line.material.id, materialName: line.material.product } : {}),
-  }));
+    ...(line.material ? { product: line.material.product, unit: line.material.unit, materialId: line.material.id, materialName: line.material.product, ...(line.material.nonStock ? { nonStock: true } : {}) } : {}),
+  }, line.unitPrice > 0 ? priceInDocument(line.unitPrice, sheet) : '', line.unitPrice, sheet));
 }
 
 /** Puts the job's quoted items in the item table, in place of the rows there. */
 export function withJobItems(document: ProformaDocument, items: ProformaJobPrefill['items']): ProformaDocument {
-  return items.length ? { ...document, rows: jobItemRows(items) } : document;
+  return items.length ? { ...document, rows: jobItemRows(items, document) } : document;
 }
 
 /**
@@ -1036,7 +1118,7 @@ export function syncJobReferences(
 export function appendJobItems(document: ProformaDocument, items: ProformaJobPrefill['items']): ProformaDocument {
   if (!items.length) return document;
   const kept = document.rows.filter((row) => row.product?.trim() || plainText(row.description) || row.quantity.trim() || row.unitPrice.trim() || Object.values(row.extras).some((value) => plainText(value)));
-  return { ...document, rows: [...kept, ...jobItemRows(items)].slice(0, LIMITS.rows) };
+  return { ...document, rows: [...kept, ...jobItemRows(items, document)].slice(0, LIMITS.rows) };
 }
 
 // ---------------------------------------------------------------- older proformas
@@ -1074,7 +1156,7 @@ export function documentFromProforma(source: ProformaRecordSource): ProformaDocu
   });
   return {
     ...base,
-    columns: kinds.map(fixedColumn),
+    columns: kinds.map((kind) => fixedColumn(kind)),
     rows: source.lines.length
       ? source.lines.map((line) => ({
           ...emptyProformaRow(),

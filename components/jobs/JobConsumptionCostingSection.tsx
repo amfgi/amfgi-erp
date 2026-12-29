@@ -6,6 +6,7 @@ import { useSingleFlight } from '@/hooks/useSingleFlight';
 import { Button } from '@/components/ui/shadcn/button';
 import Spinner from '@/components/ui/Spinner';
 import toast from 'react-hot-toast';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { formatDate, formatDateTime } from '@/lib/utils/formatters';
 import { useCalculateJobCostEngineMutation, useGetJobsQuery } from '@/store/hooks';
 
@@ -64,8 +65,8 @@ const PRICING_MODE_BY_UI: Record<UICostingMethod, 'FIFO' | 'MOVING_AVERAGE' | 'C
   CURRENT_PRICE: 'CURRENT',
 };
 
-function formatAed(value: number) {
-  return `AED ${value.toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+function formatAed(value: number, currencyCode: string) {
+  return `${currencyCode} ${value.toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function formatQty(value: number) {
@@ -156,6 +157,7 @@ export default function JobConsumptionCostingSection({
   selectedJobIds,
   totalSelectableJobCount,
 }: JobConsumptionCostingSectionProps) {
+  const currencyCode = useCompanyCurrency();
   const { data: jobs = [] } = useGetJobsQuery();
   const [calculateCostEngine, costEngineState] = useCalculateJobCostEngineMutation();
 
@@ -557,13 +559,13 @@ export default function JobConsumptionCostingSection({
             {showBudgetColumns ? (
               <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-900/60">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-500">Budget (quoted)</p>
-                <p className="mt-1 text-2xl font-semibold tabular-nums text-slate-950 dark:text-white">{formatAed(totals.totalBudget)}</p>
+                <p className="mt-1 text-2xl font-semibold tabular-nums text-slate-950 dark:text-white">{formatAed(totals.totalBudget, currencyCode)}</p>
               </div>
             ) : null}
 
             <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-900/60">
               <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-500">Actual consumption</p>
-              <p className="mt-1 text-2xl font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">{formatAed(totals.totalActual)}</p>
+              <p className="mt-1 text-2xl font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">{formatAed(totals.totalActual, currencyCode)}</p>
               <p className="mt-1 text-[11px] text-slate-500">
                 {costingMethod === 'FIFO' && 'FIFO (first in first out)'}
                 {costingMethod === 'MOVING_AVERAGE' && 'Moving average'}
@@ -576,7 +578,7 @@ export default function JobConsumptionCostingSection({
                 <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-900/60">
                   <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-500">Variance</p>
                   <p className={`mt-1 text-2xl font-semibold tabular-nums ${varianceTone(totals.totalVariance)}`}>
-                    {totals.totalVariance >= 0 ? '+' : ''}{formatAed(totals.totalVariance)}
+                    {totals.totalVariance >= 0 ? '+' : ''}{formatAed(totals.totalVariance, currencyCode)}
                   </p>
                   <p className={`mt-1 text-[11px] tabular-nums ${varianceTone(totals.totalVariance)}`}>
                     {totals.totalVariancePct >= 0 ? '+' : ''}{totals.totalVariancePct.toFixed(1)}% vs budget
@@ -648,13 +650,13 @@ export default function JobConsumptionCostingSection({
                           </td>
                         ) : null}
                         {showBudgetColumns ? (
-                          <td className="num px-2 py-1.5 text-right tabular-nums text-slate-700 dark:text-slate-300">{formatAed(r.budgetCost)}</td>
+                          <td className="num px-2 py-1.5 text-right tabular-nums text-slate-700 dark:text-slate-300">{formatAed(r.budgetCost, currencyCode)}</td>
                         ) : null}
-                        <td className="num px-2 py-1.5 text-right font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">{formatAed(r.actualCost)}</td>
+                        <td className="num px-2 py-1.5 text-right font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">{formatAed(r.actualCost, currencyCode)}</td>
                         {showBudgetColumns ? (
                           <td className={`num px-2 py-1.5 text-right tabular-nums ${varianceTone(costVar)}`}>
                             <div className="flex flex-col items-end">
-                              <span>{costVar >= 0 ? '+' : ''}{formatAed(costVar)}</span>
+                              <span>{costVar >= 0 ? '+' : ''}{formatAed(costVar, currencyCode)}</span>
                               <span className="text-[11px]">{costVarPct >= 0 ? '+' : ''}{costVarPct.toFixed(1)}%</span>
                             </div>
                           </td>
@@ -667,12 +669,12 @@ export default function JobConsumptionCostingSection({
                   <tr className="total-row border-t border-emerald-200 bg-emerald-50 font-semibold text-slate-950 dark:border-emerald-900 dark:bg-emerald-950/35 dark:text-emerald-50">
                     <td className="px-2 py-1.5" colSpan={(showBudgetColumns ? 5 : 3) + shownDateKeys.length}>Totals</td>
                     {showBudgetColumns ? (
-                      <td className="num px-2 py-1.5 text-right tabular-nums">{formatAed(totals.totalBudget)}</td>
+                      <td className="num px-2 py-1.5 text-right tabular-nums">{formatAed(totals.totalBudget, currencyCode)}</td>
                     ) : null}
-                    <td className="num px-2 py-1.5 text-right tabular-nums text-emerald-700 dark:text-emerald-300">{formatAed(totals.totalActual)}</td>
+                    <td className="num px-2 py-1.5 text-right tabular-nums text-emerald-700 dark:text-emerald-300">{formatAed(totals.totalActual, currencyCode)}</td>
                     {showBudgetColumns ? (
                       <td className={`num px-2 py-1.5 text-right tabular-nums ${varianceTone(totals.totalVariance)}`}>
-                        {totals.totalVariance >= 0 ? '+' : ''}{formatAed(totals.totalVariance)}
+                        {totals.totalVariance >= 0 ? '+' : ''}{formatAed(totals.totalVariance, currencyCode)}
                       </td>
                     ) : null}
                   </tr>

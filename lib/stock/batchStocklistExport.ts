@@ -19,10 +19,11 @@ export type BatchStocklistExportInput = {
 
 /** One line of the file. A total line has no batch. */
 export type BatchStocklistLine =
-  | { kind: 'batch'; warehouse: string; item: string; batch: string; supplier: string; received: string | null; quantity: number; unit: string; price: number; value: number }
+  | { kind: 'batch'; warehouse: string; item: string; batch: string; supplier: string; received: string | null; quantity: number; unit: string; price: number; value: number; average: number | null }
   | { kind: 'total'; label: string; value: number };
 
 const QTY_COL = 5;
+const VALUE_COL = 8;
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 const quantityText = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 3 });
@@ -30,7 +31,7 @@ const priceText = (value: number) => value.toLocaleString('en-US', { minimumFrac
 const moneyText = (value: number) => value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 function headersOf(currencyCode: string) {
-  return ['Warehouse', 'Item', 'Batch', 'Supplier', 'Received', 'In stock', 'Unit', `Price (${currencyCode})`, `Value (${currencyCode})`];
+  return ['Warehouse', 'Item', 'Batch', 'Supplier', 'Received', 'In stock', 'Unit', `Price (${currencyCode})`, `Value (${currencyCode})`, `Avg. Value (${currencyCode})`];
 }
 
 function headingLines(input: BatchStocklistExportInput) {
@@ -45,7 +46,7 @@ export function batchStocklistLines(stock: BatchStocklist): BatchStocklistLine[]
   return [
     ...stock.warehouses.flatMap((warehouse): BatchStocklistLine[] => [
       ...warehouse.items.flatMap((item) =>
-        item.rows.map((row): BatchStocklistLine => ({
+        item.rows.map((row, index): BatchStocklistLine => ({
           kind: 'batch',
           warehouse: warehouse.name,
           item: item.materialName,
@@ -56,6 +57,8 @@ export function batchStocklistLines(stock: BatchStocklist): BatchStocklistLine[]
           unit: item.unit,
           price: row.unitCost,
           value: row.value,
+          // Once for each item, on its first batch, as on the page.
+          average: index === 0 ? item.averageCost : null,
         })),
       ),
       { kind: 'total', label: `${warehouse.name} total`, value: warehouse.value },
@@ -65,7 +68,7 @@ export function batchStocklistLines(stock: BatchStocklist): BatchStocklistLine[]
 }
 
 function textCells(line: BatchStocklistLine): string[] {
-  if (line.kind === 'total') return [line.label, '', '', '', '', '', '', '', moneyText(line.value)];
+  if (line.kind === 'total') return [line.label, '', '', '', '', '', '', '', moneyText(line.value), ''];
   return [
     line.warehouse,
     line.item,
@@ -76,6 +79,7 @@ function textCells(line: BatchStocklistLine): string[] {
     line.unit,
     priceText(line.price),
     moneyText(line.value),
+    line.average == null ? '' : priceText(line.average),
   ];
 }
 
@@ -161,6 +165,7 @@ export async function buildBatchStocklistPdf(input: BatchStocklistExportInput): 
   const textW = tableW - fixed.reduce((sum, width) => sum + width, 0);
   const shares = [0.2, 0.35, 0.22, 0.23];
   const widths = fixed.map((width, col) => width || textW * shares[col]);
+  const labelW = widths.slice(0, VALUE_COL).reduce((sum, width) => sum + width, 0);
   let y = margin;
 
   const drawBand = (cells: string[][], bold = false) => {
@@ -172,12 +177,12 @@ export async function buildBatchStocklistPdf(input: BatchStocklistExportInput): 
     }
     pdf.setDrawColor(170);
     pdf.setLineWidth(0.15);
-    // A total has two cells: its name over all columns but the last, and the amount.
-    const spans = cells.length === 2 ? [tableW - widths[widths.length - 1], widths[widths.length - 1]] : widths;
+    // A total has three cells: its name up to the value column, the amount, and an empty one.
+    const spans = cells.length === 3 ? [labelW, ...widths.slice(VALUE_COL)] : widths;
     let x = margin;
     cells.forEach((cell, col) => {
       pdf.rect(x, y, spans[col], height);
-      const right = cells.length === 2 ? col === 1 : isRight(col);
+      const right = cells.length === 3 ? col === 1 : isRight(col);
       cell.forEach((text, at) => {
         draw(text, right ? x + spans[col] - PAD : x + PAD, y + pad + LINE_H * (at + 0.76), FONT_SIZE, bold, right);
       });
@@ -212,7 +217,7 @@ export async function buildBatchStocklistPdf(input: BatchStocklistExportInput): 
     const total = lines[index].kind === 'total';
     const row = rows[index];
     const cells = total
-      ? [wrap(row[0], tableW - widths[widths.length - 1] - PAD * 2, FONT_SIZE, true), [row[row.length - 1]]]
+      ? [wrap(row[0], labelW - PAD * 2, FONT_SIZE, true), [row[VALUE_COL]], ['']]
       : row.map((value, col) => wrap(value, widths[col] - PAD * 2, FONT_SIZE, false));
     // Names have at most 100 letters, so a row always fits on a page.
     if (Math.max(...cells.map((cell) => cell.length)) > linesThatFit()) nextPage();
@@ -255,7 +260,7 @@ export function buildBatchStocklistExcel(input: BatchStocklistExportInput): Blob
   const lines = batchStocklistLines(input.stock);
   const rows = lines.map(textCells);
   const align = (c: number) => (isRight(c) ? 'right' : 'left');
-  const formats: Record<number, string> = { 4: 'dd-mm-yyyy', 5: '#,##0.###', 7: '#,##0.00##', 8: '#,##0.00' };
+  const formats: Record<number, string> = { 4: 'dd-mm-yyyy', 5: '#,##0.###', 7: '#,##0.00##', 8: '#,##0.00', 9: '#,##0.00##' };
   const widths = headers.map((header, c) => Math.min(
     EXCEL_MAX_WIDTH,
     rows.reduce((width, row, index) => (lines[index].kind === 'total' && c === 0 ? width : Math.max(width, row[c].length + 3)), header.length + 3),
@@ -284,23 +289,24 @@ export function buildBatchStocklistExcel(input: BatchStocklistExportInput): Blob
   lines.forEach((line, index) => {
     if (line.kind === 'total') {
       const style = { font: { ...FONT, bold: true }, fill: FILL, border: BORDER };
-      headers.forEach((_, c) => put(r, c, c === 0 ? line.label : c === lastCol ? line.value : '', {
+      headers.forEach((_, c) => put(r, c, c === 0 ? line.label : c === VALUE_COL ? line.value : '', {
         ...style,
         alignment: { horizontal: align(c), vertical: 'center' },
-        ...(c === lastCol ? { numFmt: formats[8] } : {}),
+        ...(c === VALUE_COL ? { numFmt: formats[VALUE_COL] } : {}),
       }));
-      merges.push({ s: { r, c: 0 }, e: { r, c: lastCol - 1 } });
+      merges.push({ s: { r, c: 0 }, e: { r, c: VALUE_COL - 1 } });
       heights[r] = { hpt: 18 };
     } else {
       const values: Array<string | number> = [
         line.warehouse, line.item, line.batch, line.supplier, line.received ? excelDate(line.received) : '',
-        line.quantity, line.unit, line.price, line.value,
+        line.quantity, line.unit, line.price, line.value, line.average ?? '',
       ];
       values.forEach((value, c) => put(r, c, value, {
         font: FONT,
         border: BORDER,
         alignment: { horizontal: align(c), vertical: 'top', wrapText: typeof value === 'string' },
-        ...(formats[c] ? { numFmt: formats[c] } : {}),
+        // Excel would show a whole number as "2." with the other format.
+        ...(formats[c] ? { numFmt: c === QTY_COL && Number.isInteger(value) ? '#,##0' : formats[c] } : {}),
       }));
       // Letters differ in width, so count a little less than the column holds.
       const tallest = Math.max(...rows[index].map((value, c) => wrapToWidth(value, widths[c] * 0.88, (text) => text.length).length));

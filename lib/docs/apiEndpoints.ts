@@ -102,7 +102,7 @@ export const API_DOC_SECTIONS: ApiDocSection[] = [
       { methods: 'GET, PUT, DELETE', path: '/api/customers/[id]', auth: 'session_cookie', summary: 'Customer CRUD.' },
       { methods: 'GET', path: '/api/customers/[id]/check-delete', auth: 'session_cookie', summary: 'Pre-check delete impact.' },
       { methods: 'GET', path: '/api/customers/[id]/summary', auth: 'session_cookie', summary: 'All-time receivable, job, invoice, and file counts.' },
-      { methods: 'GET', path: '/api/customers/[id]/jobs', auth: 'session_cookie', summary: 'Jobs and variations of one customer, with invoiced, received and due.' },
+      { methods: 'GET', path: '/api/customers/[id]/jobs', auth: 'session_cookie', summary: 'Jobs and variations of one customer, with value, material cost, invoiced, received and due.' },
       { methods: 'GET', path: '/api/customers/[id]/history', auth: 'session_cookie', summary: 'Paged invoices, proformas, quotations, or payments of one customer.' },
       { methods: 'GET, POST', path: '/api/customers/[id]/files', auth: 'session_cookie', summary: 'List or upload customer documents.' },
       { methods: 'GET, DELETE', path: '/api/customers/[id]/files/[fileId]', auth: 'session_cookie', summary: 'Download or delete one customer document.' },

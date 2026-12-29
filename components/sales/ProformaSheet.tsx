@@ -48,6 +48,8 @@ import {
   setFieldShown,
   moveSheetSection,
   pickedUnitPrice,
+  withPriceSource,
+  isFilledIn,
   sectionAnchor,
   sizeInfoBox,
   spaceInfoBox,
@@ -71,7 +73,9 @@ import {
   type ProformaRow,
   type ProformaSection,
 } from '@/lib/sales/proformaDocument';
+import { documentCode, documentDecimals, documentInBase, documentRate, isForeign, priceInDocument, rateText } from '@/lib/money/documentCurrency';
 import { productLabel, visibleMaterialName } from '@/lib/materials/materialNames';
+import { isNonStock } from '@/lib/materials/nonStock';
 import { padImageUrl, plainText } from '@/lib/sales/quotationDocument';
 import { priceAfterUnitChange, tradeUom } from '@/lib/materials/materialUnits';
 import type { MaterialSelectItem } from '@/lib/stock/pagedSelectSearch';
@@ -309,6 +313,9 @@ export function ProformaSheet({
   /** The custom section being dragged in the info table, shown lifted while it moves. */
   const [draggingBox, setDraggingBox] = useState<string | null>(null);
   const totals = proformaTotals(document, vatHundredths);
+  const code = documentCode(document);
+  const decimals = documentDecimals(document);
+  const amountText = (minor: number) => filsText(minor, decimals);
   const usePercent = hasColumn(document, 'percent');
   const vatLabel = vatHundredths == null ? 'VAT' : `${formatVatPercent(vatHundredths)}% VAT`;
   // Older proformas kept a separate Notes block; it shows only while it still has text.
@@ -441,9 +448,10 @@ export function ProformaSheet({
         // The unit the material is sold in, written the way the system's unit list writes it.
         const sellingUnit = tradeUom(item.material, 'selling')?.unitName ?? item.material.unit;
         const unit = sellingUnit ? matchUnit(sellingUnit, units ?? []) || sellingUnit : row.unit;
-        const unitPrice = pickedUnitPrice(row.unitPrice, filledPrice.current[rowId], item.material.salePrice);
+        const unitPrice = pickedUnitPrice(row.unitPrice, isFilledIn(row, current) ? row.unitPrice : filledPrice.current[rowId], item.material.salePrice, isNonStock(item.material.stockType), current);
         if (unitPrice !== row.unitPrice) filledPrice.current[rowId] = unitPrice;
-        return { ...withPickedMaterial(row, item.material, search), unit, unitPrice };
+        const picked = { ...withPickedMaterial(row, item.material, search), unit };
+        return unitPrice === row.unitPrice ? picked : withPriceSource(picked, unitPrice, item.material.salePrice, current);
       }),
     });
     setUnitDrafts((drafts) => {
@@ -486,7 +494,17 @@ export function ProformaSheet({
     const unit = matched ?? '';
     if (unit === row.unit) return;
     const material = row.materialId ? seenMaterials.current.get(row.materialId) : undefined;
-    setRow(row.id, material ? { unit, unitPrice: priceAfterUnitChange(material, row.unitPrice, unit) } : { unit }, 'unit');
+    if (!material || row.nonStock) {
+      setRow(row.id, { unit }, 'unit');
+      return;
+    }
+    // The material's prices are in the default currency, so a price filled in from them is changed there first.
+    const before = isFilledIn(row, document) ? String(row.pricedFrom) : isForeign(document.currency) && row.unitPrice.trim() ? null : row.unitPrice;
+    const after = before === null ? null : priceAfterUnitChange(material, before, unit);
+    const next = after === null || after === before
+      ? { ...row, unit }
+      : withPriceSource({ ...row, unit }, Number(after) > 0 ? priceInDocument(Number(after), document) : after, Number(after), document);
+    edit({ ...document, rows: document.rows.map((entry) => (entry.id === row.id ? next : entry)) }, `unit:${row.id}`);
   }
 
   function setInfoBox(boxId: string, patch: Partial<ProformaInfoBox>, key: string) {
@@ -812,7 +830,7 @@ export function ProformaSheet({
       return;
     }
     if (hasColumn(document, kind)) return;
-    const column = fixedColumn(kind);
+    const column = fixedColumn(kind, code);
     const columns = [...document.columns];
     if (kind === 'sl') columns.unshift(column);
     else if (kind === 'unit') columns.splice(Math.max(0, columns.findIndex((entry) => entry.kind === 'description') + 1), 0, column);
@@ -846,7 +864,7 @@ export function ProformaSheet({
   let serial = 0;
   const serials = new Map<string, number>();
   for (const row of document.rows) {
-    if (filled(row.description) || rowMoney(row, usePercent)) {
+    if (filled(row.description) || rowMoney(row, usePercent, decimals)) {
       serial += 1;
       serials.set(row.id, serial);
     }
@@ -918,17 +936,17 @@ export function ProformaSheet({
       );
     }
     if (column.kind === 'total') {
-      const money = rowMoney(row, usePercent);
-      return <span className="block text-right tabular-nums">{money ? filsText(money.totalFils) : ''}</span>;
+      const money = rowMoney(row, usePercent, decimals);
+      return <span className="block text-right tabular-nums">{money ? amountText(money.totalFils) : ''}</span>;
     }
     const key = column.kind as 'quantity' | 'unitPrice' | 'percent';
     if (readOnly) {
       const value = row[key];
-      const money = rowMoney(row, usePercent);
+      const money = rowMoney(row, usePercent, decimals);
       const shown = key === 'percent' && value && money
         ? `${value}%`
         : key === 'unitPrice' && money
-          ? filsText(money.unitPriceFils)
+          ? amountText(money.unitPriceFils)
           : value;
       return <span className={`block tabular-nums ${key === 'unitPrice' ? 'text-right' : 'text-center'}`}>{shown}</span>;
     }
@@ -1376,6 +1394,14 @@ export function ProformaSheet({
     // A proforma saved before the sheet existed has no words yet; show the automatic ones.
     const words = syncProformaWords(document, vatHundredths);
     const totalShare = widths.total ?? 15;
+    // An invoice in another currency also shows its VAT and total in the default one, with the rate.
+    const rate = documentRate(document);
+    const converted = invoiceNumber !== undefined && isForeign(document.currency) && rate != null && totals.subtotalFils > 0
+      ? documentInBase({ lineMinor: [totals.subtotalFils], vatMinor: totals.vatFils, decimals, rate })
+      : null;
+    const inBase = converted && isForeign(document.currency)
+      ? { code: document.currency.base, rate: rateText(document.currency), vatFils: converted.vatFils, totalFils: converted.subtotalFils + converted.vatFils }
+      : null;
     const row = (key: string, label: ReactNode, amount: ReactNode, strong = false, extra?: ReactNode, className = '') => (
       <tr key={key} className={`${strong ? 'font-bold' : ''} ${className}`}>
         <td className="border border-black px-2 py-0.5 text-center">{label}</td>
@@ -1390,9 +1416,9 @@ export function ProformaSheet({
             <col style={{ width: `${totalShare}%` }} />
           </colgroup>
           <tbody>
-            {row('subtotal', 'SUB TOTAL', filsText(totals.subtotalFils), true)}
-            {document.includeVat ? row('vat', vatLabel, filsText(totals.vatFils)) : null}
-            {document.deductions.length ? row('gross', 'SUB TOTAL', filsText(totals.grossFils), true) : null}
+            {row('subtotal', 'SUB TOTAL', amountText(totals.subtotalFils), true)}
+            {document.includeVat ? row('vat', vatLabel, amountText(totals.vatFils)) : null}
+            {document.deductions.length ? row('gross', 'SUB TOTAL', amountText(totals.grossFils), true) : null}
             {!readOnly && totals.deductionFils > totals.grossFils ? (
               <tr key="too-much" className="quotation-edit-only">
                 <td colSpan={2} className="border border-black px-2 py-0.5 text-center text-[9pt] font-semibold" style={{ color: '#dc2626' }}>
@@ -1401,7 +1427,7 @@ export function ProformaSheet({
               </tr>
             ) : null}
             {document.deductions.map((deduction) => {
-              const fils = deductionFils(deduction);
+              const fils = deductionFils(deduction, decimals);
               if (readOnly && fils <= 0) return null;
               return row(
                 deduction.id,
@@ -1413,7 +1439,7 @@ export function ProformaSheet({
                   )}
                   <RichText value={deduction.label} readOnly={readOnly} className="px-6 text-center" onChange={(label) => edit({ ...document, deductions: document.deductions.map((entry) => (entry.id === deduction.id ? { ...entry, label } : entry)) }, `deduction-label:${deduction.id}`)} />
                 </span>,
-                readOnly ? `(${filsText(fils)})` : (
+                readOnly ? `(${amountText(fils)})` : (
                   <span className="flex items-center justify-end">
                     (<input
                       value={deduction.amount}
@@ -1431,7 +1457,9 @@ export function ProformaSheet({
                 fils > 0 ? '' : 'sheet-if-filled',
               );
             })}
-            {row('grand', 'GRAND TOTAL', filsText(totals.grandFils), true, undefined, 'bg-[#d9e2f3]')}
+            {row('grand', 'GRAND TOTAL', amountText(totals.grandFils), true, undefined, 'bg-[#d9e2f3]')}
+            {inBase && document.includeVat ? row('base-vat', <>VAT IN {inBase.code} <span className="text-[8.5pt]">({inBase.rate})</span></>, filsText(inBase.vatFils)) : null}
+            {inBase ? row('base-total', <>TOTAL IN {inBase.code}{document.includeVat ? ' INCLUDING VAT' : <> <span className="text-[8.5pt]">({inBase.rate})</span></>}</>, filsText(inBase.totalFils)) : null}
             {readOnly && !filled(words.amountWords) ? null : (
               <tr className={ifFilled(filled(words.amountWords))}>
                 <td colSpan={2} className="border border-black px-2 py-0.5 text-left">
@@ -1444,7 +1472,7 @@ export function ProformaSheet({
                       onChange={(amountWords) => edit({ ...document, amountWords, amountWordsCustomized: true }, 'words')}
                     />
                     {!readOnly && document.amountWordsCustomized ? (
-                      <button type="button" className="quotation-edit-only shrink-0 rounded border border-slate-400 px-1 text-[10px]" onClick={() => act({ ...document, amountWordsCustomized: false, amountWords: filsInWords(totals.grandFils) })}>Auto</button>
+                      <button type="button" className="quotation-edit-only shrink-0 rounded border border-slate-400 px-1 text-[10px]" onClick={() => act({ ...document, amountWordsCustomized: false, amountWords: filsInWords(totals.grandFils, code) })}>Auto</button>
                     ) : null}
                   </div>
                 </td>
@@ -1462,7 +1490,7 @@ export function ProformaSheet({
             <span className="shrink-0 font-semibold">Note:</span>
             <RichText value={words.note} readOnly={readOnly} className="min-w-0 flex-1" onChange={(note) => edit({ ...document, note, noteCustomized: true }, 'note')} />
             {!readOnly && document.noteCustomized ? (
-              <button type="button" className="quotation-edit-only shrink-0 rounded border border-slate-400 px-1 text-[10px]" onClick={() => act({ ...document, noteCustomized: false, note: defaultNote(totals.grandFils) })}>Auto</button>
+              <button type="button" className="quotation-edit-only shrink-0 rounded border border-slate-400 px-1 text-[10px]" onClick={() => act({ ...document, noteCustomized: false, note: defaultNote(totals.grandFils, code) })}>Auto</button>
             ) : null}
           </div>
         )}
@@ -1639,7 +1667,7 @@ export function ProformaSheet({
                     {jobPayments.map((payment) => (
                       <SideToggle
                         key={payment.key}
-                        label={`${filsText(payment.amountFils)} on ${dayText(payment.date)}, ${payment.reference}`}
+                        label={`${isForeign(document.currency) ? `${document.currency.base} ` : ''}${filsText(payment.amountFils)} on ${dayText(payment.date)}, ${payment.reference}`}
                         checked={document.deductions.some((row) => row.source === payment.key)}
                         onChange={(shown) => act(setPaymentShown(document, payment, shown))}
                       />

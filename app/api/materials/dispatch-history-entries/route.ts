@@ -1,5 +1,6 @@
 import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
+import { isNonStock } from '@/lib/materials/nonStock';
 import { serializeJobWithContacts } from '@/lib/jobs/jobContacts';
 import { parseListLimit, parseListOffset } from '@/lib/pagination/serverList';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
@@ -114,7 +115,7 @@ export async function GET(req: Request) {
         select: { id: true, name: true },
       },
       material: {
-        select: { id: true, name: true, unit: true, unitCost: true },
+        select: { id: true, name: true, unit: true, unitCost: true, stockType: true },
       },
       job: {
         select: {
@@ -342,7 +343,7 @@ export async function GET(req: Request) {
           receivedQty: true,
           sourceWarehouseId: true,
           issueTransferOutId: true,
-          material: { select: { id: true, name: true, unit: true, unitCost: true } },
+          material: { select: { id: true, name: true, unit: true, unitCost: true, stockType: true } },
           sourceWarehouse: { select: { id: true, name: true } },
         },
       },
@@ -370,7 +371,7 @@ export async function GET(req: Request) {
             performedByUserId: true,
             performedByName: true,
             performedBy: true,
-            material: { select: { unitCost: true } },
+            material: { select: { unitCost: true, stockType: true } },
           },
         })
       : [];
@@ -413,7 +414,7 @@ export async function GET(req: Request) {
             const unitCost =
               (line.issueTransferOutId
                 ? subcontractFifoUnitCostByTransferId.get(line.issueTransferOutId)
-                : undefined) ?? decimalToNumberOrZero(line.material.unitCost);
+                : undefined) ?? (isNonStock(line.material.stockType) ? 0 : decimalToNumberOrZero(line.material.unitCost));
             return {
               materialId: line.materialId,
               materialName: line.material.name,

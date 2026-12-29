@@ -36,6 +36,7 @@ describe('chart for a new company', () => {
       ledgerStatementGroup: table([]),
       ledgerAccountType: table(types),
       ledgerAccount: table(accounts),
+      material: table([]),
       $queryRaw: async () => [],
     } as unknown as Parameters<typeof ensureAccountingDefaults>[0];
 

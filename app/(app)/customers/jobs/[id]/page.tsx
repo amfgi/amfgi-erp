@@ -8,6 +8,7 @@ import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import JobSerialModal from '@/components/jobs/JobSerialModal';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { canChangeJobSerial } from '@/lib/jobs/jobSerial';
 import { StatusBadge } from '@/components/ui/Badge';
 import Spinner from '@/components/ui/Spinner';
@@ -69,10 +70,10 @@ function formatDate(value?: string | Date | null) {
   return formatCalendarDate(value) || '-';
 }
 
-function formatMoney(value?: number | string | null) {
+function formatMoney(value: number | string | null | undefined, currencyCode: string) {
   const parsed = Number(value ?? 0);
   if (!Number.isFinite(parsed) || parsed === 0) return '-';
-  return `AED ${parsed.toLocaleString('en-AE', {
+  return `${currencyCode} ${parsed.toLocaleString('en-AE', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
@@ -100,6 +101,7 @@ function InfoCard({ label, value, note }: { label: string; value: ReactNode; not
 }
 
 export default function CustomerJobLedgerPage({ params }: { params: Promise<{ id: string }> }) {
+  const currencyCode = useCompanyCurrency();
   const { id } = use(params);
   const router = useRouter();
   const { data: session } = useSession();
@@ -276,7 +278,7 @@ export default function CustomerJobLedgerPage({ params }: { params: Promise<{ id
         </div>
         <div className="rounded-lg border border-border bg-card px-4 py-3 shadow-sm">
           <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Commercial value</p>
-          <p className="mt-1 text-lg font-semibold text-foreground">{formatMoney((job as { jobWorkValue?: number | string | null }).jobWorkValue)}</p>
+          <p className="mt-1 text-lg font-semibold text-foreground">{formatMoney((job as { jobWorkValue?: number | string | null }).jobWorkValue, currencyCode)}</p>
           <p className="mt-1 text-xs text-muted-foreground">LPO {String((job as { lpoNumber?: string | null }).lpoNumber ?? '-')}</p>
         </div>
       </div>
@@ -413,7 +415,7 @@ export default function CustomerJobLedgerPage({ params }: { params: Promise<{ id
           <InfoCard label="Project" value={(job as { projectName?: string | null }).projectName || '-'} note={(job as { projectDetails?: string | null }).projectDetails || 'No project details'} />
           <InfoCard label="Timeline" value={`${formatDate(job.startDate)} - ${formatDate(job.endDate)}`} note={`Status: ${job.status.replace('_', ' ')}`} />
           <InfoCard label="Quotation" value={(job as { quotationNumber?: string | null }).quotationNumber || '-'} note={`Date ${formatDate((job as { quotationDate?: string | Date | null }).quotationDate)}`} />
-          <InfoCard label="LPO" value={(job as { lpoNumber?: string | null }).lpoNumber || '-'} note={`Value ${formatMoney((job as { lpoValue?: number | string | null }).lpoValue)} · ${formatDate((job as { lpoDate?: string | Date | null }).lpoDate)}`} />
+          <InfoCard label="LPO" value={(job as { lpoNumber?: string | null }).lpoNumber || '-'} note={`Value ${formatMoney((job as { lpoValue?: number | string | null }).lpoValue, currencyCode)} · ${formatDate((job as { lpoDate?: string | Date | null }).lpoDate)}`} />
 
           <section className="rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
             <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Location</p>

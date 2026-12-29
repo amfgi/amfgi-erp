@@ -29,6 +29,7 @@ import {
   type PayPreviewSalaryComponentFieldKey,
   type PayPreviewSummaryColumnKey,
 } from '@/lib/hr/payroll/payPreviewExportConfig';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 
 type Props = {
   isOpen: boolean;
@@ -62,6 +63,7 @@ function FieldCheckboxGroup<T extends string>({
   onChange: (next: T[]) => void;
   disabled?: boolean;
 }) {
+  const currencyCode = useCompanyCurrency();
   const keys = options.map((option) => option.key);
   const allChecked = keys.length > 0 && keys.every((key) => selected.includes(key));
   const someChecked = keys.some((key) => selected.includes(key));
@@ -97,7 +99,7 @@ function FieldCheckboxGroup<T extends string>({
               onChange={() => onChange(toggleValue(selected, option.key))}
               disabled={disabled}
             />
-            {option.label}
+            {option.label.replace('(AED)', `(${currencyCode})`)}
           </label>
         ))}
       </div>

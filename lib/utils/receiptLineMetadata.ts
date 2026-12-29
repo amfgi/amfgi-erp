@@ -6,6 +6,8 @@ export interface ReceiptLineDisplayMetadata {
   quantityUomId: string | null;
   displayQuantity: number | null;
   displayUnitCost: number | null;
+  /** Unit cost as typed, when the bill is in another currency. displayUnitCost is the default currency one. */
+  currencyUnitCost: number | null;
   billQuantity: number | null;
   inventoryValue: number | null;
   revalue: number | null;
@@ -19,6 +21,7 @@ export interface StockBatchReceiptLineMetaInput {
   quantityUomId?: string | null;
   displayQuantity: number;
   displayUnitCost?: number | null;
+  currencyUnitCost?: number | null;
   billQuantity?: number | null;
   inventoryValue?: number | null;
   revalue?: number | null;
@@ -32,6 +35,7 @@ const EMPTY_METADATA: ReceiptLineDisplayMetadata = {
   quantityUomId: null,
   displayQuantity: null,
   displayUnitCost: null,
+  currencyUnitCost: null,
   billQuantity: null,
   inventoryValue: null,
   revalue: null,
@@ -71,6 +75,7 @@ export function parseReceiptLineMetadata(meta: unknown): ReceiptLineDisplayMetad
     quantityUomId,
     displayQuantity,
     displayUnitCost,
+    currencyUnitCost: numberOrNull(row.currencyUnitCost),
     billQuantity: numberOrNull(row.billQuantity),
     inventoryValue: numberOrNull(row.inventoryValue),
     revalue: numberOrNull(row.revalue),
@@ -98,6 +103,7 @@ export function buildStockBatchReceiptLineMeta(
   const optionalNumber = (key: string, value: number | null | undefined) => {
     if (value != null && Number.isFinite(value)) receiptLine[key] = value;
   };
+  optionalNumber('currencyUnitCost', input.currencyUnitCost);
   optionalNumber('billQuantity', input.billQuantity);
   optionalNumber('inventoryValue', input.inventoryValue);
   optionalNumber('revalue', input.revalue);

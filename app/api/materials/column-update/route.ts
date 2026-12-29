@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { saveMaterialAccounts } from '@/lib/accounting/materialLedgers';
 import { prisma } from '@/lib/db/prisma';
 import {
   MATERIAL_COLUMN_UPDATE_APPLY_CHUNK,
@@ -401,6 +402,17 @@ export async function POST(req: Request) {
                   .join('; ')
               : 'Already up to date';
           return { status: 'skipped' as const, reason, appliedFields: [] as string[] };
+        }
+
+        const typeChange = writable.find((change) => change.field === 'stockType');
+        if (typeChange && typeChange.field === 'stockType') {
+          await saveMaterialAccounts(tx, {
+            companyId,
+            materialId: existing.id,
+            userId: session.user.id ?? null,
+            previousStockType: existing.stockType,
+            stockType: typeChange.to,
+          });
         }
 
         await tx.material.update({

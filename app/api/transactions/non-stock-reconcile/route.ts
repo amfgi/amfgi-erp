@@ -9,6 +9,8 @@ import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { resolveQuantityToBase } from '@/lib/utils/materialUomDb';
 import { applyMaterialWarehouseDelta, resolveEffectiveWarehouse } from '@/lib/warehouses/stockWarehouses';
 import { z } from 'zod';
+import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
+import { movementCost, movementLinks } from '@/lib/materials/nonStock';
 
 const ReconcileLineSchema = z.object({
   materialId: z.string().min(1),
@@ -259,6 +261,7 @@ export async function POST(req: Request) {
 
   try {
     const actorFields = buildTransactionActorFields(session.user);
+    await ensureAccountingDefaults(prisma, companyId);
     const result = await prisma.$transaction(async (tx) => {
       const jobs = await tx.job.findMany({
         where: {
@@ -494,7 +497,7 @@ export async function POST(req: Request) {
           const { allocations, remaining } = consumeFromPools(batchPools, jobQuantity);
           const allocatedCost = allocations.reduce((sum, entry) => sum + entry.costAmount, 0);
           const shortfallCost = remaining > 0 ? remaining * fallbackUnitCost : 0;
-          const totalCost = allocatedCost + shortfallCost;
+          const totalCost = movementCost(material.stockType, allocatedCost + shortfallCost);
           const averageCost = jobQuantity > 0 ? totalCost / jobQuantity : 0;
 
           const transaction = await tx.transaction.create({
@@ -518,7 +521,7 @@ export async function POST(req: Request) {
           createdIds.push(transaction.id);
           await expense.postStockOut(transaction.id, line.materialId, totalCost, 'Non-stock reconcile');
 
-          for (const allocation of allocations) {
+          for (const allocation of movementLinks(material.stockType, allocations)) {
             await tx.transactionBatch.create({
               data: {
                 transactionId: transaction.id,

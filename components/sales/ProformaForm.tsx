@@ -8,6 +8,7 @@ import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
 
 import PaymentDocuments from '@/components/accounting/PaymentDocuments';
+import DocumentCurrencyButton from '@/components/money/DocumentCurrencyButton';
 import InvoiceDocumentModal from '@/components/sales/InvoiceDocumentModal';
 import { rowsTakingStock } from '@/components/sales/InvoiceStockPanel';
 import { ProformaSheet } from '@/components/sales/ProformaSheet';
@@ -17,6 +18,9 @@ import Spinner from '@/components/ui/Spinner';
 import { Button } from '@/components/ui/shadcn/button';
 import { useVatRate } from '@/lib/accounting/useVatRate';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
+import { defaultDocumentCurrency, type DocumentCurrency } from '@/lib/money/documentCurrency';
+import { FALLBACK_CURRENCY } from '@/lib/money/currencies';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { salesAccess } from '@/lib/sales/access';
 import { downloadQuotationPdf } from '@/lib/sales/downloadQuotationPdf';
 import { DEFAULT_TRN } from '@/lib/sales/quotationDocument';
@@ -31,9 +35,11 @@ import {
   proformaAutosaveKey,
   proformaFileName,
   proformaSheetOf,
+  proformaTotals,
   syncJobPayments,
   syncJobReferences,
   syncProformaWords,
+  withCurrency,
   withProformaTitle,
   type ProformaDocument,
 } from '@/lib/sales/proformaDocument';
@@ -81,6 +87,7 @@ export default function ProformaForm({ mode = 'proforma' }: { mode?: 'proforma' 
   const { data: session } = useSession();
   const access = salesAccess({ isSuperAdmin: session?.user?.isSuperAdmin, permissions: session?.user?.permissions });
   const { hundredths } = useVatRate();
+  const companyCurrency = useCompanyCurrency();
   const [id, setId] = useState(searchParams.get('id') ?? '');
   const [invoice, setInvoice] = useState<SalesInvoiceView | null>(null);
   const [document, setDocument] = useState<ProformaDocument | null>(null);
@@ -212,6 +219,13 @@ export default function ProformaForm({ mode = 'proforma' }: { mode?: 'proforma' 
   }, [customerId]);
 
   /** A new customer fills the customer box; the user can still change any of it on the sheet. */
+  // A new sheet is in the company's default currency until the user picks another.
+  const blankCurrency = !id && document !== null && !document.currency && companyCurrency !== FALLBACK_CURRENCY;
+  useEffect(() => {
+    if (!blankCurrency) return;
+    setDocument((current) => (current && !current.currency ? withCurrency(current, defaultDocumentCurrency(companyCurrency)) : current));
+  }, [blankCurrency, companyCurrency]);
+
   async function chooseCustomer(nextId: string, onNewSheet = false) {
     setCustomerId(nextId);
     setJobIds([]);
@@ -460,6 +474,14 @@ export default function ProformaForm({ mode = 'proforma' }: { mode?: 'proforma' 
   }, [customerId, customers, invoice]);
   const jobItems = (source?.jobs ?? []).map((job) => ({ id: job.id, label: job.lpoNumber ? `${job.jobNumber} · LPO ${job.lpoNumber}` : job.jobNumber }));
   const chosenJobSources = jobIds.flatMap((jobId) => (jobSources[jobId] ? [jobSources[jobId]] : []));
+  const jobPayments = [...new Map(chosenJobSources.flatMap((entry) => entry.payments).map((payment) => [payment.key, payment])).values()];
+
+  function changeCurrency(currency: DocumentCurrency | undefined) {
+    setDocument((current) => {
+      if (!current) return current;
+      return syncProformaWords(syncJobPayments(withCurrency(current, currency), jobPayments), hundredths);
+    });
+  }
   function jobLabel(jobId: string) {
     return jobSources[jobId]?.job.jobNumber
       ?? invoice?.jobs.find((job) => job.id === jobId)?.jobNumber
@@ -580,7 +602,7 @@ export default function ProformaForm({ mode = 'proforma' }: { mode?: 'proforma' 
         </div>
       </div>
 
-      <div className="grid gap-4 rounded-lg border border-border bg-background p-3 md:grid-cols-2">
+      <div className="grid gap-4 rounded-lg border border-border bg-background p-3 md:grid-cols-[2fr_2fr_minmax(14rem,1fr)]">
         <div>
           <span className={LABEL}>Customer</span>
           {editable ? (
@@ -629,6 +651,16 @@ export default function ProformaForm({ mode = 'proforma' }: { mode?: 'proforma' 
             {jobIds.length === 0 ? <span className="text-sm text-muted-foreground">No job</span> : null}
           </div>
         </div>
+        <div>
+          <span className={LABEL}>Currency</span>
+          <DocumentCurrencyButton
+            value={document.currency}
+            base={companyCurrency}
+            disabled={!editable}
+            totalMinor={(currency) => proformaTotals(withCurrency(document, currency), hundredths).grossFils}
+            onApply={changeCurrency}
+          />
+        </div>
       </div>
 
       <div ref={sheetBox} className="min-w-0">
@@ -642,7 +674,7 @@ export default function ProformaForm({ mode = 'proforma' }: { mode?: 'proforma' 
         letterheadUrl={source?.letterheadUrl}
         vatHundredths={hundredths}
         companyName={source?.companyName || session?.user?.activeCompanyName || ''}
-        jobPayments={[...new Map(chosenJobSources.flatMap((entry) => entry.payments).map((payment) => [payment.key, payment])).values()]}
+        jobPayments={jobPayments}
         jobItems={chosenJobSources.flatMap((entry) => entry.items)}
         searchMaterials={searchMaterials}
         resolveMaterialById={resolveMaterialById}

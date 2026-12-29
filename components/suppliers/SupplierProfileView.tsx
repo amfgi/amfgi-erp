@@ -16,10 +16,11 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/shadcn/aler
 import { Button } from '@/components/ui/shadcn/button';
 import { Skeleton } from '@/components/ui/shadcn/skeleton';
 import { ListTable } from '@/components/ui/ListTable';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { canManageAccounting } from '@/lib/accounting/access';
 import type { MemoPart } from '@/lib/accounting/ledgerMemo';
 import { formatMoney } from '@/lib/accounting/rules';
-import { balanceText, ledgerColumnTotals } from '@/lib/accounting/ledgerColumns';
+import { ledgerColumnTotals } from '@/lib/accounting/ledgerColumns';
 import { canDeleteSuppliers, canEditSuppliers } from '@/lib/auth/supplierAccess';
 import { isSupplierFolder, type SupplierFolderKey } from '@/lib/suppliers/supplierFolders';
 import { localTodayYmd, parseHistoryFilter, type SupplierHistoryFilter } from '@/lib/suppliers/supplierHistoryRules';
@@ -179,6 +180,7 @@ function AccountLedgerCard({
 }) {
   const shared = ledgerSharedNames(link);
   const chartHref = link?.accountId ? `/accounting/chart?id=${encodeURIComponent(link.accountId)}` : null;
+  const ledgerFils = ledgerColumnTotals(report?.rows ?? []).netFils;
   const differs = report != null && openPayable != null && Math.round(openPayable * 100) !== report.totalFils;
   const recent = report ? report.rows.slice(-LEDGER_RECENT_ROWS).reverse() : [];
 
@@ -216,8 +218,11 @@ function AccountLedgerCard({
                 {reportState === 'loading' && !report ? (
                   <Skeleton className="mt-1 ml-auto h-6 w-24" />
                 ) : (
-                  <p className="mt-0.5 text-lg font-semibold tabular-nums">{report ? <BalanceAmount fils={ledgerColumnTotals(report.rows).netFils} /> : '—'}</p>
+                  <p className="mt-0.5 text-lg font-semibold tabular-nums">{report ? <BalanceAmount fils={ledgerFils} /> : '—'}</p>
                 )}
+                {report && ledgerFils !== 0 ? (
+                  <p className="text-xs text-muted-foreground">{ledgerFils < 0 ? 'Minus (-) means still to be paid' : 'Paid ahead'}</p>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -367,6 +372,7 @@ function Section({ title, action, children }: { title: string; action?: ReactNod
 }
 
 export default function SupplierProfileView({ supplierId }: { supplierId: string }) {
+  const currencyCode = useCompanyCurrency();
   const router = useRouter();
   const searchParams = useSearchParams();
   const { data: session } = useSession();
@@ -479,7 +485,7 @@ export default function SupplierProfileView({ supplierId }: { supplierId: string
   const contacts = contactsForDisplay(supplier);
   const figure = (value: number | undefined, money = false) => {
     if (summaryFailed || value == null) return '—';
-    return money ? formatCurrency(value) : String(value);
+    return money ? formatCurrency(value, currencyCode) : String(value);
   };
   const licenseDays = daysUntil(supplier.tradeLicenseExpiry);
   const trnDays = daysUntil(supplier.trnExpiry);
@@ -494,12 +500,12 @@ export default function SupplierProfileView({ supplierId }: { supplierId: string
   const otherEntries = summaryFailed ? 0 : summary?.otherEntries ?? 0;
   const payableHint = otherEntries === 0
     ? 'Unpaid bills'
-    : `Unpaid bills ${formatCurrency(summary?.unpaidBills ?? 0)}, manual entries ${balanceText(Math.round(-otherEntries * 100), (fils) => formatCurrency(fils / 100))}`;
+    : `Unpaid bills ${formatCurrency(summary?.unpaidBills ?? 0, currencyCode)}, manual entries ${formatCurrency(otherEntries, currencyCode)}`;
   const paidAhead = !summaryFailed && (summary?.openPayable ?? 0) < 0;
   const payableFilter: HistoryFilter = otherEntries === 0 ? '' : 'payment';
   const hasOpenPayable = !summaryFailed && (summary?.openPayable ?? 0) > 0;
   const stats: Array<{ label: string; value: string; hint: string; href: string; tab: TabId; type?: HistoryFilter; highlight?: boolean }> = [
-    { label: 'Open payable', value: paidAhead ? `${formatCurrency(Math.abs(summary?.openPayable ?? 0))} Debit` : figure(summary?.openPayable, true), hint: paidAhead ? `Paid ahead. ${payableHint}` : payableHint, href: profileHref(supplierId, 'history', folder, payableFilter), tab: 'history', type: payableFilter, highlight: hasOpenPayable },
+    { label: paidAhead ? 'Paid ahead' : 'Open payable', value: paidAhead ? formatCurrency(Math.abs(summary?.openPayable ?? 0), currencyCode) : figure(summary?.openPayable, true), hint: payableHint, href: profileHref(supplierId, 'history', folder, payableFilter), tab: 'history', type: payableFilter, highlight: hasOpenPayable },
     { label: 'Purchase orders', value: figure(summary?.lpoCount), hint: 'All time', href: profileHref(supplierId, 'history', folder, 'purchase'), tab: 'history', type: 'purchase' },
     { label: 'Receipts', value: figure(summary?.receiptCount), hint: 'Goods received', href: profileHref(supplierId, 'history', folder, 'purchase'), tab: 'history', type: 'purchase' },
     { label: 'Files', value: figure(summary?.fileCount), hint: 'On Drive', href: profileHref(supplierId, 'documents', folder, ''), tab: 'documents' },

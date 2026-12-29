@@ -148,6 +148,7 @@ export async function recomputeReceiptSettlement(tx: Tx, companyId: string, rece
       quantityUomId: line.quantityUomId,
       displayQuantity: received,
       displayUnitCost: unitCost,
+      currencyUnitCost: line.currencyUnitCost,
       billQuantity: bill,
       inventoryValue: settlement.stockValue,
       revalue: settlement.revalue,

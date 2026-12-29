@@ -12,7 +12,8 @@ import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
 import { Select } from '@/components/ui/shadcn/select';
 import { Skeleton } from '@/components/ui/shadcn/skeleton';
-import { sumJobMoney, type JobInvoiceShare, type JobMoney, type JobTotalSource } from '@/lib/customers/customerJobMoney';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
+import { sumJobMoney, type JobCost, type JobInvoiceShare, type JobMoney, type JobTotalSource } from '@/lib/customers/customerJobMoney';
 import { cn } from '@/lib/utils';
 import { formatCurrency } from '@/lib/utils/formatters';
 import { readApiJson } from '@/lib/utils/readApiResponse';
@@ -38,8 +39,15 @@ export type CustomerJob = {
   salesPerson: string | null;
   progressPercent: number;
   isProvisional: boolean;
+  /** The job's own value. */
+  valueFils: number | null;
+  valueSource: JobTotalSource | null;
+  /** On a variation: its value is extra work on top of the parent job. */
+  addsToParent: boolean;
+  /** The value with the variations. */
   totalFils: number | null;
-  totalSource: JobTotalSource | null;
+  /** The job's own material cost. Null when this user may not see it. */
+  cost: JobCost | null;
 };
 
 type JobInvoice = {
@@ -51,6 +59,7 @@ type JobInvoice = {
   lastReceivedOn: string | null;
   href: string | null;
   jobNumbers: string[];
+  variationNumbers: string[];
   shares: JobInvoiceShare[];
 };
 
@@ -81,7 +90,7 @@ function matches(job: CustomerJob, money: JobMoney | null, query: string, status
     .some((value) => (value ?? '').toLowerCase().includes(query));
 }
 
-/** Main jobs in their order, each followed by its variations. */
+/** Parent jobs in their order, each followed by its variations. */
 function inFamilies(jobs: CustomerJob[]): Array<{ job: CustomerJob; nested: boolean }> {
   const mainIds = new Set(jobs.filter((job) => !job.parentJobId).map((job) => job.id));
   return jobs
@@ -116,6 +125,7 @@ export default function CustomerJobs({
   onJobChange: (jobId: string) => void;
   onChanged: () => void;
 }) {
+  const currencyCode = useCompanyCurrency();
   const router = useRouter();
   const { data: session } = useSession();
   const { openMenu } = useGlobalContextMenu();
@@ -175,8 +185,11 @@ export default function CustomerJobs({
 
   const jobs = useMemo(() => data?.jobs ?? [], [data]);
   const rows = useMemo(() => inFamilies(jobs), [jobs]);
+  const variationIds = useMemo(() => new Set(rows.filter((row) => row.nested).map((row) => row.job.id)), [rows]);
+  /** The bill is on the parent job, so a variation has no received or due of its own. */
+  const moneyOf = (id: string) => (variationIds.has(id) ? null : byJob.get(id)?.money ?? null);
   const needle = query.trim().toLowerCase();
-  const shown = rows.filter(({ job }) => matches(job, byJob.get(job.id)?.money ?? null, needle, status));
+  const shown = rows.filter(({ job }) => matches(job, moneyOf(job.id), needle, status));
   const picked = jobs.find((job) => job.id === jobId) ?? null;
   // On a wide screen the first job is open until one is picked. On a phone the list comes first.
   const selected = picked ?? shown[0]?.job ?? null;
@@ -214,10 +227,12 @@ export default function CustomerJobs({
     );
   };
 
-  const moneyLine = (money: JobMoney | null) => {
+  const moneyLine = (job: CustomerJob, nested: boolean) => {
+    if (nested) return job.cost ? <span className="text-muted-foreground">Cost {formatCurrency(job.cost.costFils / 100, currencyCode)}</span> : null;
+    const money = moneyOf(job.id);
     if (!money) return null;
     if (money.dueFils > 0) {
-      return <span className="font-medium text-amber-800 dark:text-amber-200">Due {formatCurrency(money.dueFils / 100)}</span>;
+      return <span className="font-medium text-amber-800 dark:text-amber-200">Due {formatCurrency(money.dueFils / 100, currencyCode)}</span>;
     }
     if (money.invoicedFils > 0) return <span className="text-emerald-700 dark:text-emerald-400">No due</span>;
     return <span className="text-muted-foreground">Not invoiced</span>;
@@ -234,7 +249,7 @@ export default function CustomerJobs({
                 <p className="text-xs text-muted-foreground">
                   {mainCount} job{mainCount === 1 ? '' : 's'}
                   {variationCount > 0 ? `, ${variationCount} variation${variationCount === 1 ? '' : 's'}` : ''}
-                  {data.invoices ? <span className="block">Due {formatCurrency(dueFils / 100)}</span> : null}
+                  {data.invoices ? <span className="block">Due {formatCurrency(dueFils / 100, currencyCode)}</span> : null}
                 </p>
               ) : null}
             </div>
@@ -288,7 +303,7 @@ export default function CustomerJobs({
                       </span>
                       <span className="mt-0.5 flex items-baseline justify-between gap-2 text-xs">
                         <span className="min-w-0 truncate text-muted-foreground" title={detail || undefined}>{detail || 'No project name'}</span>
-                        <span className="shrink-0 tabular-nums">{moneyLine(byJob.get(job.id)?.money ?? null)}</span>
+                        <span className="shrink-0 tabular-nums">{moneyLine(job, nested)}</span>
                       </span>
                     </button>
                   </li>
@@ -299,7 +314,7 @@ export default function CustomerJobs({
         </div>
         {data && data.unlinkedDueFils > 0 ? (
           <p className="border-t border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-            {formatCurrency(data.unlinkedDueFils / 100)} more is due on invoices without a job.
+            {formatCurrency(data.unlinkedDueFils / 100, currencyCode)} more is due on invoices without a job.
           </p>
         ) : null}
       </div>
@@ -309,13 +324,12 @@ export default function CustomerJobs({
           <CustomerJobDetail
             key={selected.id}
             job={selected}
-            jobMoney={byJob.get(selected.id)?.money ?? null}
+            jobMoney={moneyOf(selected.id)}
             parent={jobs.find((job) => job.id === selected.parentJobId) ?? null}
-            variations={rows
-              .filter(({ job }) => job.parentJobId === selected.id)
-              .map(({ job }) => ({ job, money: byJob.get(job.id)?.money ?? null }))}
+            variations={rows.filter(({ job }) => job.parentJobId === selected.id).map(({ job }) => job)}
             invoices={byJob.get(selected.id)?.invoices ?? []}
             canViewTotals={data?.canViewTotals ?? false}
+            canViewMoney={Boolean(data?.invoices)}
             canReceive={canReceive}
             editHref={canEditJob ? `/customers/jobs/form?mode=edit&id=${selected.id}&customerId=${customerId}` : null}
             onSelect={select}

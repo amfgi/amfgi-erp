@@ -89,6 +89,8 @@ export type PayPreviewExportEmployee = {
 export type PayPreviewExportPayload = {
   month: string;
   totalGross: number;
+  /** The company's default currency, shown in the headings. AED when left out. */
+  currencyCode?: string;
   employees: PayPreviewExportEmployee[];
 };
 
@@ -787,6 +789,12 @@ export function buildPayPreviewWorkbookModels(
     }
   }
 
+  const code = payload.currencyCode ?? 'AED';
+  if (code !== 'AED') {
+    for (const sheet of sheets) {
+      sheet.rows = sheet.rows.map((row) => row.map((cell) => (typeof cell === 'string' ? cell.replace(/ \(AED\)$/, ` (${code})`) : cell)));
+    }
+  }
   return sheets;
 }
 

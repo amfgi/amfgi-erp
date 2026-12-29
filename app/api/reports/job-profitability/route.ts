@@ -1,5 +1,6 @@
 import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
+import { leavesMadeItemsOut } from '@/lib/customers/customerJobMoney';
 import { buildStoredJobItemEstimate } from '@/lib/job-costing/buildStoredJobItemEstimate';
 import { getBudgetMaterialIdsFromJobItem } from '@/lib/job-costing/jobItemBudgetMaterialIds';
 import { getFactorToBase, resolvePricingSnapshot } from '@/lib/job-costing/pricing';
@@ -37,16 +38,19 @@ function getTransactionCost(txn: {
   type: 'STOCK_OUT' | 'RETURN';
   quantity: unknown;
   totalCost: unknown;
-  batchesUsed: Array<{ costAmount: unknown }>;
+  batchesUsed: Array<{ costAmount: unknown; quantityFromBatch: unknown; madeOnJob: boolean }>;
 }) {
   const quantity = decimalToNumberOrZero(txn.quantity);
   const cost = txn.batchesUsed.length > 0
     ? txn.batchesUsed.reduce((sum, row) => sum + decimalToNumberOrZero(row.costAmount), 0)
     : decimalToNumberOrZero(txn.totalCost);
+  const made = txn.batchesUsed.filter((row) => row.madeOnJob);
 
   return {
     quantity,
     cost,
+    madeQuantity: made.reduce((sum, row) => sum + decimalToNumberOrZero(row.quantityFromBatch), 0),
+    madeCost: made.reduce((sum, row) => sum + decimalToNumberOrZero(row.costAmount), 0),
     isIssue: txn.type === 'STOCK_OUT',
   };
 }
@@ -57,8 +61,29 @@ type ActualConsumptionEntry = {
   actualIssuedCost: number;
 };
 
+type ActualTotals = {
+  issuedMaterialQuantity: number;
+  issuedMaterialCost: number;
+  returnedMaterialQuantity: number;
+  returnedMaterialCost: number;
+  reconcileQuantity: number;
+  reconcileCost: number;
+  madeOnJobCost: number;
+};
+
+const NO_TOTALS: ActualTotals = {
+  issuedMaterialQuantity: 0,
+  issuedMaterialCost: 0,
+  returnedMaterialQuantity: 0,
+  returnedMaterialCost: 0,
+  reconcileQuantity: 0,
+  reconcileCost: 0,
+  madeOnJobCost: 0,
+};
+
 type JobProfitabilityRow = {
   isParentJob: boolean;
+  variationCount: number;
   customerId: string;
   customerName: string;
   parentJobId: string;
@@ -77,6 +102,7 @@ type JobProfitabilityRow = {
   returnedMaterialCost: number;
   netMaterialQuantity: number;
   netMaterialCost: number;
+  madeOnJobCost: number;
   reconcileQuantity: number;
   reconcileCost: number;
   unbudgetedMaterialCount: number;
@@ -107,12 +133,13 @@ export async function GET() {
       select: { jobCostingSettings: true },
     });
 
-    /** Variation jobs, and the parent jobs that have material of their own: delivery notes post on the parent. */
+    /** Variation jobs, their parent jobs, and parent jobs without variations that have material. */
     const reportJobs = await prisma.job.findMany({
       where: {
         companyId,
         OR: [
           { parentJobId: { not: null } },
+          { variations: { some: {} } },
           { transactions: { some: { type: { in: ['STOCK_OUT', 'RETURN'] } } } },
         ],
       },
@@ -145,9 +172,14 @@ export async function GET() {
 
     const reportJobIds = reportJobs.map((job) => job.id);
     const parentJobIdsForBudget = Array.from(new Set(reportJobs.map((job) => job.parentJobId ?? job.id)));
-    const parentJobIdsWithVariations = new Set(reportJobs.map((job) => job.parentJobId));
+    const familyIdByJobId = new Map(reportJobs.map((job) => [job.id, job.parentJobId ?? job.id]));
+    const variationCountByParentJobId = new Map<string, number>();
+    for (const job of reportJobs) {
+      if (!job.parentJobId) continue;
+      variationCountByParentJobId.set(job.parentJobId, (variationCountByParentJobId.get(job.parentJobId) ?? 0) + 1);
+    }
 
-    /** Budget lines live on the parent contract job; each variation row still uses that shared budget. */
+    /** Budget lines live on the parent contract job, so the budget is shown once, on the parent row. */
     const jobItems = await prisma.jobItem.findMany({
       where: {
         companyId,
@@ -205,6 +237,8 @@ export async function GET() {
           batchesUsed: {
             select: {
               costAmount: true,
+              quantityFromBatch: true,
+              batchId: true,
             },
           },
         },
@@ -238,58 +272,90 @@ export async function GET() {
       materialPricing.set(material.id, resolvePricingSnapshot(normalizedMaterial, 'FIFO'));
     }
 
-    const actualConsumptionByJobId = new Map<string, Map<string, ActualConsumptionEntry>>();
-    const actualTotalsByJobId = new Map<
-      string,
-      {
-        issuedMaterialQuantity: number;
-        issuedMaterialCost: number;
-        returnedMaterialQuantity: number;
-        returnedMaterialCost: number;
-        reconcileQuantity: number;
-        reconcileCost: number;
-      }
-    >();
+    /** Batches of items made on a job in this report, with the job family they were made on. */
+    const madePostings = await prisma.productionStockPosting.findMany({
+      where: {
+        status: 'POSTED',
+        jobItem: { jobId: { in: reportJobIds.length > 0 ? reportJobIds : ['__none__'] } },
+      },
+      select: { stockBatchId: true, jobItem: { select: { jobId: true } } },
+    });
+    const madeOnFamily = new Set(
+      madePostings.map((posting) => `${familyIdByJobId.get(posting.jobItem.jobId)}:${posting.stockBatchId}`)
+    );
 
-    for (const txn of jobTransactions) {
-      if (!txn.jobId) continue;
-
-      const jobMaterialMap = actualConsumptionByJobId.get(txn.jobId) ?? new Map<string, ActualConsumptionEntry>();
-      const current = jobMaterialMap.get(txn.materialId) ?? {
+    const issues = jobTransactions.flatMap((txn) => {
+      const familyId = txn.jobId ? familyIdByJobId.get(txn.jobId) : undefined;
+      if (!txn.jobId || !familyId) return [];
+      return [{
+        jobId: txn.jobId,
+        familyId,
         materialId: txn.materialId,
-        actualIssuedBaseQuantity: 0,
-        actualIssuedCost: 0,
-      };
-      const totals = actualTotalsByJobId.get(txn.jobId) ?? {
-        issuedMaterialQuantity: 0,
-        issuedMaterialCost: 0,
-        returnedMaterialQuantity: 0,
-        returnedMaterialCost: 0,
-        reconcileQuantity: 0,
-        reconcileCost: 0,
-      };
+        isReconcile: txn.notes?.includes('Non-stock reconcile') ?? false,
+        ...getTransactionCost({
+          type: txn.type as 'STOCK_OUT' | 'RETURN',
+          quantity: txn.quantity,
+          totalCost: txn.totalCost,
+          batchesUsed: txn.batchesUsed.map((row) => ({
+            ...row,
+            madeOnJob: madeOnFamily.has(`${familyId}:${row.batchId}`),
+          })),
+        }),
+      }];
+    });
 
-      const { quantity, cost, isIssue } = getTransactionCost(txn as typeof txn & { type: 'STOCK_OUT' | 'RETURN' });
+    const costsByFamilyId = new Map<string, Array<{ issuedFils: number; madeFils: number }>>();
+    for (const issue of issues) {
+      const sign = issue.isIssue ? 100 : -100;
+      const costs = costsByFamilyId.get(issue.familyId) ?? [];
+      costs.push({ issuedFils: issue.cost * sign, madeFils: issue.madeCost * sign });
+      costsByFamilyId.set(issue.familyId, costs);
+    }
+    /** Job families where a delivered item would cost the job twice: once as its material, once as the item. */
+    const familiesWithoutMadeItems = new Set(
+      [...costsByFamilyId].filter(([, costs]) => leavesMadeItemsOut(costs)).map(([familyId]) => familyId)
+    );
 
-      if (isIssue) {
-        current.actualIssuedBaseQuantity += quantity;
-        current.actualIssuedCost += cost;
-        totals.issuedMaterialQuantity += quantity;
-        totals.issuedMaterialCost += cost;
-        if (txn.notes?.includes('Non-stock reconcile')) {
-          totals.reconcileQuantity += quantity;
-          totals.reconcileCost += cost;
+    /** A variation has its own material only; its parent job has the material of the whole family. */
+    const actualConsumptionByJobId = new Map<string, Map<string, ActualConsumptionEntry>>();
+    const actualTotalsByJobId = new Map<string, ActualTotals>();
+
+    for (const issue of issues) {
+      const { materialId, isIssue } = issue;
+      const leaveOut = familiesWithoutMadeItems.has(issue.familyId) && issue.madeCost > 0;
+      const quantity = leaveOut ? issue.quantity - issue.madeQuantity : issue.quantity;
+      const cost = leaveOut ? issue.cost - issue.madeCost : issue.cost;
+
+      for (const jobId of new Set([issue.jobId, issue.familyId])) {
+        const jobMaterialMap = actualConsumptionByJobId.get(jobId) ?? new Map<string, ActualConsumptionEntry>();
+        const current = jobMaterialMap.get(materialId) ?? {
+          materialId,
+          actualIssuedBaseQuantity: 0,
+          actualIssuedCost: 0,
+        };
+        const totals = actualTotalsByJobId.get(jobId) ?? { ...NO_TOTALS };
+
+        if (isIssue) {
+          current.actualIssuedBaseQuantity += quantity;
+          current.actualIssuedCost += cost;
+          totals.issuedMaterialQuantity += quantity;
+          totals.issuedMaterialCost += cost;
+          if (issue.isReconcile) {
+            totals.reconcileQuantity += quantity;
+            totals.reconcileCost += cost;
+          }
+        } else {
+          current.actualIssuedBaseQuantity -= quantity;
+          current.actualIssuedCost -= cost;
+          totals.returnedMaterialQuantity += quantity;
+          totals.returnedMaterialCost += cost;
         }
-      } else {
-        current.actualIssuedBaseQuantity -= quantity;
-        current.actualIssuedCost -= cost;
-        totals.returnedMaterialQuantity += quantity;
-        totals.returnedMaterialCost += cost;
-      }
+        if (leaveOut) totals.madeOnJobCost += isIssue ? issue.madeCost : -issue.madeCost;
 
-      jobMaterialMap.set(txn.materialId, current);
-      actualConsumptionByJobId.set(txn.jobId, jobMaterialMap);
-      actualTotalsByJobId.set(txn.jobId, totals);
+        jobMaterialMap.set(materialId, current);
+        actualConsumptionByJobId.set(jobId, jobMaterialMap);
+        actualTotalsByJobId.set(jobId, totals);
+      }
     }
 
     const settings = normalizeJobCostingSettings(company?.jobCostingSettings);
@@ -297,17 +363,10 @@ export async function GET() {
     const rows: JobProfitabilityRow[] = reportJobs.map((job) => {
       const isParentJob = !job.parentJobId;
       const items = jobItemsByParentJobId.get(job.parentJobId ?? job.id) ?? [];
-      /** The variation rows already show the contract's budget, so a parent row doesn't repeat it. */
-      const showBudget = !isParentJob || !parentJobIdsWithVariations.has(job.id);
+      /** The budget is for the whole contract, so only the parent row, which has the total, is held against it. */
+      const showBudget = isParentJob;
       const actualConsumption = actualConsumptionByJobId.get(job.id) ?? new Map<string, ActualConsumptionEntry>();
-      const actualTotals = actualTotalsByJobId.get(job.id) ?? {
-        issuedMaterialQuantity: 0,
-        issuedMaterialCost: 0,
-        returnedMaterialQuantity: 0,
-        returnedMaterialCost: 0,
-        reconcileQuantity: 0,
-        reconcileCost: 0,
-      };
+      const actualTotals = actualTotalsByJobId.get(job.id) ?? NO_TOTALS;
 
       const estimates = items.map((item) =>
         buildStoredJobItemEstimate({
@@ -394,6 +453,7 @@ export async function GET() {
 
       return {
         isParentJob,
+        variationCount: isParentJob ? variationCountByParentJobId.get(job.id) ?? 0 : 0,
         customerId: job.customerId,
         customerName: job.customer?.name ?? 'Unknown customer',
         parentJobId: job.parentJobId ?? job.id,
@@ -412,6 +472,7 @@ export async function GET() {
         returnedMaterialCost: actualTotals.returnedMaterialCost,
         netMaterialQuantity,
         netMaterialCost,
+        madeOnJobCost: actualTotals.madeOnJobCost,
         reconcileQuantity: actualTotals.reconcileQuantity,
         reconcileCost: actualTotals.reconcileCost,
         unbudgetedMaterialCount,
@@ -429,18 +490,29 @@ export async function GET() {
       };
     });
 
+    /** A parent row already has its variations in it, so money and job counts come from the parent rows only. */
+    const parentRows = rows.filter((row) => row.isParentJob);
+    const varianceByParentJobId = new Map(parentRows.map((row) => [row.parentJobId, row.materialCostVariance ?? 0]));
+
     return successResponse({
       summary: {
         totalVariations: rows.filter((row) => !row.isParentJob).length,
         activeVariations: rows.filter((row) => !row.isParentJob && row.status === 'ACTIVE').length,
         customersCovered: new Set(rows.map((row) => row.customerId)).size,
-        totalBudgetMaterialCost: rows.reduce((sum, row) => sum + (row.budgetMaterialCost ?? 0), 0),
-        totalNetMaterialCost: rows.reduce((sum, row) => sum + row.netMaterialCost, 0),
-        overBudgetCount: rows.filter((row) => (row.materialCostVariance ?? 0) > 0.005).length,
-        withUnbudgetedMaterialCount: rows.filter((row) => row.unbudgetedMaterialCount > 0).length,
-        reconcileLinkedCount: rows.filter((row) => row.reconcileCost > 0.005).length,
+        totalBudgetMaterialCost: parentRows.reduce((sum, row) => sum + (row.budgetMaterialCost ?? 0), 0),
+        totalNetMaterialCost: parentRows.reduce((sum, row) => sum + row.netMaterialCost, 0),
+        overBudgetCount: parentRows.filter((row) => (row.materialCostVariance ?? 0) > 0.005).length,
+        withUnbudgetedMaterialCount: parentRows.filter((row) => row.unbudgetedMaterialCount > 0).length,
+        reconcileLinkedCount: parentRows.filter((row) => row.reconcileCost > 0.005).length,
       },
-      rows: rows.sort((a, b) => (b.materialCostVariance ?? 0) - (a.materialCostVariance ?? 0) || a.variationJobNumber.localeCompare(b.variationJobNumber)),
+      /** Most over budget first, each parent job followed by its variations. */
+      rows: rows.sort((a, b) =>
+        (varianceByParentJobId.get(b.parentJobId) ?? 0) - (varianceByParentJobId.get(a.parentJobId) ?? 0) ||
+        a.parentJobNumber.localeCompare(b.parentJobNumber) ||
+        a.parentJobId.localeCompare(b.parentJobId) ||
+        Number(b.isParentJob) - Number(a.isParentJob) ||
+        a.variationJobNumber.localeCompare(b.variationJobNumber)
+      ),
     });
   } catch (error) {
     console.error('[job-profitability]', error);

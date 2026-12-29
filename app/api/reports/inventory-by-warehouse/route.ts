@@ -13,12 +13,14 @@ import {
 import { WAREHOUSE_TRANSFER_RECEIPT_PREFIX } from '@/lib/stock/warehouseTransferConstants';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 import { readCompanyOperationalSettings } from '@/lib/utils/companyOperationalSettings';
+import { isNonStock } from '@/lib/materials/nonStock';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 
 type InventoryByWarehouseRow = {
   materialId: string;
   materialName: string;
   unit: string;
+  /** What one unit on hand is worth: zero for Non-Stock. */
   unitCost: number;
   lastPurchasePrice: number | null;
   companyTotal: number;
@@ -104,7 +106,7 @@ async function liveInventory(
     prisma.material.findMany({
       where: { companyId, isActive: true },
       orderBy: { name: 'asc' },
-      select: { id: true, name: true, unit: true, unitCost: true, currentStock: true },
+      select: { id: true, name: true, unit: true, stockType: true, unitCost: true, currentStock: true },
     }),
     prisma.$queryRaw<Array<{ materialId: string; unitCost: unknown }>>`
       SELECT DISTINCT ON ("materialId") "materialId", "unitCost"
@@ -163,7 +165,7 @@ async function liveInventory(
         materialId: mat.id,
         materialName: mat.name,
         unit: mat.unit,
-        unitCost: decimalToNumberOrZero(mat.unitCost),
+        unitCost: isNonStock(mat.stockType) ? 0 : decimalToNumberOrZero(mat.unitCost),
         lastPurchasePrice: lastPurchaseByMaterial.has(mat.id) ? lastPurchaseByMaterial.get(mat.id)! : null,
         companyTotal,
         splitTotal,
@@ -198,7 +200,7 @@ async function asOfInventory(
       prisma.material.findMany({
         where: { companyId },
         orderBy: { name: 'asc' },
-        select: { id: true, name: true, unit: true, unitCost: true },
+        select: { id: true, name: true, unit: true, stockType: true, unitCost: true },
       }),
       prisma.transaction.findMany({
         where: { companyId, date: { gt: cutoff } },
@@ -355,7 +357,7 @@ async function asOfInventory(
         materialId: mat.id,
         materialName: mat.name,
         unit: mat.unit,
-        unitCost: price.unitCost,
+        unitCost: isNonStock(mat.stockType) ? 0 : price.unitCost,
         lastPurchasePrice: price.lastPurchasePrice,
         companyTotal: splitTotal,
         splitTotal,

@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { postMaterialOpeningStock } from '@/lib/accounting/inventoryLedger';
+import { saveMaterialAccounts } from '@/lib/accounting/materialLedgers';
 import { decimalToNumber, decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { applyMaterialWarehouseDelta } from '@/lib/warehouses/stockWarehouses';
 import type { BulkImportResult } from '@/lib/import-export/types';
@@ -217,6 +218,8 @@ async function updateMaterialRow(
   ctx: ImportContext,
   companyId: string,
   materialId: string,
+  previousStockType: string,
+  userId: string | null,
   row: MaterialImportRow
 ) {
   const categoryRef = await resolveCategoryRef(tx, ctx, companyId, {
@@ -226,6 +229,14 @@ async function updateMaterialRow(
   const warehouseRef = resolveWarehouseRef(ctx, {
     id: row.warehouseId,
     name: row.warehouse,
+  });
+
+  await saveMaterialAccounts(tx, {
+    companyId,
+    materialId,
+    userId,
+    previousStockType,
+    stockType: row.stockType,
   });
 
   await tx.material.update({
@@ -360,13 +371,14 @@ export async function runMaterialBulkImport(
           row.id?.trim() ? { id: row.id.trim() } : { name: row.name.trim() }
         ),
       },
-      select: { id: true, name: true },
+      select: { id: true, name: true, stockType: true },
     });
 
     const nameToIdMap = new Map(
       existingMaterials.map((material) => [material.name.toLowerCase(), material.id])
     );
     const idLookup = new Set(existingMaterials.map((material) => material.id));
+    const stockTypeOf = new Map(existingMaterials.map((material) => [material.id, material.stockType]));
 
     const ctx = await buildImportContext(prisma, companyId);
     await prisma.$transaction(async (tx) => {
@@ -377,7 +389,7 @@ export async function runMaterialBulkImport(
 
         if (!resolvedMaterialId) continue;
 
-        await updateMaterialRow(tx, ctx, companyId, resolvedMaterialId, row);
+        await updateMaterialRow(tx, ctx, companyId, resolvedMaterialId, stockTypeOf.get(resolvedMaterialId) ?? row.stockType, userId, row);
         updated++;
       }
     });

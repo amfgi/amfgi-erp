@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Modal from '@/components/ui/Modal';
 import toast from 'react-hot-toast';
 import type { Job } from '@/store/api/endpoints/jobs';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 
 interface ConsumptionData {
   materialId: string;
@@ -33,6 +34,7 @@ export default function ConsumptionCostingModal({
   job,
   relatedJobs = [],
 }: ConsumptionCostingModalProps) {
+  const currencyCode = useCompanyCurrency();
   const [costingMethod, setCostingMethod] = useState<'FIFO' | 'MOVING_AVERAGE' | 'CURRENT_PRICE'>('FIFO');
   const [selectedVariations, setSelectedVariations] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -187,10 +189,10 @@ export default function ConsumptionCostingModal({
                         {mat.totalQuantity.toFixed(3)}
                       </td>
                       <td className="py-2 px-3 text-right font-semibold text-emerald-400">
-                        AED {mat.totalCost.toFixed(2)}
+                        {currencyCode} {mat.totalCost.toFixed(2)}
                       </td>
                       <td className="py-2 px-3 text-right text-slate-400">
-                        AED {(mat.totalCost / Math.max(mat.totalQuantity, 1)).toFixed(2)}
+                        {currencyCode} {(mat.totalCost / Math.max(mat.totalQuantity, 1)).toFixed(2)}
                       </td>
                     </tr>
                   ))}
@@ -205,7 +207,7 @@ export default function ConsumptionCostingModal({
           <div className="bg-slate-700/50 rounded-lg p-4 border border-slate-600">
             <div className="flex justify-between items-center">
               <p className="text-sm font-semibold text-slate-300">Total Job Costing:</p>
-              <p className="text-2xl font-bold text-emerald-400">AED {totalCost.toFixed(2)}</p>
+              <p className="text-2xl font-bold text-emerald-400">{currencyCode} {totalCost.toFixed(2)}</p>
             </div>
             {isParentJob && selectedVariations.length > 0 && (
               <p className="text-xs text-slate-400 mt-2">

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useSession } from 'next-auth/react';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
@@ -21,8 +22,8 @@ function formatQty(value: number) {
   }).format(value);
 }
 
-function formatMoney(value: number) {
-  return `AED ${value.toLocaleString('en-AE', {
+function formatMoney(value: number, currencyCode: string) {
+  return `${currencyCode} ${value.toLocaleString('en-AE', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
@@ -56,6 +57,7 @@ function SummaryTile({
 }
 
 export default function SupplierTraceabilityPage() {
+  const currencyCode = useCompanyCurrency();
   const { data: session, status } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
@@ -249,9 +251,9 @@ export default function SupplierTraceabilityPage() {
                       <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.quantityReceived)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.quantityAvailable)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.netIssuedQuantity)}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{formatMoney(row.receiptCost)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{formatMoney(row.receiptCost, currencyCode)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
-                        {formatMoney(row.issuedCost - row.returnedCost)}
+                        {formatMoney(row.issuedCost - row.returnedCost, currencyCode)}
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
                         {row.dispatchCount}

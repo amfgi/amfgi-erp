@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
 import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
 import { ListTable, TuckedCells } from '@/components/ui/ListTable';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { EXTRA_FILE_MAX_COUNT } from '@/lib/hr/employeeExtraFiles';
 import { dubaiTodayYmd } from '@/lib/hr/payroll/calendar';
 import {
@@ -326,6 +327,7 @@ function AddFineModal({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const currencyCode = useCompanyCurrency();
   const [employees, setEmployees] = useState<EmployeeOption[]>([]);
   const [employeeId, setEmployeeId] = useState('');
   const [description, setDescription] = useState('');
@@ -434,7 +436,7 @@ function AddFineModal({
           />
         </div>
         <div>
-          <label className="text-xs text-muted-foreground">Fine amount (AED)</label>
+          <label className="text-xs text-muted-foreground">Fine amount ({currencyCode})</label>
           <Input
             className="mt-1"
             inputMode="decimal"
@@ -587,6 +589,7 @@ function FineDetailModal({
   onClose: () => void;
   onSaved: (fine: FineRow) => void;
 }) {
+  const currencyCode = useCompanyCurrency();
   const fineMonth = fine.fineDate.slice(0, 7);
   const [description, setDescription] = useState(fine.description);
   const [amount, setAmount] = useState(fine.amount.toFixed(2));
@@ -752,7 +755,7 @@ function FineDetailModal({
           />
         </div>
         <div>
-          <label className="text-xs text-muted-foreground">Fine amount (AED)</label>
+          <label className="text-xs text-muted-foreground">Fine amount ({currencyCode})</label>
           <Input
             className="mt-1"
             inputMode="decimal"

@@ -42,6 +42,7 @@ describe('receiptLineMetadata', () => {
       quantityUomId: null,
       displayQuantity: null,
       displayUnitCost: null,
+      currencyUnitCost: null,
       billQuantity: null,
       inventoryValue: null,
       revalue: null,

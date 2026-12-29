@@ -24,6 +24,7 @@ import {
 } from '@/lib/materials/materialForm';
 import { extractApiErrorMessage, formatAmount, formatQuantity, formatUnitPrice } from '@/lib/materials/materialProfile';
 import { newMaterialUoms, packingUnitsProblem, priceAfterUnitChange, type NewPackingUnit } from '@/lib/materials/materialUnits';
+import { isNonStock } from '@/lib/materials/nonStock';
 import { P } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import {
@@ -203,15 +204,34 @@ function MaterialForm({ material, initialRows }: { material: Material | null; in
       cogsAccountId: idOf(choices?.cost, 'cost_of_goods_sold'),
       inventoryAccountId: idOf(choices?.inventory, 'inventory'),
     };
-    return (state: MaterialFormState): MaterialFormState => ({
-      ...state,
-      incomeAccountId: state.incomeAccountId || defaults.incomeAccountId,
-      cogsAccountId: state.cogsAccountId || defaults.cogsAccountId,
-      inventoryAccountId: state.inventoryAccountId || defaults.inventoryAccountId,
-    });
+    const purchasesId = idOf(choices?.cost, 'purchases') || defaults.cogsAccountId;
+    return (state: MaterialFormState): MaterialFormState =>
+      isNonStock(state.stockType)
+        ? { ...state, incomeAccountId: '', cogsAccountId: state.cogsAccountId || purchasesId, inventoryAccountId: '' }
+        : {
+            ...state,
+            incomeAccountId: state.incomeAccountId || defaults.incomeAccountId,
+            cogsAccountId: state.cogsAccountId || defaults.cogsAccountId,
+            inventoryAccountId: state.inventoryAccountId || defaults.inventoryAccountId,
+          };
   }, [choices]);
   const current = withDefaults(form);
   const before = withDefaults(saved);
+
+  const nonStock = isNonStock(form.stockType);
+  const setStockType = (stockType: string) =>
+    setForm((state) => {
+      if (isNonStock(state.stockType) === isNonStock(stockType)) return { ...state, stockType };
+      // The accounts of the other kind don't fit, so it starts from its own again.
+      const own = isNonStock(saved.stockType) === isNonStock(stockType) ? saved : null;
+      return {
+        ...state,
+        stockType,
+        incomeAccountId: own?.incomeAccountId ?? '',
+        cogsAccountId: own?.cogsAccountId ?? '',
+        inventoryAccountId: own?.inventoryAccountId ?? '',
+      };
+    });
 
   const unitLabel = form.unit || 'base unit';
   const { data: latest } = useGetMaterialByIdQuery(material?.id ?? '', { skip: !material });
@@ -253,8 +273,10 @@ function MaterialForm({ material, initialRows }: { material: Material | null; in
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [dirty, saving]);
 
+  const typeChanged = Boolean(material) && nonStock !== isNonStock(before.stockType);
+  const typeMovesStock = typeChanged && Number(material?.currentStock ?? 0) > 0;
   const stockValueToMove =
-    material && before.inventoryAccountId && current.inventoryAccountId !== before.inventoryAccountId ? material.stockValue ?? 0 : 0;
+    material && !typeChanged && before.inventoryAccountId && current.inventoryAccountId !== before.inventoryAccountId ? material.stockValue ?? 0 : 0;
 
   const save = async (stockMoveConfirmed = false) => {
     const problem =
@@ -264,7 +286,7 @@ function MaterialForm({ material, initialRows }: { material: Material | null; in
       toast.error(problem);
       return;
     }
-    if (stockValueToMove !== 0 && !stockMoveConfirmed) {
+    if ((stockValueToMove !== 0 || typeMovesStock) && !stockMoveConfirmed) {
       setConfirmStockMove(true);
       return;
     }
@@ -351,7 +373,7 @@ function MaterialForm({ material, initialRows }: { material: Material | null; in
     <SearchSelect
       items={items}
       value={current[key]}
-      onChange={(value) => set(key, value)}
+      onChange={(value) => (key === 'stockType' ? setStockType(value) : set(key, value))}
       placeholder="Select"
       openOnFocus
       minCharactersToSearch={0}
@@ -476,7 +498,9 @@ function MaterialForm({ material, initialRows }: { material: Material | null; in
             ) : (
               <Field label={`Unit cost per ${unitLabel}`} hint={buyingCostHint}>{numberInput('unitCost', 'Unit cost')}</Field>
             )}
-            <Field label={`Sale price per ${unitName(form.sellingUnitId) || 'base unit'}, before VAT`} hint="Fills the unit price on proformas and invoices.">{numberInput('salePrice', 'Sale price')}</Field>
+            {nonStock ? null : (
+              <Field label={`Sale price per ${unitName(form.sellingUnitId) || 'base unit'}, before VAT`} hint="Fills the unit price on proformas and invoices.">{numberInput('salePrice', 'Sale price')}</Field>
+            )}
           </Section>
 
           {assembly ? (
@@ -530,9 +554,15 @@ function MaterialForm({ material, initialRows }: { material: Material | null; in
           ) : null}
 
           <Section title="Accounts" hint="Where the ledger entries go">
-            <Field label="Income" hint="When an invoice sells it.">{select('incomeAccountId', 'Income account', choices?.income ?? [])}</Field>
-            <Field label="Expense" hint="When it leaves stock.">{select('cogsAccountId', 'Expense account', choices?.cost ?? [])}</Field>
-            <Field label="Inventory asset" hint="Holds what the stock is worth.">{select('inventoryAccountId', 'Inventory asset account', choices?.inventory ?? [])}</Field>
+            {nonStock ? (
+              <Field label="Expense" hint="Takes the cost when it is stocked in. It goes out of stock at 0.00.">{select('cogsAccountId', 'Expense account', choices?.cost ?? [])}</Field>
+            ) : (
+              <>
+                <Field label="Income" hint="When an invoice sells it.">{select('incomeAccountId', 'Income account', choices?.income ?? [])}</Field>
+                <Field label="Expense" hint="When it leaves stock.">{select('cogsAccountId', 'Expense account', choices?.cost ?? [])}</Field>
+                <Field label="Inventory asset" hint="Holds what the stock is worth.">{select('inventoryAccountId', 'Inventory asset account', choices?.inventory ?? [])}</Field>
+              </>
+            )}
           </Section>
 
           <Section title="Weight and size" hint="Optional">
@@ -565,7 +595,9 @@ function MaterialForm({ material, initialRows }: { material: Material | null; in
         }
       >
         <p className="text-sm text-muted-foreground">
-          {`${formatAmount(stockValueToMove, currencyCode)} of stock moves from ${accountLabel(before.inventoryAccountId)} to ${accountLabel(current.inventoryAccountId)} in the ledger, dated today. Older entries stay as they are.`}
+          {typeMovesStock
+            ? `${formatQuantity(Number(material?.currentStock ?? 0))} ${material?.unit ?? ''} is in stock. Its value in the ledger moves from ${accountLabel(nonStock ? before.inventoryAccountId : before.cogsAccountId)} to ${accountLabel(nonStock ? current.cogsAccountId : current.inventoryAccountId)}, dated today. Older entries stay as they are.`
+            : `${formatAmount(stockValueToMove, currencyCode)} of stock moves from ${accountLabel(before.inventoryAccountId)} to ${accountLabel(current.inventoryAccountId)} in the ledger, dated today. Older entries stay as they are.`}
         </p>
       </Modal>
 

@@ -9,7 +9,7 @@ import { canViewJobsListApi } from '@/lib/permissions/stockModuleAccess';
 import { salesAccess } from '@/lib/sales/access';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
 
-/** Every job and variation of one customer, with what is invoiced, received and due on each. */
+/** Every job and variation of one customer, with value and material cost of each, and what is invoiced, received and due on the parent jobs. */
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
   if (!session?.user) return errorResponse('Unauthorized', 401);
@@ -22,11 +22,14 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   const { id } = await params;
   const access = salesAccess(user);
   const canViewMoney = canViewCustomerPayments(access, canManageAccounting(user));
+  const canViewJobs = user.isSuperAdmin || user.permissions.includes(P.JOB_VIEW);
   const data = await loadCustomerJobs(prisma, {
     companyId: user.activeCompanyId,
     customerId: id,
     // The job page shows these values to everyone who may open it.
-    canViewTotals: canViewMoney || user.isSuperAdmin || user.permissions.includes(P.JOB_VIEW),
+    canViewTotals: canViewMoney || canViewJobs,
+    // The same people see the costing on the job page.
+    canViewCosts: canViewJobs,
     canViewMoney,
     canOpenInvoices: access.purchaseOrdersView,
   });

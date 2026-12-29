@@ -10,6 +10,7 @@ import {
   displayFine,
   type AttendanceReportDraft,
 } from '@/lib/hr/attendanceDeductionReport';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { buildAttendanceReportDraft } from '@/lib/hr/attendanceDeductionReport';
 import type { EmployeeHistoryReport } from '@/lib/hr/employeeHistoryReport';
 import { sectionSelected, type HistorySection } from '@/lib/hr/employeeHistorySections';
@@ -357,9 +358,10 @@ export const AttendanceDeductionReport = forwardRef<AttendanceReportHandle, {
   report: EmployeeHistoryReport;
   sections: HistorySection[];
 }>(function AttendanceDeductionReport({ report, sections }, ref) {
-  const key = sourceKey(report, sections);
+  const currencyCode = useCompanyCurrency();
+  const key = `${sourceKey(report, sections)}|${currencyCode}`;
   const [seenKey, setSeenKey] = useState(key);
-  const [draft, setDraft] = useState(() => buildAttendanceReportDraft({ report, sections }));
+  const [draft, setDraft] = useState(() => buildAttendanceReportDraft({ report, sections, currencyCode }));
   const draftRef = useRef(draft);
   const sheetRef = useRef<HTMLDivElement>(null);
   draftRef.current = draft;
@@ -372,7 +374,7 @@ export const AttendanceDeductionReport = forwardRef<AttendanceReportHandle, {
     },
   }), []);
   if (seenKey !== key) {
-    const next = buildAttendanceReportDraft({ report, sections });
+    const next = buildAttendanceReportDraft({ report, sections, currencyCode });
     setSeenKey(key);
     setDraft(next);
     draftRef.current = next;

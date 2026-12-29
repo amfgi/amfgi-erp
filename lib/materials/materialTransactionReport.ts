@@ -87,7 +87,7 @@ type ReportTransaction = {
     deliveryType: string;
     supplier: { name: string } | null;
   } | null;
-  material: { unit: string; unitCost: unknown } | null;
+  material: { unit: string; unitCost: unknown; stockType?: string } | null;
   batchesUsed: Array<{
     batch: {
       id?: string;
@@ -791,7 +791,7 @@ export const materialTransactionReportSelect = {
       supplier: { select: { name: true } },
     },
   },
-  material: { select: { unit: true, unitCost: true } },
+  material: { select: { unit: true, unitCost: true, stockType: true } },
   batchesUsed: {
     select: {
       batch: {

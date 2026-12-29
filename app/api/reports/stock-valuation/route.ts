@@ -1,5 +1,6 @@
 import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
+import { isNonStock } from '@/lib/materials/nonStock';
 import { warehouseStockValues } from '@/lib/stock/warehouseValue';
 import { readCompanyOperationalSettings } from '@/lib/utils/companyOperationalSettings';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
@@ -14,7 +15,7 @@ export async function GET() {
   try {
     const companyId = session.user.activeCompanyId;
 
-    const [company, materials, stockBatches, warehouseStocks] = await Promise.all([
+    const [company, allMaterials, allBatches, warehouseStocks] = await Promise.all([
       prisma.company.findUnique({
         where: { id: companyId },
         select: {
@@ -37,6 +38,7 @@ export async function GET() {
           id: true,
           name: true,
           unit: true,
+          stockType: true,
           currentStock: true,
           unitCost: true,
         },
@@ -71,6 +73,13 @@ export async function GET() {
         },
       }),
     ]);
+
+    // A Non-Stock material was expensed at stock in, so its stock has no value here.
+    const nonStockIds = new Set(allMaterials.filter((mat) => isNonStock(mat.stockType)).map((mat) => mat.id));
+    const materials = allMaterials.map((mat) => (nonStockIds.has(mat.id) ? { ...mat, unitCost: null } : mat));
+    const stockBatches = allBatches.map((batch) =>
+      nonStockIds.has(batch.materialId) ? { ...batch, unitCost: 0, totalCost: 0 } : batch
+    );
 
     const fifoValueByMaterial = new Map<string, number>();
     for (const batch of stockBatches) {
@@ -131,6 +140,7 @@ export async function GET() {
           select: {
             name: true,
             unit: true,
+            stockType: true,
             unitCost: true,
           },
         },
@@ -150,7 +160,7 @@ export async function GET() {
       if (!consumptionByMaterial[txn.materialId]) {
         consumptionByMaterial[txn.materialId] = {
           totalQuantity: 0,
-          material: txn.material,
+          material: isNonStock(txn.material.stockType) ? { ...txn.material, unitCost: null } : txn.material,
         };
       }
       consumptionByMaterial[txn.materialId].totalQuantity += decimalToNumberOrZero(txn.quantity);

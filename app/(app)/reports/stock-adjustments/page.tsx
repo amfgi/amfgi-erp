@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useSession } from 'next-auth/react';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import { formatDateTime as formatCalendarDateTime } from '@/lib/utils/formatters';
 
@@ -15,9 +16,9 @@ import { Select } from '@/components/ui/shadcn/select';
 import { cn } from '@/lib/utils';
 import { useGetStockAdjustmentsQuery } from '@/store/hooks';
 
-function formatMoney(value: number | null) {
+function formatMoney(value: number | null, currencyCode: string) {
   if (value == null) return '-';
-  return `AED ${value.toLocaleString('en-AE', {
+  return `${currencyCode} ${value.toLocaleString('en-AE', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
@@ -94,6 +95,7 @@ function SummaryTile({
 }
 
 export default function StockAdjustmentsPage() {
+  const currencyCode = useCompanyCurrency();
   const { data: session, status: sessionStatus } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
@@ -180,7 +182,7 @@ export default function StockAdjustmentsPage() {
         <SummaryTile label="Rejected" value={summary?.rejected ?? 0} tone="destructive" />
         <SummaryTile label="Add qty" value={formatQty(summary?.grossIncreaseQty ?? 0)} />
         <SummaryTile label="Remove qty" value={formatQty(summary?.grossDecreaseQty ?? 0)} />
-        <SummaryTile label="Applied net value" value={formatMoney(summary?.appliedNetValue ?? 0)} />
+        <SummaryTile label="Applied net value" value={formatMoney(summary?.appliedNetValue ?? 0, currencyCode)} />
       </div>
 
       <section className="rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
@@ -295,10 +297,10 @@ export default function StockAdjustmentsPage() {
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.netQty)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
-                        {formatMoney(row.estimatedNetValue)}
+                        {formatMoney(row.estimatedNetValue, currencyCode)}
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
-                        {formatMoney(row.appliedNetValue)}
+                        {formatMoney(row.appliedNetValue, currencyCode)}
                       </td>
                       <td className="px-3 py-2.5 text-foreground">
                         <div>{row.createdByName || '-'}</div>

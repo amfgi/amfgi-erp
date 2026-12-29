@@ -1,3 +1,4 @@
+import { FALLBACK_CURRENCY, findCurrency } from '@/lib/money/currencies';
 import { DEFAULT_QUOTATION_COMPANY_INFO, type QuotationCompanyInfo, type QuotationSigner } from './quotationCompanyInfo';
 
 export const DEFAULT_TRN = DEFAULT_QUOTATION_COMPANY_INFO.trn;
@@ -232,7 +233,7 @@ export function moneyWordsUnderThousand(value: number): string {
   return `${ones[Math.floor(value / 100)]} Hundred${value % 100 ? ` ${moneyWordsUnderThousand(value % 100)}` : ''}`.trim();
 }
 
-export function amountInWords(amount: number) {
+export function amountInWords(amount: number, currencyCode = FALLBACK_CURRENCY) {
   const dirhams = Math.round(amount);
   if (!Number.isFinite(dirhams) || dirhams <= 0) return '';
   const millions = Math.floor(dirhams / 1_000_000);
@@ -243,7 +244,7 @@ export function amountInWords(amount: number) {
     thousands ? `${moneyWordsUnderThousand(thousands)} Thousand` : '',
     rest ? moneyWordsUnderThousand(rest) : '',
   ].filter(Boolean);
-  return `${parts.join(' ')} Dirhams Only.`;
+  return `${parts.join(' ')} ${findCurrency(currencyCode)?.units ?? currencyCode} Only.`;
 }
 
 export function defaultTerms(vatRateLabel = '5'): QuotationBlock {
@@ -629,11 +630,11 @@ export function optionTotal(block: Extract<QuotationBlock, { type: 'option' }>) 
   return block.rows.reduce((sum, row) => sum + lineAmount(row), 0);
 }
 
-export function syncTotalCostWords(document: QuotationDocument): QuotationDocument {
+export function syncTotalCostWords(document: QuotationDocument, currencyCode?: string): QuotationDocument {
   const options = optionBlocks(document);
   if (options.length !== 1) return document;
   if (plainText(document.totalCostWords)) return document;
-  return { ...document, totalCostWords: amountInWords(optionTotal(options[0])) };
+  return { ...document, totalCostWords: amountInWords(optionTotal(options[0]), currencyCode) };
 }
 
 export function optionsFromDocument(document: QuotationDocument): QuotationOptionInput[] {
@@ -746,12 +747,12 @@ export function applySavedSpecification(document: QuotationDocument, rows: Array
   return insertBlock(document, { id: id(), type: 'specification', name: 'Specification & Note', rows: nextRows });
 }
 
-export function insertBlock(document: QuotationDocument, block: QuotationBlock): QuotationDocument {
+export function insertBlock(document: QuotationDocument, block: QuotationBlock, currencyCode?: string): QuotationDocument {
   if (PRESET_TYPES.has(block.type) && document.blocks.some((entry) => entry.type === block.type)) return document;
   const blocks = [...document.blocks];
   const at = block.type === 'option' ? optionInsertIndex(blocks) : contentEnd(blocks);
   blocks.splice(at, 0, block);
-  const next = syncTotalCostWords({ ...document, blocks });
+  const next = syncTotalCostWords({ ...document, blocks }, currencyCode);
   return block.type === 'option' ? assignOptionNames(next) : next;
 }
 
@@ -791,9 +792,9 @@ export function placeBlock(document: QuotationDocument, blockId: string, beforeI
   return { ...document, blocks: next };
 }
 
-export function removeBlock(document: QuotationDocument, blockId: string): QuotationDocument {
+export function removeBlock(document: QuotationDocument, blockId: string, currencyCode?: string): QuotationDocument {
   const removed = document.blocks.find((block) => block.id === blockId);
-  const next = syncTotalCostWords({ ...document, blocks: document.blocks.filter((block) => block.id !== blockId) });
+  const next = syncTotalCostWords({ ...document, blocks: document.blocks.filter((block) => block.id !== blockId) }, currencyCode);
   return removed?.type === 'option' ? assignOptionNames(next) : next;
 }
 

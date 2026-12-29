@@ -35,6 +35,7 @@ import {
   warehousesWithStock,
 } from '@/lib/materials/materialProfile';
 import { tradeUom } from '@/lib/materials/materialUnits';
+import { isNonStock } from '@/lib/materials/nonStock';
 import { P } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import { formatDate } from '@/lib/utils/formatters';
@@ -149,9 +150,15 @@ function AccountsBlock({ material }: { material: Material }) {
           <Skeleton className="mt-2 h-16" />
         ) : (
           <dl className="mt-1">
-            <Fact label="Income" value={nameOf(choices.income, material.incomeAccountId, 'sales') ?? material.incomeAccountName ?? '—'} />
-            <Fact label="Expense" value={nameOf(choices.cost, material.cogsAccountId, 'cost_of_goods_sold') ?? material.cogsAccountName ?? '—'} />
-            <Fact label="Inventory asset" value={nameOf(choices.inventory, material.inventoryAccountId, 'inventory') ?? material.inventoryAccountName ?? '—'} />
+            {isNonStock(material.stockType) ? (
+              <Fact label="Expense" value={nameOf(choices.cost, material.cogsAccountId, 'purchases') ?? material.cogsAccountName ?? '—'} />
+            ) : (
+              <>
+                <Fact label="Income" value={nameOf(choices.income, material.incomeAccountId, 'sales') ?? material.incomeAccountName ?? '—'} />
+                <Fact label="Expense" value={nameOf(choices.cost, material.cogsAccountId, 'cost_of_goods_sold') ?? material.cogsAccountName ?? '—'} />
+                <Fact label="Inventory asset" value={nameOf(choices.inventory, material.inventoryAccountId, 'inventory') ?? material.inventoryAccountName ?? '—'} />
+              </>
+            )}
           </dl>
         )
       ) : null}
@@ -366,6 +373,7 @@ export default function MaterialProfileView({ materialId }: { materialId: string
     warehouses.length > 1 ? `${warehouses.length} warehouses` : warehouses[0]?.warehouseName ?? material.warehouse ?? null;
   const reorder = typeof material.reorderLevel === 'number' ? `reorder at ${formatQuantity(material.reorderLevel)} ${material.unit}` : 'no reorder level';
   const average = averageStockCost(material);
+  const nonStock = isNonStock(material.stockType);
   const lastPriceChange = priceLogs.reduce<Date | null>((latest, log) => {
     const at = new Date(log.timestamp);
     return !latest || at > latest ? at : latest;
@@ -442,7 +450,7 @@ export default function MaterialProfileView({ materialId }: { materialId: string
             <Figure
               label="Stock value"
               value={formatAmount(material.stockValue ?? 0, currencyCode)}
-              hint={average != null ? `Average ${formatUnitPrice(Math.round(average * 100) / 100, currencyCode)} per ${material.unit}` : 'From stock batches'}
+              hint={nonStock ? 'Non-Stock, cost is in expenses' : average != null ? `Average ${formatUnitPrice(Math.round(average * 100) / 100, currencyCode)} per ${material.unit}` : 'From stock batches'}
               tone={material.stockValue ? undefined : 'quiet'}
             />
             <Figure
@@ -453,9 +461,9 @@ export default function MaterialProfileView({ materialId }: { materialId: string
             />
             <Figure
               label="Sale price"
-              value={material.salePrice != null ? formatUnitPrice(Number(material.salePrice), currencyCode) : 'Not set'}
-              hint={material.salePrice != null ? `Per ${tradeUom(material, 'selling')?.unitName ?? material.unit}, before VAT` : 'Fills proforma and invoice price'}
-              tone={material.salePrice != null ? undefined : 'quiet'}
+              value={nonStock ? formatUnitPrice(0, currencyCode) : material.salePrice != null ? formatUnitPrice(Number(material.salePrice), currencyCode) : 'Not set'}
+              hint={nonStock ? 'Can be changed on proforma and invoice' : material.salePrice != null ? `Per ${tradeUom(material, 'selling')?.unitName ?? material.unit}, before VAT` : 'Fills proforma and invoice price'}
+              tone={!nonStock && material.salePrice != null ? undefined : 'quiet'}
             />
           </dl>
         </div>

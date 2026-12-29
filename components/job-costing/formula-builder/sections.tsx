@@ -50,6 +50,7 @@ import {
   formatAreaLaborRuleOutputPreview,
   tokenizeExpressionDisplay,
 } from './shared';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 
 export type FormulaEditorRequest = {
   title: string;
@@ -334,6 +335,7 @@ export function FormulaPlayground({
   onChange: (values: PlaygroundValues) => void;
   preview: ReturnType<typeof import('./shared').buildPlaygroundPreview>;
 }) {
+  const currencyCode = useCompanyCurrency();
   const setValue = (key: string, value: string) => {
     onChange({ ...values, [key]: value });
   };
@@ -364,7 +366,7 @@ export function FormulaPlayground({
             ) : null}
             <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-right dark:border-emerald-500/20 dark:bg-emerald-500/10">
               <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-700 dark:text-emerald-300">Preview total</p>
-              <p className="mt-1 text-lg font-semibold text-emerald-900 dark:text-emerald-100">{formatPreviewMoney(preview.totalCost)}</p>
+              <p className="mt-1 text-lg font-semibold text-emerald-900 dark:text-emerald-100">{formatPreviewMoney(preview.totalCost, currencyCode)}</p>
             </div>
           </div>
         </div>
@@ -391,7 +393,7 @@ export function FormulaPlayground({
               }))}
               materials={materials}
               materialSearchText={(material) =>
-                `${material.name} ${material.unit} ${formatPreviewMoney(Number(material.unitCost ?? 0))}`
+                `${material.name} ${material.unit} ${formatPreviewMoney(Number(material.unitCost ?? 0), currencyCode)}`
               }
               getValue={(key) => {
                 const field = form.globalFields.find((item) => item.key === key);
@@ -620,8 +622,8 @@ export function FormulaPlayground({
                   <td className="px-4 py-3 text-right text-slate-600 dark:text-slate-300">{formatPreviewQty(line.quantity)} {line.unit}</td>
                   <td className="px-4 py-3 text-right text-slate-600 dark:text-slate-300">{formatPreviewQty(line.wastePercent)}%</td>
                   <td className="px-4 py-3 text-right font-medium text-slate-800 dark:text-slate-100">{formatPreviewQty(line.finalQuantity)} {line.unit}</td>
-                  <td className="px-4 py-3 text-right text-slate-600 dark:text-slate-300">{formatPreviewMoney(line.unitCost)}</td>
-                  <td className="px-4 py-3 text-right font-semibold text-slate-950 dark:text-white">{formatPreviewMoney(line.totalCost)}</td>
+                  <td className="px-4 py-3 text-right text-slate-600 dark:text-slate-300">{formatPreviewMoney(line.unitCost, currencyCode)}</td>
+                  <td className="px-4 py-3 text-right font-semibold text-slate-950 dark:text-white">{formatPreviewMoney(line.totalCost, currencyCode)}</td>
                 </tr>
               ))}
               {preview.lines.length === 0 ? (

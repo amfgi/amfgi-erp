@@ -3,7 +3,6 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 
 import { loadAccountPathName, loadAccountPathNames } from '@/lib/accounting/accountPath';
 import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
-import { balanceText } from '@/lib/accounting/ledgerColumns';
 import { isPettyCashAccount } from '@/lib/accounting/paymentMethod';
 import { depositDateProblem, depositJournalLines, depositLineMemo, depositTotalProblem, lowestBalanceFrom, parseAdjustment } from '@/lib/accounting/pettyCashDepositRules';
 import { filsToDecimalString, formatMoney } from '@/lib/accounting/rules';
@@ -214,7 +213,7 @@ export async function depositPettyCashReceipts(
   const lowest = lowestBalanceFrom(await dailyMovement(tx, input.companyId, cash.id), input.depositDate);
   if (amountFils > lowest.fils) {
     const has = lowest.date === dubaiTodayYmd() ? 'has only' : `had on ${formatDate(lowest.date)} only`;
-    throw new AccountingError(`${await loadAccountPathName(tx, input.companyId, cash)} ${has} ${lowest.fils < 0 ? balanceText(lowest.fils) : formatMoney(lowest.fils)}, so ${formatMoney(amountFils)} cannot be deposited from it.`);
+    throw new AccountingError(`${await loadAccountPathName(tx, input.companyId, cash)} ${has} ${formatMoney(lowest.fils)}, so ${formatMoney(amountFils)} cannot be deposited from it.`);
   }
 
   const depositId = randomUUID();

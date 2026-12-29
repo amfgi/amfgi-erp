@@ -1,5 +1,6 @@
 import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
+import { isNonStock } from '@/lib/materials/nonStock';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 
@@ -34,6 +35,7 @@ export async function GET(req: Request) {
           select: {
             name: true,
             unit: true,
+            stockType: true,
             unitCost: true,
           },
         },
@@ -53,7 +55,7 @@ export async function GET(req: Request) {
       if (!consumptionByMaterial[txn.materialId]) {
         consumptionByMaterial[txn.materialId] = {
           totalQuantity: 0,
-          material: txn.material,
+          material: isNonStock(txn.material.stockType) ? { ...txn.material, unitCost: null } : txn.material,
         };
       }
       consumptionByMaterial[txn.materialId].totalQuantity += decimalToNumberOrZero(txn.quantity);

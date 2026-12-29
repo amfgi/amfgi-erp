@@ -164,8 +164,7 @@ export default function ChartOfAccounts() {
   const [confirmChildren, setConfirmChildren] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AccountRow | null>(null);
   const [saving, setSaving] = useState(false);
-  const [searchInput, setSearchInput] = useState('');
-  const [appliedSearch, setAppliedSearch] = useState('');
+  const [search, setSearch] = useState('');
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [reportFrom, setReportFrom] = useState(() => yearStart(dubaiToday()));
   const [reportTo, setReportTo] = useState(() => dubaiToday());
@@ -315,7 +314,7 @@ export default function ChartOfAccounts() {
   }
 
   const visibleRows = useMemo(() => {
-    const query = appliedSearch.trim().toLowerCase();
+    const query = search.trim().toLowerCase();
     const rows: Array<{ account: AccountRow; depth: number }> = [];
     function walk(parentId: string | null, depth: number) {
       for (const account of byParent.get(parentId) ?? []) {
@@ -327,7 +326,7 @@ export default function ChartOfAccounts() {
     }
     walk(null, 0);
     return rows;
-  }, [appliedSearch, byParent, collapsed]);
+  }, [search, byParent, collapsed]);
 
   function toggleCollapsed(id: string) {
     setCollapsed((current) => {
@@ -460,8 +459,9 @@ export default function ChartOfAccounts() {
               <h1 className="text-xl font-semibold text-foreground">Account QuickReport</h1>
               <p className="text-sm text-muted-foreground">{reportHeading(reportFrom, reportTo)}</p>
               {opened ? (
-                <p className="text-sm text-muted-foreground">Balance <BalanceAmount fils={balanceTotal.get(opened.id) ?? 0} />{(byParent.get(opened.id) ?? []).length > 0 ? ', subaccounts included' : ''}. The lines below are only the selected dates.</p>
+                <p className="text-sm text-muted-foreground">Balance, all dates: <span className="whitespace-nowrap tabular-nums">{formatMoney(balanceTotal.get(opened.id) ?? 0)}</span>{(byParent.get(opened.id) ?? []).length > 0 ? ', subaccounts included' : ''}. The lines below are only the selected dates.</p>
               ) : null}
+              {report ? <p className="text-sm text-muted-foreground">{reportLabels.minusNote}</p> : null}
             </div>
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" onClick={backToList}>Back to list view</Button>
@@ -503,7 +503,7 @@ export default function ChartOfAccounts() {
                         <LedgerBlankCells withAccount={report.hasSubaccounts} />
                         <td />
                         <td />
-                        <td className="px-3 py-2 text-right"><BalanceAmount fils={report.openingFils} align /></td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{formatMoney(report.openingFils)}</td>
                       </tr>
                     ) : null}
                     {reportLoading ? (
@@ -532,7 +532,7 @@ export default function ChartOfAccounts() {
                         <td className="list-tuck-wide px-3 py-2">{row.split}</td>
                         <td className={`px-3 py-2 text-right tabular-nums ${reportLabels.debitClass}`}>{row.debitFils ? formatMoney(row.debitFils) : ''}</td>
                         <td className={`px-3 py-2 text-right tabular-nums ${reportLabels.creditClass}`}>{row.creditFils ? formatMoney(row.creditFils) : ''}</td>
-                        <td className="px-3 py-2 text-right"><BalanceAmount fils={row.balanceFils} align /></td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{formatMoney(row.balanceFils)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -541,16 +541,9 @@ export default function ChartOfAccounts() {
                       <tr className="border-t border-border font-medium">
                         <td className="px-3 py-2" colSpan={2}>Total</td>
                         <LedgerBlankCells withAccount={report.hasSubaccounts} />
-                        <td className="px-3 py-2 text-right tabular-nums">{formatMoney(reportTotals.debitFils)}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{formatMoney(reportTotals.creditFils)}</td>
-                        <td />
-                      </tr>
-                      <tr className="font-medium">
-                        <td className="px-3 py-2" colSpan={2}>{reportTotals.netFils === 0 ? 'Net' : reportTotals.netFils > 0 ? reportLabels.netDebit : reportLabels.netCredit}</td>
-                        <LedgerBlankCells withAccount={report.hasSubaccounts} />
-                        <td className="px-3 py-2 text-right tabular-nums">{reportTotals.netFils >= 0 ? formatMoney(reportTotals.netFils) : ''}</td>
-                        <td className="px-3 py-2 text-right tabular-nums">{reportTotals.netFils < 0 ? formatMoney(-reportTotals.netFils) : ''}</td>
-                        <td />
+                        <td className="whitespace-nowrap px-3 py-2 text-right align-bottom tabular-nums"><span className="block text-xs font-normal text-muted-foreground">{reportLabels.totalDebit}</span>{formatMoney(reportTotals.debitFils)}</td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right align-bottom tabular-nums"><span className="block text-xs font-normal text-muted-foreground">{reportLabels.totalCredit}</span>{formatMoney(reportTotals.creditFils)}</td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right align-bottom tabular-nums"><span className="block text-xs font-normal text-muted-foreground">Closing balance</span>{formatMoney(report.openingFils + reportTotals.netFils)}</td>
                       </tr>
                     </tfoot>
                   ) : null}
@@ -570,31 +563,17 @@ export default function ChartOfAccounts() {
           </div>
           <Card>
             <CardContent className="p-0">
-              <form
-                className="flex flex-wrap items-center gap-2 border-b border-border p-3"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  setAppliedSearch(searchInput);
-                }}
-              >
+              <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
                 <Input
+                  type="search"
                   className="w-full max-w-sm"
-                  value={searchInput}
+                  value={search}
                   placeholder="Look for account name or number"
-                  onChange={(event) => setSearchInput(event.target.value)}
+                  aria-label="Search accounts"
+                  onChange={(event) => setSearch(event.target.value)}
                 />
-                <Button type="submit">Search</Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setSearchInput('');
-                    setAppliedSearch('');
-                  }}
-                >
-                  Reset
-                </Button>
-              </form>
+                <p className="w-full text-sm text-muted-foreground">{ledgerColumnLabels(false).minusNote} Balance total includes the subaccounts.</p>
+              </div>
               <ListTable>
                 <table className="w-full text-sm">
                   <thead>
@@ -644,8 +623,8 @@ export default function ChartOfAccounts() {
                             </span>
                           </td>
                           <td className="px-3 py-2">{account.accountType?.name}</td>
-                          <td className="px-3 py-2 text-right tabular-nums"><BalanceAmount align fils={balanceTotal.get(account.id) ?? 0} /></td>
-                          <td className="px-3 py-2 text-right tabular-nums"><BalanceAmount align fils={account.balanceFils ?? 0} /></td>
+                          <td className="px-3 py-2 text-right tabular-nums"><BalanceAmount fils={balanceTotal.get(account.id) ?? 0} /></td>
+                          <td className="px-3 py-2 text-right tabular-nums"><BalanceAmount fils={account.balanceFils ?? 0} /></td>
                           <RowActionsCell actions={[{ label: 'View', icon: Eye, onClick: () => openAccount(account.id) }]} />
                         </tr>
                       );

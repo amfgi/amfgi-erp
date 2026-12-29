@@ -226,7 +226,7 @@ export default function DepositPage() {
         {cashBalances.map((account) => (
           <p key={account.id} className="mt-1 text-sm text-foreground">
             {account.name}: <span className="font-medium tabular-nums"><BalanceAmount fils={account.balanceFils} /></span>
-            <span className="text-muted-foreground"> in the ledger now, manual journal entries included</span>
+            <span className="text-muted-foreground"> in the ledger now, manual journal entries included{account.balanceFils < 0 ? '. A minus (-) means more went out than came in' : ''}</span>
           </p>
         ))}
       </div>

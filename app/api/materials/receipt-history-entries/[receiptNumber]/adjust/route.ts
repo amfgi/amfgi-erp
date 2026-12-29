@@ -60,6 +60,7 @@ export async function POST(
     const actorName = session.user.name || session.user.email || session.user.id || null;
 
     const result = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "StockBatch" WHERE "companyId" = ${companyId} AND "receiptNumber" = ${receiptNumber} ORDER BY id FOR UPDATE`;
       const batches = await tx.stockBatch.findMany({
         where: {
           companyId,

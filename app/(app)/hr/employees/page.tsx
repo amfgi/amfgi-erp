@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Eye, LayoutGrid, Table2 } from 'lucide-react';
 import { useSession } from 'next-auth/react';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 
 import EmployeeImportModal from '@/components/hr/EmployeeImportModal';
@@ -232,6 +233,7 @@ function EmployeeCompensationSummary({
 }: {
   compensation: HrEmployee['currentCompensation'];
 }) {
+  const currencyCode = useCompanyCurrency();
   if (!compensation) {
     return <span className="text-muted-foreground">Not set</span>;
   }
@@ -240,7 +242,7 @@ function EmployeeCompensationSummary({
     <div>
       <p className="text-foreground">{compensation.payTypeName}</p>
       <p className="mt-1 tabular-nums text-xs text-muted-foreground">
-        {formatDirectoryCompensationAmount(compensation)}
+        {formatDirectoryCompensationAmount(compensation, currencyCode)}
       </p>
     </div>
   );

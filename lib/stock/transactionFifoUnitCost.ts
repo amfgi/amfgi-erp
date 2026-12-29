@@ -1,13 +1,14 @@
+import { isNonStock } from '@/lib/materials/nonStock';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 
 type TransactionCostSource = {
   averageCost?: unknown;
   totalCost?: unknown;
   quantity?: unknown;
-  material?: { unitCost?: unknown } | null;
+  material?: { unitCost?: unknown; stockType?: string | null } | null;
 };
 
-/** FIFO unit cost captured on the transaction at issue time (falls back to material master). */
+/** FIFO unit cost captured on the transaction at issue time (falls back to material master, except Non-Stock, which goes out at zero). */
 export function resolveTransactionFifoUnitCost(txn: TransactionCostSource): number {
   const averageCost = decimalToNumberOrZero(txn.averageCost);
   if (averageCost > 0) return averageCost;
@@ -16,6 +17,7 @@ export function resolveTransactionFifoUnitCost(txn: TransactionCostSource): numb
   const totalCost = decimalToNumberOrZero(txn.totalCost);
   if (grossQty > 0 && totalCost > 0) return totalCost / grossQty;
 
+  if (isNonStock(txn.material?.stockType)) return 0;
   return decimalToNumberOrZero(txn.material?.unitCost);
 }
 

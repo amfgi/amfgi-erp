@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/shadcn/alert';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import ScheduleSearchSelect from '@/components/hr/ScheduleSearchSelect';
+import DocumentCurrencyButton from '@/components/money/DocumentCurrencyButton';
 import GoodsReceiptLineGrid from '@/components/stock/GoodsReceiptLineGrid';
 import SearchSelect from '@/components/ui/SearchSelect';
 import QuickCreateMaterialModal from '@/components/stock/QuickCreateMaterialModal';
@@ -37,6 +38,11 @@ import {
   defaultDisplayUnitCost,
 } from '@/lib/stock/uomLineDisplay';
 import { tradeUom } from '@/lib/materials/materialUnits';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
+import { defaultDocumentCurrency, documentCode, documentDecimals, documentRate, isForeign, rateText, toBaseFils, type DocumentCurrency } from '@/lib/money/documentCurrency';
+import { formatCurrencyAmount } from '@/lib/money/currencies';
+import { lpoPrice } from '@/lib/stock/lpoDocument';
+import { filsText } from '@/lib/sales/proformaDocument';
 import { filsToDecimalString } from '@/lib/accounting/rules';
 import { useVatRate } from '@/lib/accounting/useVatRate';
 import { formatVatPercent, pricedSubtotalFils, vatFils } from '@/lib/accounting/vatRate';
@@ -54,6 +60,8 @@ interface LineItem {
   billQuantity: string;
   quantityUomId: string;
   unitCost: string;
+  /** The default currency price the unit cost was filled from, so it can follow the bill's currency and rate. */
+  pricedFrom?: number;
   warehouseId: string;
   originalQuantity: string;
   originalUnitCost: string;
@@ -63,12 +71,32 @@ interface LineItem {
 const MIN_VISIBLE_ROWS = 5;
 const MIN_EMPTY_ROWS = 3;
 
+/** Puts a default currency price on a line, in the bill's currency. */
+function withFilledCost(line: LineItem, price: string, currency: DocumentCurrency | undefined): LineItem {
+  const base = parseFloat(price);
+  if (!(base > 0)) return { ...line, unitCost: price, pricedFrom: undefined };
+  return { ...line, unitCost: isForeign(currency) ? lpoPrice(base, { currency }) : price, pricedFrom: base };
+}
+
+/** True while the unit cost is the one the system filled in. */
+function hasFilledCost(line: LineItem, currency: DocumentCurrency | undefined) {
+  if (!line.pricedFrom || !line.unitCost) return false;
+  return Number(line.unitCost) === (isForeign(currency) ? Number(lpoPrice(line.pricedFrom, { currency })) : line.pricedFrom);
+}
+
+function withCostForUnit(line: LineItem, material: Material, uomId: string, currency: DocumentCurrency | undefined): LineItem {
+  const convert = (price: string) => convertLineUnitCost(price, material, line.quantityUomId, uomId);
+  if (hasFilledCost(line, currency)) return withFilledCost(line, convert(String(line.pricedFrom)), currency);
+  return line.unitCost ? { ...line, unitCost: convert(line.unitCost) } : withFilledCost(line, convert(''), currency);
+}
+
 function formatReceiptDate(value: Date | string | null | undefined) {
   return formatDate(value);
 }
 
 function ReceiptReadOnlyView({ entry, showCancelled }: { entry: ReceiptEntry; showCancelled: boolean }) {
   const billAmount = entry.billAmount ?? entry.totalValue;
+  const code = useCompanyCurrency();
 
   return (
     <div className="flex w-full min-w-0 flex-col gap-5">
@@ -108,7 +136,10 @@ function ReceiptReadOnlyView({ entry, showCancelled }: { entry: ReceiptEntry; sh
         </div>
         <div className="rounded-xl border border-border bg-muted/40 px-4 py-3">
           <p className="text-xs uppercase tracking-wide text-muted-foreground">Bill amount</p>
-          <p className="mt-1 font-medium text-foreground">AED {billAmount.toFixed(2)}</p>
+          <p className="mt-1 font-medium text-foreground">{code} {billAmount.toFixed(2)}</p>
+          {entry.currencyCode ? (
+            <p className="mt-0.5 text-xs text-muted-foreground">Bill in {entry.currencyCode}, 1 {code} = {entry.exchangeRate} {entry.currencyCode}</p>
+          ) : null}
         </div>
       </div>
 
@@ -139,7 +170,8 @@ function ReceiptReadOnlyView({ entry, showCancelled }: { entry: ReceiptEntry; sh
                   {material.displayQuantity ?? material.quantityReceived} {material.displayUnit || material.unit}
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  AED {(material.displayUnitCost ?? material.unitCost).toFixed(2)} / {material.displayUnit || material.unit}
+                  {entry.currencyCode && material.currencyUnitCost != null ? `${formatCurrencyAmount(material.currencyUnitCost, entry.currencyCode)} · ` : ''}
+                  {code} {(material.displayUnitCost ?? material.unitCost).toFixed(2)} / {material.displayUnit || material.unit}
                 </p>
               </div>
             </div>
@@ -147,7 +179,7 @@ function ReceiptReadOnlyView({ entry, showCancelled }: { entry: ReceiptEntry; sh
               <span className="text-muted-foreground">
                 Available after receipt: {material.quantityAvailable.toFixed(3)}
               </span>
-              <span className="font-medium text-foreground">AED {material.totalCost.toFixed(2)}</span>
+              <span className="font-medium text-foreground">{code} {material.totalCost.toFixed(2)}</span>
             </div>
           </div>
         ))}
@@ -226,6 +258,7 @@ function ReceiptEditor({
   initialDate,
   initialNotes,
   initialLines,
+  initialCurrency,
   isEditMode,
   editReceiptNumber,
   isCorrectionMode = false,
@@ -238,6 +271,8 @@ function ReceiptEditor({
   initialDate: string;
   initialNotes: string;
   initialLines: LineItem[];
+  /** The bill's currency on a saved receipt. Missing means the default currency. */
+  initialCurrency?: DocumentCurrency;
   isEditMode: boolean;
   editReceiptNumber: string | null;
   isCorrectionMode?: boolean;
@@ -277,6 +312,11 @@ function ReceiptEditor({
   const [notes, setNotes] = useState(initialNotes);
   const [correctionReason, setCorrectionReason] = useState('');
   const [includeTax, setIncludeTax] = useState(true);
+  const companyCurrency = useCompanyCurrency();
+  const [pickedCurrency, setCurrency] = useState<DocumentCurrency | undefined>(initialCurrency);
+  const currency = pickedCurrency ?? defaultDocumentCurrency(companyCurrency);
+  const currencyCode = documentCode({ currency });
+  const decimals = documentDecimals({ currency });
   const { hundredths, reload } = useVatRate();
   const [submitting, setSubmitting] = useState(false);
   const { data: openPurchaseOrders = [] } = useGetOpenLocalPurchaseOrdersQuery(undefined, { skip: isCorrectionMode });
@@ -310,6 +350,10 @@ function ReceiptEditor({
       searchText: order.supplierName,
       supplier: { id: order.supplierId, name: order.supplierName } as SupplierSelectItem['supplier'],
     });
+    // The bill starts in the LPO's currency and rate; the user can change the rate to the supplier's.
+    const orderCurrency = order.document?.currency;
+    const foreign = isForeign(orderCurrency) && orderCurrency.base === companyCurrency ? orderCurrency : undefined;
+    setCurrency(foreign);
     const openLines = order.lines.filter((line) => line.openQty > 0.0005);
     setLines(normalizeLines(openLines.map((line) => ({
       id: uid(),
@@ -318,13 +362,13 @@ function ReceiptEditor({
       quantity: String(line.openQty),
       billQuantity: String(initialBillQty(line.orderedQty, line.billedQty ?? 0)),
       quantityUomId: line.quantityUomId ?? '',
-      unitCost: String(line.unitCost),
+      unitCost: String((foreign && line.currencyUnitCost) ?? line.unitCost),
       warehouseId: line.warehouseId,
       originalQuantity: String(line.openQty),
       originalUnitCost: String(line.unitCost),
       quantityConsumed: 0,
     }))));
-  }, []);
+  }, [companyCurrency]);
 
   useEffect(() => {
     if (!selectedPurchaseOrder || isCorrectionMode) return;
@@ -395,11 +439,11 @@ function ReceiptEditor({
     const quantityUomId = material.materialUoms?.some((uom) => uom.id === line.quantityUomId)
       ? line.quantityUomId
       : tradeUom(material, 'buying')?.id ?? '';
+    const priced = line.unitCost ? line : withFilledCost(line, defaultDisplayUnitCost(material, quantityUomId), currency);
     return {
-      ...line,
+      ...priced,
       materialId: material.id,
       quantityUomId,
-      unitCost: line.unitCost || defaultDisplayUnitCost(material, quantityUomId),
       warehouseId:
         material.warehouseId && warehouses.some((warehouse) => warehouse.id === material.warehouseId)
           ? material.warehouseId
@@ -416,7 +460,8 @@ function ReceiptEditor({
         )
       );
     },
-    [rememberMaterial, warehouses]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rememberMaterial, warehouses, currency?.code, currency?.rate]
   );
 
   const handleRequestCreateMaterial = useCallback((lineId: string, suggestedName: string) => {
@@ -458,12 +503,9 @@ function ReceiptEditor({
           if (field === 'quantityUomId') {
             const material = getMaterial(line.materialId);
             if (material) {
-              updated.unitCost = convertLineUnitCost(
-                line.unitCost,
-                material,
-                line.quantityUomId,
-                value
-              );
+              const priced = withCostForUnit(line, material, value, currency);
+              updated.unitCost = priced.unitCost;
+              updated.pricedFrom = priced.pricedFrom;
               updated.quantity = convertLineQuantity(
                 line.quantity,
                 material,
@@ -493,6 +535,18 @@ function ReceiptEditor({
         isCorrectionMode
       )
     );
+  };
+
+  const changeCurrency = (next: DocumentCurrency | undefined) => {
+    setLines((prev) => prev.map((line) => (hasFilledCost(line, currency) ? withFilledCost(line, String(line.pricedFrom), next) : line)));
+    setCurrency(next);
+  };
+
+  /** What the LPO says the line costs, in the bill's currency. */
+  const orderedCost = (orderLine: LocalPurchaseOrderDetail['lines'][number]) => {
+    if (!isForeign(currency)) return orderLine.unitCost;
+    if (orderLine.currencyUnitCost != null && selectedPurchaseOrder?.document?.currency?.code === currency.code) return orderLine.currencyUnitCost;
+    return Number(lpoPrice(orderLine.unitCost, { currency }));
   };
 
   const lineTotal = (line: LineItem) => {
@@ -525,7 +579,7 @@ function ReceiptEditor({
         unitCost: Number(line.unitCost),
         quantityUomId: line.quantityUomId,
         orderLine: orderLine
-          ? { openQty: orderLine.openQty, unitCost: orderLine.unitCost, quantityUomId: orderLine.quantityUomId }
+          ? { openQty: orderLine.openQty, unitCost: orderedCost(orderLine), quantityUomId: orderLine.quantityUomId }
           : null,
       });
       marks[line.id] = {
@@ -536,7 +590,8 @@ function ReceiptEditor({
       };
     }
     return marks;
-  }, [localPurchaseOrderId, selectedPurchaseOrder, validLines]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [localPurchaseOrderId, selectedPurchaseOrder, validLines, currency?.code, currency?.rate]);
 
   const missingPurchaseOrderLines = useMemo(() => {
     if (!localPurchaseOrderId || !selectedPurchaseOrder || selectedPurchaseOrder.id !== localPurchaseOrderId) return [];
@@ -546,12 +601,17 @@ function ReceiptEditor({
   }, [localPurchaseOrderId, selectedPurchaseOrder, validLines]);
 
   const subtotalFils = useMemo(
-    () => pricedSubtotalFils(lines.map((line) => lineTotal(line))),
-    [lines]
+    () => (decimals === 2
+      ? pricedSubtotalFils(lines.map((line) => lineTotal(line)))
+      : Math.round((lines.reduce((sum, line) => sum + lineTotal(line), 0) + Number.EPSILON) * 10 ** decimals)),
+    [decimals, lines]
   );
   const taxFils = includeTax && hundredths != null ? vatFils(subtotalFils, hundredths) : 0;
   const taxAmount = Number(filsToDecimalString(taxFils));
   const billAmount = Number(filsToDecimalString(subtotalFils + taxFils));
+  const billRate = documentRate({ currency });
+  const convertedBill = billRate == null ? null : toBaseFils(subtotalFils + taxFils, decimals, billRate);
+  const amountText = (minor: number) => (isForeign(currency) ? filsText(minor, decimals) : filsToDecimalString(minor));
   const totalQtyLines = validLines.length;
   const totalUnits = useMemo(
     () => validLines.reduce((sum, line) => sum + (parseFloat(line.quantity) || 0), 0),
@@ -637,9 +697,9 @@ function ReceiptEditor({
         supplierInvoiceNumber: normalizedSupplierInvoiceNumber,
         notes: notes || undefined,
         date,
-        billAmount,
+        // A bill in another currency is put in the default one by the server.
+        ...(isForeign(currency) ? { currency } : { billAmount, taxAmount }),
         includeTax,
-        taxAmount,
         lines: validLines.map((line) => ({
           materialId: line.materialId,
           quantity: parseFloat(line.quantity) || 0,
@@ -898,6 +958,21 @@ function ReceiptEditor({
               />
             </div>
 
+            <div>
+              <span className="block text-xs font-medium uppercase tracking-wide text-muted-foreground">Currency</span>
+              <DocumentCurrencyButton
+                value={currency}
+                base={companyCurrency}
+                disabled={isCorrectionMode}
+                totalMinor={(next) => {
+                  const amounts = lines.map((line) => lineTotal(hasFilledCost(line, currency) ? withFilledCost(line, String(line.pricedFrom), next) : line));
+                  const minor = Math.round((amounts.reduce((sum, amount) => sum + amount, 0) + Number.EPSILON) * 10 ** documentDecimals({ currency: next }));
+                  return minor + (includeTax && hundredths != null ? vatFils(minor, hundredths) : 0);
+                }}
+                onApply={changeCurrency}
+              />
+            </div>
+
             <div className="sm:col-span-2 xl:col-span-3">
               <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-muted-foreground">
                 Notes / remarks
@@ -943,6 +1018,7 @@ function ReceiptEditor({
           emptyMessage="No receipt items yet. Search for a material on the first row to start."
           duplicateMaterialIds={duplicateMaterials}
           lineMarks={lineMarks}
+          currencyCode={currencyCode}
           onUpdateLine={updateLine}
           canCreateMaterial={canCreateMaterial && !isCorrectionMode}
           onRequestCreateMaterial={handleRequestCreateMaterial}
@@ -982,7 +1058,7 @@ function ReceiptEditor({
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="rounded-lg border border-border bg-muted/30 px-3 py-2.5">
                   <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Subtotal</p>
-                  <p className="mt-1 text-sm font-medium text-foreground">AED {filsToDecimalString(subtotalFils)}</p>
+                  <p className="mt-1 text-sm font-medium text-foreground">{currencyCode} {amountText(subtotalFils)}</p>
                 </div>
 
                 <label className="flex items-start gap-3 rounded-lg border border-border bg-muted/30 px-3 py-2.5">
@@ -1007,12 +1083,18 @@ function ReceiptEditor({
                 <div className="rounded-lg border border-primary/30 bg-primary/5 px-4 py-2.5">
                   <div className="flex items-center justify-between text-sm">
                     <span className="text-muted-foreground">Tax</span>
-                    <span className="font-mono text-foreground">AED {filsToDecimalString(taxFils)}</span>
+                    <span className="font-mono text-foreground">{currencyCode} {amountText(taxFils)}</span>
                   </div>
                   <div className="mt-2 flex items-center justify-between border-t border-border pt-2">
                     <span className="font-medium text-foreground">Bill amount</span>
-                    <span className="font-mono text-lg font-semibold text-primary">AED {filsToDecimalString(subtotalFils + taxFils)}</span>
+                    <span className="font-mono text-lg font-semibold text-primary">{currencyCode} {amountText(subtotalFils + taxFils)}</span>
                   </div>
+                  {isForeign(currency) && convertedBill != null ? (
+                    <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
+                      <span>{rateText(currency)}</span>
+                      <span className="font-mono">{companyCurrency} {filsToDecimalString(convertedBill)}</span>
+                    </div>
+                  ) : null}
                 </div>
               </div>
 
@@ -1079,11 +1161,25 @@ export default function ReceiveStockPage() {
     skip: !loadedReceiptNumber,
   });
 
+  const companyCurrency = useCompanyCurrency();
+  const hasConsumedLines =
+    receiptEntry?.materials?.some(
+      (material) => material.quantityAvailable < material.quantityReceived - 0.0005
+    ) ?? false;
+  /** A bill in another currency opens in it. A correction is made in the default currency. */
+  const billCurrency = !hasConsumedLines && receiptEntry?.currencyCode && receiptEntry.exchangeRate
+    && receiptEntry.materials.every((line) => line.currencyUnitCost != null)
+    ? { code: receiptEntry.currencyCode, rate: receiptEntry.exchangeRate, base: companyCurrency }
+    : undefined;
+  const inBillCurrency = Boolean(billCurrency);
+
   const initialLines = useMemo<LineItem[]>(() => {
     if (!receiptEntry?.materials?.length) return [emptyLine()];
     return receiptEntry.materials.map((line) => {
       const quantity = String(line.displayQuantity ?? line.quantityReceived ?? '');
-      const unitCost = String(line.displayUnitCost ?? line.unitCost ?? '');
+      const unitCost = inBillCurrency
+        ? String(line.currencyUnitCost)
+        : String(line.currencyUnitCost != null ? Number((line.displayUnitCost ?? line.unitCost).toFixed(6)) : line.displayUnitCost ?? line.unitCost ?? '');
       const billQuantity = String(line.billQuantity ?? line.displayQuantity ?? line.quantityReceived ?? '');
       return {
         id: line.batchId || uid(),
@@ -1099,7 +1195,7 @@ export default function ReceiveStockPage() {
         quantityConsumed: line.quantityConsumed ?? Math.max(0, line.quantityReceived - line.quantityAvailable),
       };
     });
-  }, [receiptEntry]);
+  }, [inBillCurrency, receiptEntry]);
 
   if ((isViewMode || isEditMode) && isLoading) {
     return (
@@ -1151,11 +1247,6 @@ export default function ReceiveStockPage() {
     return <ReceiptReadOnlyView entry={receiptEntry} showCancelled />;
   }
 
-  const hasConsumedLines =
-    receiptEntry?.materials?.some(
-      (material) => material.quantityAvailable < material.quantityReceived - 0.0005
-    ) ?? false;
-
   const linkedLpoId = (isEditMode ? receiptEntry?.localPurchaseOrderId : searchParams.get('lpo')) || '';
 
   return (
@@ -1169,6 +1260,7 @@ export default function ReceiveStockPage() {
       initialDate={receiptEntry ? new Date(receiptEntry.receivedDate).toISOString().split('T')[0] : dubaiTodayYmd()}
       initialNotes={receiptEntry?.notes || ''}
       initialLines={initialLines}
+      initialCurrency={billCurrency}
       isEditMode={isEditMode}
       editReceiptNumber={editReceiptNumber}
       isCorrectionMode={isEditMode && hasConsumedLines}
