@@ -1,0 +1,70 @@
+import { batchStocklist, type BatchStocklistMaterial } from '@/lib/stock/batchStocklist';
+import { batchStocklistLines } from '@/lib/stock/batchStocklistExport';
+import { materialBatchStock, type MaterialBatchInput } from '@/lib/stock/materialBatchStock';
+
+const warehouses = [{ id: 'w1', name: 'Main' }, { id: 'w2', name: 'Yard' }];
+
+function batch(id: string, warehouseId: string | null, quantityAvailable: number, unitCost: number, received: string, created = received): MaterialBatchInput {
+  return {
+    id, batchNumber: `BATCH-${id}`, warehouseId, warehouseName: null, quantityAvailable, unitCost,
+    receiptNumber: `R-${id}`, supplierName: 'Supplier', transfer: null, receivedDate: new Date(received), createdAt: new Date(created),
+  };
+}
+
+function material(over: Partial<BatchStocklistMaterial>): BatchStocklistMaterial {
+  return { id: 'm1', name: 'Acetone', unit: 'kg', unitCost: 2, currentStock: 0, batches: [], stocks: [], ...over };
+}
+
+describe('batchStocklist', () => {
+  const acetone = material({
+    currentStock: 160,
+    stocks: [{ warehouseId: 'w1', quantity: 140 }, { warehouseId: 'w2', quantity: 20 }],
+    batches: [
+      batch('late', 'w1', 60, 6, '2026-12-18', '2026-12-18T10:00:00Z'),
+      batch('early', 'w1', 40, 5.5, '2026-12-18', '2026-12-18T09:00:00Z'),
+      batch('old', 'w1', 40, 5, '2026-12-05'),
+      batch('empty', 'w1', 0, 9, '2026-12-01'),
+      batch('yard', 'w2', 20, 7, '2026-12-01'),
+    ],
+  });
+
+  it('groups by warehouse and item, in the order batches go out', () => {
+    const stock = batchStocklist({ warehouses, materials: [acetone] });
+    expect(stock.warehouses.map((group) => [group.name, group.value, group.items[0].quantity, group.items[0].rows.map((row) => row.id)])).toEqual([
+      ['Main', 780, 140, ['old', 'early', 'late']],
+      ['Yard', 140, 20, ['yard']],
+    ]);
+    expect(stock.value).toBe(920);
+  });
+
+  it('gives only the chosen warehouse, with its own total', () => {
+    const stock = batchStocklist({ warehouses, materials: [acetone], warehouseId: 'w2' });
+    expect(stock.warehouses.map((group) => group.name)).toEqual(['Yard']);
+    expect(stock.value).toBe(140);
+  });
+
+  it('adds up to the stock value of the item, also without batches, below zero and outside a warehouse', () => {
+    const cases = [
+      acetone,
+      material({ currentStock: 15, stocks: [{ warehouseId: 'w1', quantity: 15 }], batches: [batch('a', 'w1', 10, 3, '2026-01-01')] }),
+      material({ currentStock: -4, stocks: [{ warehouseId: 'w1', quantity: -4 }] }),
+      material({ currentStock: 10, stocks: [{ warehouseId: 'w1', quantity: 7 }], batches: [batch('a', 'w1', 7, 3.3333333333, '2026-01-01'), batch('b', null, 1, 4, '2026-01-01')] }),
+      material({ currentStock: 3, stocks: [{ warehouseId: 'w1', quantity: 2 }, { warehouseId: 'w2', quantity: 1 }], batches: [batch('a', 'w1', 1, 33.3333333333, '2026-01-01'), batch('b', 'w1', 1, 33.3333333333, '2026-01-02'), batch('c', 'w2', 1, 33.3333333333, '2026-01-01')] }),
+    ];
+    for (const item of cases) {
+      const stock = batchStocklist({ warehouses, materials: [item] });
+      const rows = stock.warehouses.flatMap((group) => group.items.flatMap((entry) => entry.rows));
+      expect(stock.value).toBe(materialBatchStock(item).value);
+      expect(Math.round(rows.reduce((sum, row) => sum + row.value, 0) * 100) / 100).toBe(stock.value);
+      expect(rows.reduce((sum, row) => sum + row.quantity, 0)).toBeCloseTo(item.currentStock, 3);
+    }
+  });
+
+  it('puts every batch and total in the file', () => {
+    const lines = batchStocklistLines(batchStocklist({ warehouses, materials: [acetone] }));
+    expect(lines.map((line) => (line.kind === 'total' ? `${line.label} ${line.value}` : `${line.warehouse} ${line.batch} ${line.value}`))).toEqual([
+      'Main Receipt R-old 200', 'Main Receipt R-early 220', 'Main Receipt R-late 360', 'Main total 780',
+      'Yard Receipt R-yard 140', 'Yard total 140', 'Grand total 920',
+    ]);
+  });
+});

@@ -1,4 +1,4 @@
-import { calculateFIFOConsumption } from '@/lib/utils/fifoConsumption';
+import { calculateFIFOConsumption, FIFO_BATCH_ORDER } from '@/lib/utils/fifoConsumption';
 import { buildTransactionActorFields, type AuditActorUser } from '@/lib/utils/auditActor';
 import { decimalToNumberOrZero, roundStockQty } from '@/lib/utils/decimal';
 import { resolveQuantityToBase } from '@/lib/utils/materialUomDb';
@@ -176,7 +176,7 @@ export async function executeWarehouseTransferBatch(
         warehouseId: sourceWarehouse.warehouseId,
         quantityAvailable: { gt: 0 },
       },
-      orderBy: [{ receivedDate: 'asc' }, { createdAt: 'asc' }],
+      orderBy: FIFO_BATCH_ORDER,
     });
 
     // Stock from before layers were kept gets one opening layer, the same as on dispatch.

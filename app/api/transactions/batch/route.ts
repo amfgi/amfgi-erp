@@ -17,7 +17,7 @@ import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 import { buildTransactionActorFields } from '@/lib/utils/auditActor';
 import { decimalEqualsNullable, decimalToNumber, decimalToNumberOrZero, toStockQtyDecimal } from '@/lib/utils/decimal';
 import { z } from 'zod';
-import { calculateFIFOConsumption } from '@/lib/utils/fifoConsumption';
+import { calculateFIFOConsumption, FIFO_BATCH_ORDER } from '@/lib/utils/fifoConsumption';
 import { createBatchData } from '@/lib/utils/stockBatchManagement';
 import {
   consumeTransactionBatchQuantities,
@@ -904,9 +904,7 @@ export async function POST(req: Request) {
                 gt: 0,
               },
             },
-            orderBy: {
-              receivedDate: 'asc',
-            },
+            orderBy: FIFO_BATCH_ORDER,
           });
 
           // If no batches exist but warehouse stock > 0, create an opening batch for that warehouse.

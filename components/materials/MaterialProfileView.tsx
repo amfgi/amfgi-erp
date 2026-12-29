@@ -8,6 +8,7 @@ import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
 
 import { useBreadcrumbLabel } from '@/components/layout/BreadcrumbLabel';
+import MaterialBatchStock from '@/components/materials/MaterialBatchStock';
 import MaterialChangeLog from '@/components/materials/MaterialChangeLog';
 import MaterialDeleteModal from '@/components/materials/MaterialDeleteModal';
 import MaterialFiles from '@/components/materials/MaterialFiles';
@@ -218,6 +219,8 @@ function Overview({
   return (
     <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
       <div className="flex min-w-0 flex-col gap-5">
+        <MaterialBatchStock material={material} currencyCode={currencyCode} />
+
         {warehouses.length > 1 ? (
           <section className={cn(materialCard, 'p-5 sm:p-6')}>
             <h2 className={materialHeading}>Stock by warehouse</h2>

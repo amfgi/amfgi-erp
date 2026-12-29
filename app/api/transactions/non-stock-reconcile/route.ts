@@ -4,7 +4,7 @@ import { prisma } from '@/lib/db/prisma';
 import { parseListLimit, parseListOffset } from '@/lib/pagination/serverList';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 import { buildTransactionActorFields } from '@/lib/utils/auditActor';
-import { calculateFIFOConsumption } from '@/lib/utils/fifoConsumption';
+import { calculateFIFOConsumption, FIFO_BATCH_ORDER } from '@/lib/utils/fifoConsumption';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { resolveQuantityToBase } from '@/lib/utils/materialUomDb';
 import { applyMaterialWarehouseDelta, resolveEffectiveWarehouse } from '@/lib/warehouses/stockWarehouses';
@@ -358,7 +358,7 @@ export async function POST(req: Request) {
             warehouseId: effectiveWarehouse.warehouseId,
             quantityAvailable: { gt: 0 },
           },
-          orderBy: { receivedDate: 'asc' },
+          orderBy: FIFO_BATCH_ORDER,
         });
 
         // If no batches exist but warehouse stock > 0, create an opening batch for that warehouse.

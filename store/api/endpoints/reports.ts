@@ -1,4 +1,5 @@
 import type { DashboardOverview } from '@/lib/dashboard/overview';
+import type { BatchStocklist } from '@/lib/stock/batchStocklist';
 
 import { appApi } from '../appApi';
 
@@ -67,6 +68,8 @@ export interface InventoryByWarehouseResponse {
   warehouseColumns: InventoryByWarehouseWarehouseCol[];
   rows: InventoryByWarehouseRow[];
 }
+
+export type BatchStocklistResponse = BatchStocklist & { currencyCode: string };
 
 export interface StockIntegrityRow {
   materialId: string;
@@ -474,6 +477,17 @@ export const reportsApi = appApi.injectEndpoints({
       providesTags: ['Material', 'Warehouse'],
     }),
 
+    getBatchStocklist: builder.query<BatchStocklistResponse, { search?: string; warehouseId?: string }>({
+      query: ({ search, warehouseId }) => {
+        const params = new URLSearchParams();
+        if (search?.trim()) params.set('search', search.trim());
+        if (warehouseId && warehouseId !== 'all') params.set('warehouseId', warehouseId);
+        return `/reports/inventory-by-warehouse/batches?${params.toString()}`;
+      },
+      transformResponse: (r: { data: BatchStocklistResponse }) => r.data,
+      providesTags: ['Material', 'StockBatch', 'Warehouse'],
+    }),
+
     getStockIntegrity: builder.query<StockIntegrityResponse, void>({
       query: () => '/reports/stock-integrity',
       transformResponse: (r: { data: StockIntegrityResponse }) => r.data,
@@ -627,6 +641,8 @@ export const {
   useGetSupplierTraceabilityQuery,
   useGetInventoryByWarehouseQuery,
   useGetInventoryByWarehousePageQuery,
+  useGetBatchStocklistQuery,
+  useLazyGetBatchStocklistQuery,
   useGetStockIntegrityQuery,
   useGetStockIntegrityPageQuery,
   useGetStockExceptionsQuery,

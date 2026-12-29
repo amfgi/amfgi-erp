@@ -3,6 +3,7 @@ import type {
   MaterialColumnClassification,
 } from '@/lib/import-export/materialColumnUpdate';
 import { LIST_PAGE_SIZE_OPTIONS } from '@/lib/pagination/serverList';
+import type { MaterialBatchStock } from '@/lib/stock/materialBatchStock';
 import { appApi } from '../appApi';
 
 export const MATERIAL_PAGE_SIZE_OPTIONS = LIST_PAGE_SIZE_OPTIONS;
@@ -86,6 +87,8 @@ export interface Material {
   inventoryAccountProblem?: string | null;
   /** What the stock on hand is worth. Only on a single material. */
   stockValue?: number;
+  /** The batches that still hold stock. Only on a single material. */
+  batchStock?: MaterialBatchStock;
   createdAt?: string | Date;
   updatedAt?: string | Date;
   materialUoms?: MaterialUomDto[];

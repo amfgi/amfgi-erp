@@ -1,4 +1,12 @@
+import type { Prisma } from '@prisma/client';
 import { roundStockQty } from './decimal';
+
+/** The order batches go out: by received date, and on the same date the one entered first. */
+export const FIFO_BATCH_ORDER: Prisma.StockBatchOrderByWithRelationInput[] = [
+  { receivedDate: 'asc' },
+  { createdAt: 'asc' },
+  { id: 'asc' },
+];
 
 interface StockBatch {
   _id?: any; // Can be ObjectId (MongoDB) or string (Prisma)
@@ -37,7 +45,7 @@ export function calculateFIFOConsumption(
     };
   }
 
-  // Sort by received date (oldest first) - FIFO
+  // Sort by received date (oldest first) - FIFO. Batches of the same date keep the order they came in (FIFO_BATCH_ORDER).
   const sortedBatches = [...batches].sort(
     (a, b) => new Date(a.receivedDate).getTime() - new Date(b.receivedDate).getTime()
   );

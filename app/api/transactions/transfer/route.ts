@@ -5,7 +5,7 @@
 import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
-import { calculateFIFOConsumption } from '@/lib/utils/fifoConsumption';
+import { calculateFIFOConsumption, FIFO_BATCH_ORDER } from '@/lib/utils/fifoConsumption';
 import { buildTransactionActorFields } from '@/lib/utils/auditActor';
 import { decimalEqualsNullable, decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { resolveQuantityToBase } from '@/lib/utils/materialUomDb';
@@ -177,7 +177,7 @@ export async function POST(req: Request) {
           warehouseId: sourceWarehouse.warehouseId,
           quantityAvailable: { gt: 0 },
         },
-        orderBy: [{ receivedDate: 'asc' }, { createdAt: 'asc' }],
+        orderBy: FIFO_BATCH_ORDER,
       });
 
       if (sourceBatches.length === 0 && sourceCurrentStock > 0) {

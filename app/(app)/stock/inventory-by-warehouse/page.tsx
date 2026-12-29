@@ -5,6 +5,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import toast from 'react-hot-toast';
+import { BatchStocklistTable } from '@/components/stock/BatchStocklistTable';
 import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
 import ResponsiveDialog from '@/components/ui/ResponsiveDialog';
 import { Button } from '@/components/ui/shadcn/button';
@@ -17,7 +18,7 @@ import {
   type ItemwiseStocklistRow,
   type ItemwiseStocklistWarehouse,
 } from '@/lib/stock/itemwiseStocklistExport';
-import { useGetInventoryByWarehousePageQuery } from '@/store/hooks';
+import { useGetBatchStocklistQuery, useGetInventoryByWarehousePageQuery, useLazyGetBatchStocklistQuery } from '@/store/hooks';
 
 import { DateField } from '@/components/ui/DateField';
 function roundQty(value: number) {
@@ -59,6 +60,8 @@ export default function InventoryByWarehousePage() {
     perms.includes('transaction.stock_in') ||
     perms.includes('transaction.stock_out');
 
+  const [view, setView] = useState<'item' | 'batch'>('item');
+  const byBatch = view === 'batch';
   const [search, setSearch] = useState('');
   const [warehouseFilter, setWarehouseFilter] = useState<string>('all');
   const [stockOnMode, setStockOnMode] = useState<'date' | 'month'>('date');
@@ -104,6 +107,12 @@ export default function InventoryByWarehousePage() {
     },
     { skip: !canView },
   );
+
+  const batchQuery = useGetBatchStocklistQuery(
+    { search: deferredSearch, warehouseId: warehouseFilter },
+    { skip: !canView || !byBatch, refetchOnMountOrArgChange: true },
+  );
+  const [loadBatchStocklist] = useLazyGetBatchStocklistQuery();
 
   const stocklistAwaiting = isAwaitingFirstResult({
     data,
@@ -167,6 +176,39 @@ export default function InventoryByWarehousePage() {
     }
   }
 
+  async function downloadBatchStocklist(format: 'excel' | 'pdf') {
+    if (exportLock.current) return;
+    exportLock.current = true;
+    setExporting(format);
+    try {
+      const [stock, { buildBatchStocklistExcel, buildBatchStocklistPdf }, { downloadLedgerBlob }] = await Promise.all([
+        loadBatchStocklist({ search, warehouseId: warehouseFilter }).unwrap(),
+        import('@/lib/stock/batchStocklistExport'),
+        import('@/lib/accounting/ledgerExport'),
+      ]);
+      const input = {
+        companyName: session?.user?.activeCompanyName ?? '',
+        currencyCode: stock.currencyCode,
+        warehouseFilter:
+          warehouseFilter === 'all' ? 'All' : warehouseColumns.find((row) => row.id === warehouseFilter)?.name ?? '',
+        search: search.trim(),
+        date: today,
+        stock,
+      };
+      const blob = format === 'excel' ? buildBatchStocklistExcel(input) : await buildBatchStocklistPdf(input);
+      downloadLedgerBlob(blob, `batchwise-stocklist-${today}.${format === 'excel' ? 'xlsx' : 'pdf'}`);
+      toast.success(format === 'excel' ? 'Excel downloaded' : 'PDF downloaded');
+      setExportOpen(false);
+    } catch {
+      toast.error('Could not build the stocklist');
+    } finally {
+      exportLock.current = false;
+      setExporting(null);
+    }
+  }
+
+  const download = byBatch ? downloadBatchStocklist : downloadStocklist;
+
   const visibleWarehouses = useMemo(() => {
     if (warehouseFilter === 'all') return warehouseColumns;
     return warehouseColumns.filter((w) => w.id === warehouseFilter);
@@ -212,10 +254,30 @@ export default function InventoryByWarehousePage() {
             Inventory by warehouse
           </h1>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600 dark:text-slate-400">
-            Each item is one row. Warehouse columns show quantity, including zero. Total is the quantity on this
-            sheet, and value is that total times the unit cost.
+            {byBatch
+              ? 'Every batch that still has stock, by warehouse and item. The oldest batch is on top and goes out first. Value is at the price of each batch.'
+              : 'Each item is one row. Warehouse columns show quantity, including zero. Total is the quantity on this sheet, and value is that total times the unit cost.'}
           </p>
-          {periodLabel ? (
+          <div role="group" aria-label="View" className="mt-3 inline-flex rounded-lg border border-slate-200 p-0.5 dark:border-slate-600">
+            {([['item', 'Item wise'], ['batch', 'Batch wise']] as const).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={view === value}
+                onClick={() => setView(value)}
+                className={`rounded-md px-3 py-1.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+                  view === value
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {byBatch ? (
+            <p className="mt-2 text-sm font-medium text-emerald-800 dark:text-emerald-200">Stock on {formatDate(today)}</p>
+          ) : periodLabel ? (
             <p className="mt-2 text-sm font-medium text-emerald-800 dark:text-emerald-200">Stock on {periodLabel}</p>
           ) : null}
           <div className="mt-4 flex flex-wrap items-end gap-3">
@@ -244,7 +306,7 @@ export default function InventoryByWarehousePage() {
                 ))}
               </select>
             </div>
-            <div>
+            {byBatch ? null : <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">Stock on</label>
               <select
                 value={stockOnMode}
@@ -254,8 +316,8 @@ export default function InventoryByWarehousePage() {
                 <option value="date">Date</option>
                 <option value="month">Month</option>
               </select>
-            </div>
-            {stockOnMode === 'date' ? (
+            </div>}
+            {!byBatch && stockOnMode === 'date' ? (
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">Date</label>
                 <DateField
@@ -265,7 +327,7 @@ export default function InventoryByWarehousePage() {
                 />
               </div>
             ) : null}
-            {stockOnMode === 'month' ? (
+            {!byBatch && stockOnMode === 'month' ? (
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">Month</label>
                 <input
@@ -278,7 +340,7 @@ export default function InventoryByWarehousePage() {
             ) : null}
             <button
               type="button"
-              onClick={() => void refetch()}
+              onClick={() => void (byBatch ? batchQuery.refetch() : refetch())}
               className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
             >
               Refresh
@@ -294,7 +356,17 @@ export default function InventoryByWarehousePage() {
         </div>
 
         <div className="p-4 sm:p-5">
-          {isError ? (
+          {byBatch ? (
+            batchQuery.isError ? (
+              <p className="text-sm text-red-600 dark:text-red-400">Could not load data. Try refresh.</p>
+            ) : !batchQuery.currentData ? (
+              <p className="px-4 py-10 text-center text-sm text-slate-500 dark:text-slate-400">Loading…</p>
+            ) : batchQuery.currentData.warehouses.length === 0 ? (
+              <p className="px-4 py-10 text-center text-sm text-slate-500 dark:text-slate-400">No stock matches your filters.</p>
+            ) : (
+              <BatchStocklistTable stock={batchQuery.currentData} currencyCode={batchQuery.currentData.currencyCode} />
+            )
+          ) : isError ? (
             <p className="text-sm text-red-600 dark:text-red-400">Could not load data. Try refresh.</p>
           ) : (
             <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
@@ -400,7 +472,7 @@ export default function InventoryByWarehousePage() {
             </div>
           )}
         </div>
-        {totalRows > 0 ? (
+        {!byBatch && totalRows > 0 ? (
           <DirectoryListPagination
             className="border-t border-slate-200 px-4 py-3 dark:border-slate-800"
             page={page}
@@ -416,26 +488,28 @@ export default function InventoryByWarehousePage() {
         ) : null}
       </section>
 
-      <p className="text-xs text-slate-500 dark:text-slate-500">
+      {byBatch ? null : <p className="text-xs text-slate-500 dark:text-slate-500">
         For FIFO layers and receipt-level detail, open{' '}
         <Link href="/stock/stock-batches" className="text-emerald-700 underline dark:text-emerald-300">
           Stock batches
         </Link>
         . Showing {totalRows} material{totalRows === 1 ? '' : 's'} matching filters.
-      </p>
+      </p>}
 
       <ResponsiveDialog open={exportOpen} onClose={() => { if (!exporting) setExportOpen(false); }} size="sm">
         <div className="px-5 py-5">
-          <h2 className="text-lg font-semibold text-foreground">Itemwise stocklist</h2>
+          <h2 className="text-lg font-semibold text-foreground">{byBatch ? 'Batchwise stocklist' : 'Itemwise stocklist'}</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Each item is one row. Every warehouse has a quantity column, and zero is shown as 0, followed by the total quantity, last purchase price, and value.
-            {periodLabel ? ` Quantities are the stock on ${periodLabel}.` : ''}
+            {byBatch
+              ? 'Each batch with stock is one row, by warehouse and item, with its price and value. The search and warehouse you chose are used.'
+              : 'Each item is one row. Every warehouse has a quantity column, and zero is shown as 0, followed by the total quantity, last purchase price, and value.'}
+            {!byBatch && periodLabel ? ` Quantities are the stock on ${periodLabel}.` : ''}
           </p>
           <div className="mt-5 grid grid-cols-2 gap-2">
-            <Button type="button" variant="outline" loading={exporting === 'excel'} disabled={exporting !== null} onClick={() => void downloadStocklist('excel')}>
+            <Button type="button" variant="outline" loading={exporting === 'excel'} disabled={exporting !== null} onClick={() => void download('excel')}>
               Excel
             </Button>
-            <Button type="button" loading={exporting === 'pdf'} disabled={exporting !== null} onClick={() => void downloadStocklist('pdf')}>
+            <Button type="button" loading={exporting === 'pdf'} disabled={exporting !== null} onClick={() => void download('pdf')}>
               PDF
             </Button>
           </div>

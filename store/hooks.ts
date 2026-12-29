@@ -231,6 +231,8 @@ export {
   useGetSupplierTraceabilityQuery,
   useGetInventoryByWarehouseQuery,
   useGetInventoryByWarehousePageQuery,
+  useGetBatchStocklistQuery,
+  useLazyGetBatchStocklistQuery,
   useGetStockIntegrityQuery,
   useGetStockIntegrityPageQuery,
   useGetStockExceptionsQuery,

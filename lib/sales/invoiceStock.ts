@@ -6,7 +6,7 @@ import { SalesError } from '@/lib/sales/service';
 import { reverseAndDeleteStockTransaction } from '@/lib/stock/reverseAndDeleteTransaction';
 import { buildTransactionActorFields, type AuditActorUser } from '@/lib/utils/auditActor';
 import { decimalToNumberOrZero, roundStockQty, toStockQtyDecimal } from '@/lib/utils/decimal';
-import { calculateFIFOConsumption } from '@/lib/utils/fifoConsumption';
+import { calculateFIFOConsumption, FIFO_BATCH_ORDER } from '@/lib/utils/fifoConsumption';
 import { computeFactorToBase } from '@/lib/utils/materialUom';
 import { consumeTransactionBatchQuantities, createTransactionBatchRecords } from '@/lib/utils/transactionBatchLinks';
 import { applyMaterialWarehouseDelta, resolveEffectiveWarehouse } from '@/lib/warehouses/stockWarehouses';
@@ -117,7 +117,7 @@ export async function takeInvoiceStock(
         select: { currentStock: true },
       }))?.currentStock,
     );
-    let batches = await tx.stockBatch.findMany({ where: { ...place, quantityAvailable: { gt: 0 } }, orderBy: { receivedDate: 'asc' } });
+    let batches = await tx.stockBatch.findMany({ where: { ...place, quantityAvailable: { gt: 0 } }, orderBy: FIFO_BATCH_ORDER });
     // Stock from before batches were kept gets one batch at the material's price, as a dispatch does.
     if (batches.length === 0 && onHand > 0) {
       const unitCost = decimalToNumberOrZero(material.unitCost);

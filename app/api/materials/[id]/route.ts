@@ -9,6 +9,8 @@ import {
   countMaterialBlockingLinks,
   permanentlyDeleteMaterial,
 } from '@/lib/materials/permanentlyDeleteMaterial';
+import { materialBatchStock } from '@/lib/stock/materialBatchStock';
+import { transferIdFromMeta, warehouseTransferRefs } from '@/lib/stock/warehouseTransferDocument';
 import { saveTradeUnits } from '@/lib/materials/materialUnits';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
 import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
@@ -113,6 +115,23 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
           warehouse: { select: { name: true } },
         },
       },
+      stockBatches: {
+        where: { quantityAvailable: { not: 0 } },
+        select: {
+          id: true,
+          batchNumber: true,
+          warehouseId: true,
+          quantityAvailable: true,
+          unitCost: true,
+          receiptNumber: true,
+          supplier: true,
+          meta: true,
+          receivedDate: true,
+          createdAt: true,
+          warehouse: { select: { name: true } },
+          supplierRef: { select: { name: true } },
+        },
+      },
     },
   });
 
@@ -120,6 +139,11 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     return errorResponse('Material not found', 404);
   }
 
+  const transfers = await warehouseTransferRefs(
+    prisma,
+    companyId,
+    material.stockBatches.map((batch) => transferIdFromMeta(batch.meta)).filter((id): id is string => id !== null),
+  );
   const ledger = await materialLedgerStatus(prisma, companyId, {
     id: material.id,
     name: material.name,
@@ -128,10 +152,27 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     inventoryAccountId: material.inventoryAccountId,
   });
 
-  const { materialUoms, materialWarehouseStocks, ...rest } = material;
+  const { materialUoms, materialWarehouseStocks, stockBatches, ...rest } = material;
   return successResponse({
     ...rest,
     ...ledger,
+    batchStock: materialBatchStock({
+      currentStock: decimalToNumberOrZero(material.currentStock),
+      unitCost: decimalToNumberOrZero(material.unitCost),
+      batches: stockBatches.map((batch) => ({
+        id: batch.id,
+        batchNumber: batch.batchNumber,
+        warehouseId: batch.warehouseId,
+        warehouseName: batch.warehouse?.name ?? null,
+        quantityAvailable: decimalToNumberOrZero(batch.quantityAvailable),
+        unitCost: decimalToNumberOrZero(batch.unitCost),
+        receiptNumber: batch.receiptNumber,
+        supplierName: batch.supplierRef?.name ?? batch.supplier,
+        transfer: transfers.get(transferIdFromMeta(batch.meta) ?? '') ?? null,
+        receivedDate: batch.receivedDate,
+        createdAt: batch.createdAt,
+      })),
+    }),
     materialUoms: serializeMaterialUoms(materialUoms as MaterialUomWithUnit[]),
     materialWarehouseStocks: materialWarehouseStocks.map(({ warehouse, ...row }) => ({
       ...row,

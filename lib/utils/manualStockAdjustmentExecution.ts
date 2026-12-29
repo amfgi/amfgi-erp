@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { postStockAdjustmentEntry } from '@/lib/accounting/inventoryLedger';
-import { calculateFIFOConsumption } from '@/lib/utils/fifoConsumption';
+import { calculateFIFOConsumption, FIFO_BATCH_ORDER } from '@/lib/utils/fifoConsumption';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import {
   consumeTransactionBatchQuantities,
@@ -156,9 +156,7 @@ export async function applyManualStockAdjustmentApproval(args: {
         gt: 0,
       },
     },
-    orderBy: {
-      receivedDate: 'asc',
-    },
+    orderBy: FIFO_BATCH_ORDER,
   });
 
   if (batches.length === 0 && currentWarehouseStock > 0) {
