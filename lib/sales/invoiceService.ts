@@ -69,8 +69,8 @@ import { plainText } from '@/lib/sales/quotationDocument';
 import { companyCurrency, documentCurrencyProblem } from '@/lib/money/companyCurrency';
 import { documentInBase, documentRate, documentDecimals, AED_DOCUMENT, isForeign, toBaseFils, type DocumentCurrency } from '@/lib/money/documentCurrency';
 import { SalesError } from '@/lib/sales/service';
-import { minimumPriceProblem, newlyPricedLines, type MinimumPriceMaterial, type PricedLine } from '@/lib/materials/minimumPrice';
-import { serializeMaterialUoms } from '@/lib/utils/materialUom';
+import { loadMinimumPrices } from '@/lib/materials/loadMinimumPrices';
+import { minimumPriceProblem, newlyPricedLines, type PricedLine } from '@/lib/materials/minimumPrice';
 import { syncSectionData } from '@/lib/sales/sectionData';
 
 const invoiceInclude = {
@@ -432,25 +432,7 @@ async function nonStockLineIds(companyId: string, lines: ProformaLineInput[], de
 
 /** No line may be sold below its material's minimum sale price. Lines are in the sheet's currency. */
 async function assertMinimumPrices(db: Tx | typeof prisma, companyId: string, lines: PricedLine[], currency?: DocumentCurrency) {
-  const ids = [...new Set(lines.flatMap((line) => (line.materialId ? [line.materialId] : [])))];
-  if (ids.length === 0) return;
-  const rows = await db.material.findMany({
-    where: { companyId, id: { in: ids }, minSalePrice: { gt: 0 } },
-    select: {
-      id: true,
-      name: true,
-      unit: true,
-      stockType: true,
-      minSalePrice: true,
-      buyingUomId: true,
-      sellingUomId: true,
-      materialUoms: { include: { unit: { select: { id: true, name: true } } } },
-    },
-  });
-  const materials = new Map<string, MinimumPriceMaterial>(rows.map((row) => [
-    row.id,
-    { ...row, minSalePrice: Number(row.minSalePrice), materialUoms: serializeMaterialUoms(row.materialUoms) },
-  ]));
+  const materials = await loadMinimumPrices(db, companyId, lines.map((line) => line.materialId));
   const problem = minimumPriceProblem(lines, materials, { currency });
   if (problem) throw new SalesError(problem);
 }

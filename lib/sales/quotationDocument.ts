@@ -660,6 +660,19 @@ export function optionsFromDocument(document: QuotationDocument): QuotationOptio
   }));
 }
 
+/** The priced rows of every option, with the unit from a column the user named Unit or UOM. No price yet means no row here. */
+export function quotedPrices(document: QuotationDocument): Array<{ item: string; unit: string | null; unitPrice: number }> {
+  return optionBlocks(document).flatMap((block) => {
+    const unitColumn = (block.columns ?? []).find((column) => /^(units?|uom)$/i.test(plainText(column.name).replace(/\./g, '').trim()));
+    return block.rows.flatMap((row) => {
+      const unitPrice = Number(row.unitPrice);
+      const item = plainText(row.item) || plainText(row.description);
+      if (!item || !(unitPrice > 0)) return [];
+      return [{ item, unit: (unitColumn && plainText(row.extras?.[unitColumn.id]).trim()) || null, unitPrice }];
+    });
+  });
+}
+
 export function presetAlreadyUsed(document: QuotationDocument, type: 'terms' | 'scope' | 'specification') {
   return document.blocks.some((block) => block.type === type);
 }

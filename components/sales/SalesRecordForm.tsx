@@ -406,6 +406,8 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
   const [portalReady, setPortalReady] = useState(false);
   const [quotationDocument, setQuotationDocument] = useState<QuotationDocument | null>(null);
   const [quotationSaveState, setQuotationSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  /** Why the last quotation save was refused, shown above the sheet until it saves. */
+  const [quotationSaveError, setQuotationSaveError] = useState('');
   const [pdfBusy, setPdfBusy] = useState(false);
   const quotationDirty = useRef(false);
   const quotationReady = useRef(false);
@@ -534,7 +536,7 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
     }
     if (key === savedQuotationKey.current) {
       quotationDirty.current = false;
-      setQuotationSaveState((current) => (current === 'saving' ? 'saved' : current));
+      setQuotationSaveState((current) => (current === 'saving' || current === 'error' ? 'saved' : current));
       return;
     }
     quotationDirty.current = true;
@@ -560,7 +562,9 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
       const fail = (error: unknown) => {
         if (saveGeneration.current !== generation) return;
         setQuotationSaveState('error');
-        toast.error(apiError(error));
+        setQuotationSaveError(apiError(error));
+        // One toast that is replaced, as every pause in typing saves again.
+        toast.error(apiError(error), { id: 'quotation-save' });
       };
       const flight = (async () => {
         if (branchFlight.current) await branchFlight.current.catch(() => undefined);
@@ -631,6 +635,9 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
     if (!id || !quotationDocument || !sheetRef.current || pdfBusy) return;
     setPdfBusy(true);
     try {
+      // Saved first: a quotation that cannot be saved, such as one priced below a minimum, gives no PDF.
+      if (copy === 'quotation' && quotationEditable) await updateQuery({ id, body: quotationBody() }).unwrap();
+      if (!sheetRef.current) return;
       const result = await downloadQuotationPdf(sheetRef.current, quotationFileName(quotationDocument, record?.quotationNumber || ''));
       if (result === 'cancelled') return;
       toast.success('PDF downloaded');
@@ -641,9 +648,6 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
       setPdfBusy(false);
     }
     try {
-      if (copy === 'quotation' && quotationEditable) {
-        await updateQuery({ id, body: quotationBody() }).unwrap();
-      }
       if (copy === 'po' && purchaseOrderEditable) {
         await updateQuery({
           id,
@@ -1340,6 +1344,9 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
               </label>
             ) : <span />}
           </div>
+          {section === 'quotation' && quotationSaveState === 'error' && quotationSaveError ? (
+            <p role="alert" className="text-sm text-destructive">Not saved. {quotationSaveError}</p>
+          ) : null}
           {quotationDocument ? (
             <div ref={sheetRef} className={`min-w-0 transition-opacity duration-200 ease-out ${sheetVisible ? 'opacity-100' : 'opacity-0'}`}>
               <QuotationSheet

@@ -11,12 +11,17 @@ import { parsePartyListDateInput } from '@/lib/partyListsApi';
 import {
   optionsFromDocument,
   plainText,
+  quotedPrices,
   readQuotationDocument,
+  type QuotationDocument,
 } from './quotationDocument';
 import { canSeeStage, hidesPurchaseOrders, type SalesAccess } from './access';
 import { findSalesUser, listSalesUsers } from './salesUsers';
 import { allocateJobNumber } from '@/lib/jobs/allocateJobNumber';
 import { cleanLpoNumber, followJobLpoNumber } from '@/lib/jobs/jobLpoNumber';
+import { linkQuotedPrices, loadMinimumPrices } from '@/lib/materials/loadMinimumPrices';
+import { minimumPriceProblem } from '@/lib/materials/minimumPrice';
+import { defaultDocumentCurrency } from '@/lib/money/documentCurrency';
 import { assignNextDocumentNumber } from '@/lib/sales/nextDocumentSerial';
 import { latestIdsByType } from './quotationDocumentList';
 import { closureWorkDetail, writeSalesWorkLog } from './workLog';
@@ -413,6 +418,18 @@ function assertOptions(mode: SalesQuotationMode, options: SalesOptionInput[], fo
   }
 }
 
+/** No quoted item may be priced below its material's minimum sale price. A quotation is in the company's currency. */
+async function assertQuotedMinimums(companyId: string, document: QuotationDocument | null, options: SalesOptionInput[] | null = null) {
+  const quoted = document
+    ? quotedPrices(document)
+    : (options ?? []).flatMap((option) => option.lines.filter((line) => line.unitPrice > 0).map((line) => ({ item: line.item, unit: null, unitPrice: line.unitPrice })));
+  const lines = await linkQuotedPrices(prisma, companyId, quoted);
+  if (lines.length === 0) return;
+  const materials = await loadMinimumPrices(prisma, companyId, lines.map((line) => line.materialId));
+  const problem = minimumPriceProblem(lines, materials, { currency: defaultDocumentCurrency(await currencyFor(companyId)) });
+  if (problem) throw new SalesError(problem);
+}
+
 async function replaceOptions(
   tx: Prisma.TransactionClient,
   record: { id: string; companyId: string },
@@ -601,6 +618,7 @@ export async function updateSalesQuery(params: {
     const mode = documentOptions ? (documentOptions.length > 1 ? 'MULTIPLE' : 'SINGLE') : params.quotationMode ?? current.quotationMode;
     const options = documentOptions ?? params.options ?? null;
     if (options) assertOptions(mode, options, false);
+    await assertQuotedMinimums(params.companyId, savedDocument, options);
     await prisma.$transaction(async (tx) => {
       await lockSalesQuery(tx, params.companyId, current.id);
       const fresh = await tx.salesQuery.findFirst({
@@ -761,6 +779,7 @@ export async function reviseQuotation(params: {
   const documentOptions = savedDocument ? optionsFromDocument(savedDocument) : null;
   const mode = documentOptions ? (documentOptions.length > 1 ? 'MULTIPLE' : 'SINGLE') : current.quotationMode;
   if (documentOptions) assertOptions(mode, documentOptions, false);
+  if (savedDocument) await assertQuotedMinimums(companyId, savedDocument);
   let sourceLabel: string | null = null;
   if (params.fromRevisionId) {
     const source = await prisma.salesQuotationRevision.findFirst({
