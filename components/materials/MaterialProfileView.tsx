@@ -37,6 +37,7 @@ import {
 import { tradeUom } from '@/lib/materials/materialUnits';
 import { isNonStock } from '@/lib/materials/nonStock';
 import { P } from '@/lib/permissions';
+import { useCanViewMaterialCost } from '@/lib/permissions/useCanViewMaterialCost';
 import { cn } from '@/lib/utils';
 import { formatDate } from '@/lib/utils/formatters';
 import { replaceUrlInPlace } from '@/lib/utils/inPlaceUrl';
@@ -170,6 +171,7 @@ function AccountsBlock({ material }: { material: Material }) {
 }
 
 function AssemblyCard({ material, currencyCode }: { material: Material; currencyCode: string }) {
+  const showCost = useCanViewMaterialCost();
   const { data, isLoading } = useGetMaterialAssemblyQuery(material.id, { refetchOnMountOrArgChange: 30 });
   return (
     <section className={cn(materialCard, 'p-5 sm:p-6')}>
@@ -185,7 +187,7 @@ function AssemblyCard({ material, currencyCode }: { material: Material; currency
               <Fact
                 key={row.componentMaterialId}
                 label={row.componentMaterial?.name ?? 'Material'}
-                value={`${formatQuantity(row.quantity)} ${row.componentMaterial?.unit ?? ''} · ${formatAmount(row.lineCost ?? 0, currencyCode)}`}
+                value={`${formatQuantity(row.quantity)} ${row.componentMaterial?.unit ?? ''}${showCost ? ` · ${formatAmount(row.lineCost ?? 0, currencyCode)}` : ''}`}
               />
             ))}
           </dl>
@@ -339,11 +341,13 @@ export default function MaterialProfileView({ materialId }: { materialId: string
   const can = (permission: string) => Boolean(user && (user.isSuperAdmin || (user.permissions as string[]).includes(permission)));
   const canEdit = can(P.MATERIAL_EDIT);
   const canDelete = can(P.MATERIAL_DELETE);
+  const showCost = useCanViewMaterialCost();
+  const tabs = TABS.filter((item) => showCost || item.id !== 'price');
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleted, setDeleted] = useState(false);
   const { data: material, isLoading } = useGetMaterialByIdQuery(materialId, { refetchOnMountOrArgChange: true, skip: deleted });
-  const { data: priceLogs = [] } = useGetPriceLogsQuery(materialId, { refetchOnMountOrArgChange: 30, skip: deleted });
+  const { data: priceLogs = [] } = useGetPriceLogsQuery(materialId, { refetchOnMountOrArgChange: 30, skip: deleted || !showCost });
   const { data: valuation } = useGetStockValuationQuery(undefined, { refetchOnMountOrArgChange: 30 });
   const [updateMaterial, { isLoading: reactivating }] = useUpdateMaterialMutation();
 
@@ -362,7 +366,7 @@ export default function MaterialProfileView({ materialId }: { materialId: string
   }
 
   const tabParam = searchParams.get('tab');
-  const tab: TabId = TABS.find((item) => item.id === tabParam)?.id ?? 'overview';
+  const tab: TabId = tabs.find((item) => item.id === tabParam)?.id ?? 'overview';
   const editHref = `${MATERIALS_URL}/${materialId}/edit`;
   const currencyCode = valuation?.summary.currencyCode ?? 'AED';
   const openTab = (next: TabId) => replaceUrlInPlace(profileHref(materialId, next));
@@ -447,29 +451,40 @@ export default function MaterialProfileView({ materialId }: { materialId: string
               hint={[place, reorder].filter(Boolean).join(', ')}
               tone={stockState === 'low' || stockState === 'negative' ? 'warn' : stockState === 'empty' ? 'quiet' : undefined}
             />
-            <Figure
-              label="Stock value"
-              value={formatAmount(material.stockValue ?? 0, currencyCode)}
-              hint={nonStock ? 'Non-Stock, cost is in expenses' : average != null ? `Average ${formatUnitPrice(Math.round(average * 100) / 100, currencyCode)} per ${material.unit}` : 'From stock batches'}
-              tone={material.stockValue ? undefined : 'quiet'}
-            />
-            <Figure
-              label="Unit cost"
-              value={material.unitCost != null ? formatUnitPrice(Number(material.unitCost), currencyCode) : 'Not set'}
-              hint={`Per ${material.unit}${lastPriceChange ? `, changed ${formatDate(lastPriceChange)}` : ''}`}
-              tone={material.unitCost != null ? undefined : 'quiet'}
-            />
+            {showCost ? (
+              <>
+                <Figure
+                  label="Stock value"
+                  value={formatAmount(material.stockValue ?? 0, currencyCode)}
+                  hint={nonStock ? 'Non-Stock, cost is in expenses' : average != null ? `Average ${formatUnitPrice(Math.round(average * 100) / 100, currencyCode)} per ${material.unit}` : 'From stock batches'}
+                  tone={material.stockValue ? undefined : 'quiet'}
+                />
+                <Figure
+                  label="Unit cost"
+                  value={material.unitCost != null ? formatUnitPrice(Number(material.unitCost), currencyCode) : 'Not set'}
+                  hint={`Per ${material.unit}${lastPriceChange ? `, changed ${formatDate(lastPriceChange)}` : ''}`}
+                  tone={material.unitCost != null ? undefined : 'quiet'}
+                />
+              </>
+            ) : null}
             <Figure
               label="Sale price"
               value={nonStock ? formatUnitPrice(0, currencyCode) : material.salePrice != null ? formatUnitPrice(Number(material.salePrice), currencyCode) : 'Not set'}
               hint={nonStock ? 'Can be changed on proforma and invoice' : material.salePrice != null ? `Per ${tradeUom(material, 'selling')?.unitName ?? material.unit}, before VAT` : 'Fills proforma and invoice price'}
               tone={!nonStock && material.salePrice != null ? undefined : 'quiet'}
             />
+            {nonStock || !(Number(material.minSalePrice) > 0) ? null : (
+              <Figure
+                label="Minimum sale price"
+                value={formatUnitPrice(Number(material.minSalePrice), currencyCode)}
+                hint={`Per ${tradeUom(material, 'selling')?.unitName ?? material.unit}, before VAT`}
+              />
+            )}
           </dl>
         </div>
 
         <div role="tablist" aria-label="Material sections" className="flex gap-6 overflow-x-auto border-t border-(--border-soft) px-5 sm:px-6">
-          {TABS.map((item) => (
+          {tabs.map((item) => (
             <button
               key={item.id}
               type="button"

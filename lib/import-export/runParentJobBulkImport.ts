@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { syncJobContacts } from '@/lib/jobs/jobContacts';
+import { followJobLpoNumber } from '@/lib/jobs/jobLpoNumber';
 import { normalizeRequiredExpertiseNames, syncJobRequiredExpertises } from '@/lib/jobs/jobRequiredExpertises';
 import {
   buildParentJobCreateData,
@@ -148,10 +149,13 @@ export async function runParentJobBulkImport(
     }
 
     await prisma.$transaction(async (tx) => {
-      await tx.job.update({
+      const before = await tx.job.findFirst({ where: { id: match.id, companyId }, select: { lpoNumber: true } });
+      const saved = await tx.job.update({
         where: { id: match.id },
         data: buildParentJobUpdatePatch(row, customerId),
+        select: { lpoNumber: true },
       });
+      await followJobLpoNumber(tx, { companyId, jobId: match.id, previous: before?.lpoNumber ?? null, next: saved.lpoNumber });
       if (row.contactsJson !== undefined) {
         await syncJobContacts(tx, {
           companyId,

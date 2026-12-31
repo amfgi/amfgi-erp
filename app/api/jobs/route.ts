@@ -1,6 +1,14 @@
 import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
 import { allocateJobNumber, variationSuffixForParent } from '@/lib/jobs/allocateJobNumber';
+import {
+  groupJobFamilies,
+  JOB_FAMILY_SCOPE,
+  jobFamilyWhere,
+  loadMatchingFamilyJobIds,
+} from '@/lib/jobs/jobFamilies';
+import { loadJobFamilyMoney } from '@/lib/jobs/loadJobFamilyMoney';
+import { jobListOrderBy, parseJobListSort } from '@/lib/jobs/jobListSort';
 import { attachJobListLineage } from '@/lib/jobs/jobListLineage';
 import {
   serializeJobWithContacts,
@@ -11,6 +19,11 @@ import {
   serializeRequiredExpertises,
   syncJobRequiredExpertises,
 } from '@/lib/jobs/jobRequiredExpertises';
+import { canManageAccounting } from '@/lib/accounting/access';
+import { canViewCustomerPayments } from '@/lib/customers/customerHistoryRules';
+import { P } from '@/lib/permissions';
+import { canViewMaterialCost } from '@/lib/permissions/materialCost';
+import { salesAccess } from '@/lib/sales/access';
 import { canViewJobsListApi } from '@/lib/permissions/stockModuleAccess';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
@@ -41,7 +54,7 @@ function parseTrackingItemsCount(value: unknown) {
   return Array.isArray(value) ? value.length : 0;
 }
 
-async function attachBudgetSummaries<T extends { id: string }>(companyId: string, jobs: T[]) {
+async function attachBudgetSummaries<T extends { id: string }>(companyId: string, jobs: T[], showCost: boolean) {
   if (jobs.length === 0) return jobs;
   const jobIds = jobs.map((job) => job.id);
   const [jobItems, snapshots] = await Promise.all([
@@ -137,8 +150,8 @@ async function attachBudgetSummaries<T extends { id: string }>(companyId: string
               status: snapshot.status,
               pricingMode: snapshot.pricingMode,
               postingDate: snapshot.postingDate.toISOString(),
-              totalQuotedMaterialCost: decimalToNumberOrZero(snapshot.totalQuotedMaterialCost),
-              totalActualMaterialCost: decimalToNumberOrZero(snapshot.totalActualMaterialCost),
+              totalQuotedMaterialCost: showCost ? decimalToNumberOrZero(snapshot.totalQuotedMaterialCost) : null,
+              totalActualMaterialCost: showCost ? decimalToNumberOrZero(snapshot.totalActualMaterialCost) : null,
               totalEstimatedCompletionDays: decimalToNumberOrZero(snapshot.totalEstimatedCompletionDays),
               createdAt: snapshot.createdAt.toISOString(),
             }
@@ -220,7 +233,9 @@ const JobSchema = z.object({
 export async function GET(req: Request) {
   const session = await auth();
   if (!session?.user) return errorResponse('Unauthorized', 401);
-  if (!canViewJobsListApi(session.user.permissions, session.user.isSuperAdmin)) {
+  const user = session.user;
+  const showCost = canViewMaterialCost(user.permissions, user.isSuperAdmin);
+  if (!canViewJobsListApi(user.permissions, user.isSuperAdmin)) {
     return errorResponse('Forbidden', 403);
   }
 
@@ -245,7 +260,7 @@ export async function GET(req: Request) {
         orderBy: { createdAt: 'desc' },
         include: jobListInclude,
       });
-      return successResponse(await attachBudgetSummaries(companyId, jobs.map(mapJob)));
+      return successResponse(await attachBudgetSummaries(companyId, jobs.map(mapJob), showCost));
     }
 
     if (limitParam !== null) {
@@ -255,32 +270,61 @@ export async function GET(req: Request) {
         scope: searchParams.get('scope'),
         search: searchParams.get('search')?.trim() ?? '',
       };
-      const where = buildJobListWhere(companyId, {
+      const jobFilter = buildJobListWhere(companyId, {
         status: searchParams.get('status'),
         ...listFilters,
       });
-      const activeWhere = buildJobListWhere(companyId, {
-        status: 'ACTIVE',
-        ...listFilters,
-      });
+      const families = listFilters.scope === JOB_FAMILY_SCOPE;
+      const where = families ? jobFamilyWhere(companyId, jobFilter) : jobFilter;
+      const countStatus = (status: string) => {
+        const filter = buildJobListWhere(companyId, { status, ...listFilters });
+        return prisma.job.count({ where: families ? jobFamilyWhere(companyId, filter) : filter });
+      };
 
       const [total, activeTotal, jobs] = await Promise.all([
         prisma.job.count({ where }),
-        prisma.job.count({ where: activeWhere }),
+        countStatus('ACTIVE'),
         prisma.job.findMany({
           where,
-          orderBy: [{ createdAt: 'desc' }],
+          orderBy: jobListOrderBy(parseJobListSort(searchParams.get('sort'))),
           skip: offset,
           take: limit,
           include: jobListInclude,
         }),
       ]);
 
+      if (families) {
+        const parentIds = jobs.map((job) => job.id);
+        const canViewDue = canViewCustomerPayments(salesAccess(user), canManageAccounting(user));
+        const canViewValue = canViewDue || user.isSuperAdmin || user.permissions.includes(P.JOB_VIEW);
+        const [all, completed, onHold, cancelled, variations, matchingIds] = await Promise.all([
+          countStatus('ALL'),
+          countStatus('COMPLETED'),
+          countStatus('ON_HOLD'),
+          countStatus('CANCELLED'),
+          prisma.job.findMany({
+            where: { companyId, parentJobId: { in: parentIds } },
+            include: jobListInclude,
+          }),
+          loadMatchingFamilyJobIds(prisma, jobFilter, parentIds),
+        ]);
+        const money = canViewValue
+          ? await loadJobFamilyMoney(prisma, { companyId, jobs: [...jobs, ...variations], canViewDue })
+          : null;
+        const mapFamilyJob = (job: Parameters<typeof mapJob>[0]) => ({ ...mapJob(job), money: money?.get(job.id) ?? null });
+        return successResponse({
+          items: groupJobFamilies(jobs.map(mapFamilyJob), variations.map(mapFamilyJob), matchingIds),
+          total,
+          activeTotal,
+          statusCounts: { ALL: all, ACTIVE: activeTotal, COMPLETED: completed, ON_HOLD: onHold, CANCELLED: cancelled },
+        });
+      }
+
       return successResponse({
         items: await attachJobListLineage(
           prisma,
           companyId,
-          await attachBudgetSummaries(companyId, jobs.map(mapJob)),
+          await attachBudgetSummaries(companyId, jobs.map(mapJob), showCost),
         ),
         total,
         activeTotal,
@@ -296,7 +340,7 @@ export async function GET(req: Request) {
       orderBy: { createdAt: 'desc' },
       include: jobListInclude,
     });
-    return successResponse(await attachBudgetSummaries(companyId, jobs.map(mapJob)));
+    return successResponse(await attachBudgetSummaries(companyId, jobs.map(mapJob), showCost));
   } catch {
     return errorResponse('Failed to fetch jobs', 500);
   }

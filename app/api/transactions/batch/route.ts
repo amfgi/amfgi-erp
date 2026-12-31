@@ -466,6 +466,10 @@ export async function POST(req: Request) {
     if (!supplierInvoiceNumber?.trim()) {
       return errorResponse('Supplier invoice number is required. Enter the vendor invoice reference.', 422);
     }
+    if (localPurchaseOrderId) {
+      const draft = await prisma.localPurchaseOrder.findFirst({ where: { id: localPurchaseOrderId, companyId, isDraft: true }, select: { id: true } });
+      if (draft) return errorResponse('This LPO is still a draft. Submit it before receiving goods.', 422);
+    }
   }
 
   const converted = type === 'STOCK_IN' && parsed.data.currency

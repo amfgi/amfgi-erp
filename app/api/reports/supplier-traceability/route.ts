@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { costsFor } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import { sourceBatchIdFromMeta } from '@/lib/stock/movedStockCost';
 import { transferIdFromMeta, warehouseTransferRefs } from '@/lib/stock/warehouseTransferDocument';
@@ -178,7 +179,7 @@ export async function GET() {
       };
     });
 
-    return successResponse({
+    return successResponse(costsFor(session.user, {
       summary: {
         totalBatches: rows.length,
         openBatches: rows.filter((row) => row.quantityAvailable > 0.0005).length,
@@ -188,7 +189,7 @@ export async function GET() {
         returnedBatchCount: rows.filter((row) => row.returnedQuantity > 0.0005).length,
       },
       rows,
-    });
+    }, ['receiptCost', 'issuedCost', 'returnedCost']));
   } catch (error) {
     console.error('[supplier-traceability]', error);
     return errorResponse('Failed to load supplier traceability report', 500);

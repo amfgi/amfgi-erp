@@ -19,7 +19,7 @@ export async function loadSupplierSummary(
   const { companyId, supplierId, supplierName } = input;
   const [fileCount, lpoCount, receiptGroups, bills, markedBatches] = await Promise.all([
     db.supplierFile.count({ where: { companyId, supplierId } }),
-    db.localPurchaseOrder.count({ where: { companyId, supplierId } }),
+    db.localPurchaseOrder.count({ where: { companyId, supplierId, isDraft: false } }),
     db.stockBatch.groupBy({
       by: ['receiptNumber'],
       where: batchScope(companyId, supplierId, supplierName),

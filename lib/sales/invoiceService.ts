@@ -69,6 +69,8 @@ import { plainText } from '@/lib/sales/quotationDocument';
 import { companyCurrency, documentCurrencyProblem } from '@/lib/money/companyCurrency';
 import { documentInBase, documentRate, documentDecimals, AED_DOCUMENT, isForeign, toBaseFils, type DocumentCurrency } from '@/lib/money/documentCurrency';
 import { SalesError } from '@/lib/sales/service';
+import { minimumPriceProblem, newlyPricedLines, type MinimumPriceMaterial, type PricedLine } from '@/lib/materials/minimumPrice';
+import { serializeMaterialUoms } from '@/lib/utils/materialUom';
 import { syncSectionData } from '@/lib/sales/sectionData';
 
 const invoiceInclude = {
@@ -428,6 +430,53 @@ async function nonStockLineIds(companyId: string, lines: ProformaLineInput[], de
   return new Set(rows.map((row) => row.id));
 }
 
+/** No line may be sold below its material's minimum sale price. Lines are in the sheet's currency. */
+async function assertMinimumPrices(db: Tx | typeof prisma, companyId: string, lines: PricedLine[], currency?: DocumentCurrency) {
+  const ids = [...new Set(lines.flatMap((line) => (line.materialId ? [line.materialId] : [])))];
+  if (ids.length === 0) return;
+  const rows = await db.material.findMany({
+    where: { companyId, id: { in: ids }, minSalePrice: { gt: 0 } },
+    select: {
+      id: true,
+      name: true,
+      unit: true,
+      stockType: true,
+      minSalePrice: true,
+      buyingUomId: true,
+      sellingUomId: true,
+      materialUoms: { include: { unit: { select: { id: true, name: true } } } },
+    },
+  });
+  const materials = new Map<string, MinimumPriceMaterial>(rows.map((row) => [
+    row.id,
+    { ...row, minSalePrice: Number(row.minSalePrice), materialUoms: serializeMaterialUoms(row.materialUoms) },
+  ]));
+  const problem = minimumPriceProblem(lines, materials, { currency });
+  if (problem) throw new SalesError(problem);
+}
+
+/** A saved document's lines in its own currency: from its sheet, or the saved lines when it has none. */
+function savedPrices(document: unknown, lines: Array<{ materialId: string | null; unit: string | null; unitPrice: unknown }>): PricedLine[] {
+  const sheet = readProformaDocument(document);
+  return sheet ? linesFromDocument(sheet) : lines.map((line) => ({ materialId: line.materialId, unit: line.unit, unitPrice: Number(line.unitPrice) }));
+}
+
+/**
+ * The lines of a posted invoice's correction that have to meet the minimum: the new and cheaper ones. In another
+ * currency or at another rate the old prices say nothing, so all of them.
+ */
+async function correctedPrices(companyId: string, id: string, lines: ProformaLineInput[], currency?: DocumentCurrency): Promise<PricedLine[]> {
+  const posted = await prisma.salesInvoice.findFirst({
+    where: { id, companyId },
+    select: { document: true, lines: { select: { materialId: true, unit: true, unitPrice: true } } },
+  });
+  if (!posted) return lines;
+  const before = sheetCurrency(posted.document) ?? AED_DOCUMENT;
+  const after = currency ?? AED_DOCUMENT;
+  if (before.code !== after.code || before.base !== after.base || before.rate !== after.rate) return lines;
+  return newlyPricedLines(lines, savedPrices(posted.document, posted.lines));
+}
+
 function cleanLines(lines: ProformaLineInput[], nonStockIds: Set<string>, decimals: number) {
   const kept = lines.filter((line) => !isBlankLine(line));
   if (kept.length === 0) throw new SalesError('Add at least one line.');
@@ -611,6 +660,8 @@ async function totalsFor(
   includeVat: boolean,
   deductions: ProformaDeductionInput[] = [],
   currency?: DocumentCurrency,
+  /** The lines the minimum sale price is checked on. All of them unless given. */
+  minimumLines: PricedLine[] = lines,
 ) {
   if (currency) {
     const problem = documentCurrencyProblem(currency, await companyCurrency(prisma, companyId));
@@ -618,6 +669,7 @@ async function totalsFor(
   }
   const decimals = isForeign(currency) ? documentDecimals({ currency }) : 2;
   const cleaned = cleanLines(lines, await nonStockLineIds(companyId, lines, decimals), decimals);
+  await assertMinimumPrices(prisma, companyId, minimumLines, currency);
   const cleanedDeductions = cleanDeductions(deductions, decimals);
   const subtotalFils = cleaned.reduce((sum, line) => sum + line.lineTotalFils, 0);
   if (subtotalFils <= 0) throw new SalesError('The invoice total must be greater than zero.');
@@ -1462,7 +1514,7 @@ export async function postDraftInvoice(input: { companyId: string; id: string; u
         where: { id: input.id, companyId: input.companyId },
         include: {
           customer: { select: { name: true } },
-          lines: { orderBy: { sortOrder: 'asc' }, select: { lineTotal: true, materialId: true } },
+          lines: { orderBy: { sortOrder: 'asc' }, select: { lineTotal: true, materialId: true, unit: true, unitPrice: true } },
         },
       });
       if (!invoice) throw new SalesError('Invoice not found.', 404);
@@ -1470,6 +1522,8 @@ export async function postDraftInvoice(input: { companyId: string; id: string; u
       if (invoice.status === 'VOID') throw new SalesError('This invoice is void.');
       if (invoice.kind !== 'INVOICE') throw new SalesError('Convert the proforma to an invoice first.');
       if (invoice.lines.length === 0) throw new SalesError('Add an item with a quantity and unit price.');
+      // The minimum may have been set after the draft was saved.
+      await assertMinimumPrices(tx, input.companyId, savedPrices(invoice.document, invoice.lines), sheetCurrency(invoice.document));
       const date = dateInput(invoice.invoiceDate);
       assertNotAfterToday(date);
       const posted = await postInvoiceBooks(tx, {
@@ -1531,7 +1585,9 @@ export async function correctPostedInvoice(raw: ProformaInput & { id: string }) 
   const invoiceDate = parseUtcDate(input.invoiceDate);
   assertNotAfterToday(input.invoiceDate);
   const deductionInput = input.deductions ?? await savedDeductions(input.companyId, input.id);
-  const totals = await totalsFor(input.companyId, input.lines, input.includeVat, deductionInput, sheetCurrency(input.document));
+  const currency = sheetCurrency(input.document);
+  const minimumLines = await correctedPrices(input.companyId, input.id, input.lines, currency);
+  const totals = await totalsFor(input.companyId, input.lines, input.includeVat, deductionInput, currency, minimumLines);
   const { cleaned, subtotalFils, vatFils } = totals;
   const document = readDocument(input.document);
   const lpoNumber = readLpoNumber(input.lpoNumber);

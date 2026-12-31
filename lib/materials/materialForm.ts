@@ -1,3 +1,4 @@
+import { minimumAboveSalePrice } from '@/lib/materials/minimumPrice';
 import { tradeUom, type NewPackingUnit } from '@/lib/materials/materialUnits';
 import type { Material, MaterialCreateInput, MaterialUpdateInput } from '@/store/hooks';
 
@@ -20,6 +21,7 @@ export type MaterialFormState = {
   reorderLevel: string;
   unitCost: string;
   salePrice: string;
+  minSalePrice: string;
   netWeight: string;
   grossWeight: string;
   dimension: string;
@@ -51,6 +53,7 @@ export function materialFormState(material?: Material | null): MaterialFormState
     reorderLevel: text(material?.reorderLevel),
     unitCost: text(material?.unitCost),
     salePrice: text(material?.salePrice),
+    minSalePrice: text(material?.minSalePrice),
     netWeight: text(material?.netWeight),
     grossWeight: text(material?.grossWeight),
     dimension: text(material?.dimension),
@@ -85,6 +88,7 @@ export function materialFormError(form: MaterialFormState, saved: MaterialFormSt
   const numbers: Array<[string, string]> = [
     ['Unit cost', assembly && form.assemblyUseDynamicCost ? '' : form.unitCost],
     ['Sale price', form.salePrice],
+    ['Minimum sale price', form.minSalePrice],
     ['Reorder level', form.reorderLevel],
     ['Net weight', form.netWeight],
     ['Gross weight', form.grossWeight],
@@ -93,6 +97,12 @@ export function materialFormError(form: MaterialFormState, saved: MaterialFormSt
   for (const [label, value] of numbers) {
     if (value.trim() && !(Number(value) >= 0)) return `${label} cannot be negative`;
   }
+  const minimumProblem = minimumAboveSalePrice({
+    stockType: form.stockType,
+    salePrice: numberOrNull(form.salePrice),
+    minSalePrice: numberOrNull(form.minSalePrice),
+  });
+  if (minimumProblem) return minimumProblem;
   if (assembly && !(Number(form.assemblyOutputQuantity) > 0)) return 'Assembly output quantity must be greater than zero';
   if (assembly && !(Number(form.assemblyOverheadPercent) >= 0)) return 'Assembly overhead cannot be negative';
   if (form.incomeAccountId && form.incomeAccountId === form.cogsAccountId) {
@@ -123,6 +133,7 @@ export function materialFormPayload(form: MaterialFormState, calculatedUnitCost:
     dimension: textOrNull(form.dimension),
     ...(unitCost == null ? {} : { unitCost }),
     salePrice: numberOrNull(form.salePrice),
+    minSalePrice: numberOrNull(form.minSalePrice),
     assemblyOutputQuantity: Number(form.assemblyOutputQuantity) || 1,
     assemblyOverheadPercent: Number(form.assemblyOverheadPercent) || 0,
     assemblyUseDynamicCost: assembly ? form.assemblyUseDynamicCost : true,
@@ -142,7 +153,7 @@ export function materialCreatePayload(form: MaterialFormState, calculatedUnitCos
 
 const LOGGED_FIELDS = [
   'name', 'description', 'unit', 'category', 'warehouse', 'stockType', 'externalItemName', 'ids',
-  'reorderLevel', 'salePrice', 'netWeight', 'grossWeight', 'dimension',
+  'reorderLevel', 'salePrice', 'minSalePrice', 'netWeight', 'grossWeight', 'dimension',
 ] as const;
 
 /** Change log lines. Unit cost is left out: the price history already records it. */
@@ -156,7 +167,7 @@ export function materialFormChanges(
   const add = (key: string, from: string | number | null, to: string | number | null) => {
     if (from !== to) changes[key] = { from, to };
   };
-  const numeric = new Set<string>(['reorderLevel', 'salePrice', 'netWeight', 'grossWeight']);
+  const numeric = new Set<string>(['reorderLevel', 'salePrice', 'minSalePrice', 'netWeight', 'grossWeight']);
   for (const field of LOGGED_FIELDS) {
     const read = numeric.has(field) ? numberOrNull : textOrNull;
     add(field, before ? read(before[field]) : null, read(after[field]));

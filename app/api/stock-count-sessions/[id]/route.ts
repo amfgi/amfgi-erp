@@ -3,9 +3,10 @@ import {
   canViewStockCountSessionApi,
 } from '@/lib/permissions/stockModuleAccess';
 import { auth } from '@/auth';
+import { costsFor } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
-import { buildStockCountSessionSnapshot, mapStockCountSessionLine } from '@/lib/utils/stockCountSessionServer';
+import { buildStockCountSessionSnapshot, countLinesWithCost, mapStockCountSessionLine } from '@/lib/utils/stockCountSessionServer';
 import { z } from 'zod';
 
 const SessionLineSchema = z.object({
@@ -16,7 +17,7 @@ const SessionLineSchema = z.object({
   systemQty: z.number().finite(),
   countedQty: z.number().finite().nullable().optional(),
   varianceQty: z.number().finite(),
-  unitCost: z.number().finite().min(0),
+  unitCost: z.number().finite().min(0).nullish(),
   sortOrder: z.number().int().nonnegative(),
 });
 
@@ -59,7 +60,7 @@ export async function GET(
     const sessionRow = await loadSession(session.user.activeCompanyId, id);
     if (!sessionRow) return errorResponse('Stock count session not found', 404);
 
-    return successResponse({
+    return successResponse(costsFor(session.user, {
       id: sessionRow.id,
       warehouseId: sessionRow.warehouseId,
       warehouseName: sessionRow.warehouse.name,
@@ -85,7 +86,7 @@ export async function GET(
         savedByName: revision.savedByName,
         createdAt: revision.createdAt.toISOString(),
       })),
-    });
+    }));
   } catch (error: unknown) {
     return errorResponse(error instanceof Error ? error.message : 'Failed to load stock count session', 500);
   }
@@ -117,6 +118,7 @@ export async function PUT(
 
     const actorName = session.user.name || session.user.email || session.user.id || null;
     const nextRevision = existing.currentRevision + 1;
+    const lines = await countLinesWithCost(prisma, session.user, session.user.activeCompanyId, parsed.data.lines, existing.lines);
 
     const updated = await prisma.$transaction(async (tx) => {
       await tx.stockCountSessionLine.deleteMany({ where: { sessionId: existing.id } });
@@ -138,7 +140,7 @@ export async function PUT(
           reviewedByName: existing.status === 'ADJUSTMENT_REJECTED' ? null : existing.reviewedByName,
           reviewedAt: existing.status === 'ADJUSTMENT_REJECTED' ? null : existing.reviewedAt,
           lines: {
-            create: parsed.data.lines.map((line) => ({
+            create: lines.map((line) => ({
               materialId: line.materialId,
               materialName: line.materialName,
               unit: line.unit,
@@ -190,7 +192,7 @@ export async function PUT(
       return sessionRow;
     });
 
-    return successResponse({
+    return successResponse(costsFor(session.user, {
       id: updated.id,
       warehouseId: updated.warehouseId,
       warehouseName: updated.warehouse.name,
@@ -216,7 +218,7 @@ export async function PUT(
         savedByName: revision.savedByName,
         createdAt: revision.createdAt.toISOString(),
       })),
-    });
+    }));
   } catch (error: unknown) {
     return errorResponse(error instanceof Error ? error.message : 'Failed to save stock count session', 400);
   }

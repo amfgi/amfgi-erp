@@ -14,6 +14,7 @@ import {
   getDateRangeForPreset,
   type DateRangePreset,
 } from '@/lib/reports/dateRangePresets';
+import { useCanViewMaterialCost } from '@/lib/permissions/useCanViewMaterialCost';
 import { cn } from '@/lib/utils';
 import { useLazyGetMonthlyJobSummaryQuery } from '@/store/hooks';
 
@@ -79,6 +80,7 @@ export default function MonthlyJobSummaryPage() {
   const { data: session } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
+  const showCost = useCanViewMaterialCost();
   const canView = isSA || perms.includes('report.view');
 
   const [triggerGetReport, { data: report, isLoading, isFetching }] = useLazyGetMonthlyJobSummaryQuery();
@@ -89,12 +91,13 @@ export default function MonthlyJobSummaryPage() {
   const [to, setTo] = useState(initialRange.to);
   const [groupBy, setGroupBy] = useState<JobGroupBy>('parent');
   const [materialLabel, setMaterialLabel] = useState<MaterialLabelMode>('name');
-  const [include, setInclude] = useState<IncludeOptions>({
+  const [picked, setPicked] = useState<IncludeOptions>({
     consumption: true,
     production: true,
     costing: true,
     workHours: true,
   });
+  const include = useMemo(() => ({ ...picked, costing: picked.costing && showCost }), [picked, showCost]);
   const [hasGenerated, setHasGenerated] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const downloadLock = useRef(false);
@@ -125,9 +128,9 @@ export default function MonthlyJobSummaryPage() {
   };
 
   const toggleInclude = (key: keyof IncludeOptions) =>
-    setInclude((prev) => {
+    setPicked((prev) => {
       const next = { ...prev, [key]: !prev[key] };
-      if (!next.consumption && !next.production && !next.costing && !next.workHours) {
+      if (!next.consumption && !next.production && !(next.costing && showCost) && !next.workHours) {
         return prev;
       }
       return next;
@@ -328,7 +331,7 @@ export default function MonthlyJobSummaryPage() {
                 ['production', 'Production'],
                 ['costing', 'Costing'],
                 ['workHours', 'Work hours'],
-              ] as const).map(([key, label]) => (
+              ] as const).filter(([key]) => showCost || key !== 'costing').map(([key, label]) => (
                 <button
                   key={key}
                   type="button"
@@ -345,8 +348,8 @@ export default function MonthlyJobSummaryPage() {
               ))}
             </div>
             <p className="text-xs text-muted-foreground">
-              {includeCount} section{includeCount === 1 ? '' : 's'} selected. Excel consumption uses Material, Unit, Net
-              Qty, Unit Cost, Net Cost.
+              {includeCount} section{includeCount === 1 ? '' : 's'} selected. Excel consumption uses{' '}
+              {showCost ? 'Material, Unit, Net Qty, Unit Cost, Net Cost' : 'Material, Unit, Net Qty'}.
             </p>
           </div>
         </div>

@@ -3,13 +3,14 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Download, Save } from 'lucide-react';
+import { ArrowLeft, Download, Save, Send } from 'lucide-react';
 import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
 
 import DocumentCurrencyButton from '@/components/money/DocumentCurrencyButton';
 import ScheduleSearchSelect from '@/components/hr/ScheduleSearchSelect';
 import { LpoSheet, type LpoSheetMaterialTools } from '@/components/stock/LpoSheet';
+import LpoSubmitDialog from '@/components/stock/LpoSubmitDialog';
 import QuickCreateMaterialModal from '@/components/stock/QuickCreateMaterialModal';
 import Spinner from '@/components/ui/Spinner';
 import { Button } from '@/components/ui/shadcn/button';
@@ -63,6 +64,7 @@ function sheetOf(order: LocalPurchaseOrderDetail) {
  * The A4 sheet editor for a local purchase order, in the same style as the proforma sheet.
  * Nothing is saved until the user presses Save (or Ctrl+S). Each item row stays
  * linked to a material and warehouse, so receiving goods against the LPO works as before.
+ * A draft is saved as it is, finished or not. Submit checks it, gives it its number and makes it final.
  * Once some goods are received, the supplier and LPO number stay as they are. Once all are received,
  * the LPO is locked and the sheet is read only.
  */
@@ -89,6 +91,8 @@ export default function LpoForm() {
   const [createMaterialContext, setCreateMaterialContext] = useState<{ rowId: string; name: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const [submitOpen, setSubmitOpen] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   /** The PDF is taken from the read-only sheet, the same one that prints, so no edit boxes end up in it. */
   const [capturing, setCapturing] = useState(false);
@@ -101,6 +105,7 @@ export default function LpoForm() {
   const company = existing?.company ?? nextNumber?.company ?? null;
   const editable = canPost && (!existing || existing.editable);
   const hasReceipt = Boolean(existing?.hasReceipt);
+  const isDraft = Boolean(existing?.isDraft) && !submitted;
   const warehouses = useMemo(() => warehouseRows.map((warehouse) => ({ id: warehouse.id, name: warehouse.name })), [warehouseRows]);
 
   // An LPO opens once; later refetches only change whether it can still be edited.
@@ -166,19 +171,62 @@ export default function LpoForm() {
   const currentKey = useMemo(() => lpoAutosaveKey({ supplierId, lpoNumber: lpoNumber.trim() }, document), [document, lpoNumber, supplierId]);
   const dirty = editable && Boolean(document) && currentKey !== savedKey.current;
 
-  /** Saves when the user presses Save. Says what is missing instead of saving half an LPO. */
+  function reportMissing(missing: string | null, prefix = 'Not saved') {
+    if (!missing) return false;
+    setSaveError(`${prefix}: ${missing}`);
+    toast.error(missing);
+    return true;
+  }
+
+  /** Asks for the number once nothing is missing on the draft. */
+  function openSubmit() {
+    if (!document || saving) return;
+    if (reportMissing(!supplierId ? 'Choose a supplier' : lpoSheetProblem(document), 'Cannot submit yet')) return;
+    setSaveError('');
+    setSubmitOpen(true);
+  }
+
+  async function submit(number: string) {
+    if (!document || saving) return;
+    setSaving(true);
+    setSaveError('');
+    try {
+      const saved = await updateOrder({
+        id,
+        body: {
+          lpoNumber: number,
+          supplierId,
+          orderDate: document.date,
+          expectedDate: document.expectedDate || undefined,
+          includeTax: document.includeVat,
+          lines: [],
+          document,
+          submit: true,
+        },
+      }).unwrap();
+      setSubmitted(true);
+      setLpoNumber(saved.lpoNumber);
+      savedKey.current = lpoAutosaveKey({ supplierId, lpoNumber: saved.lpoNumber }, document);
+      setSubmitOpen(false);
+      toast.success(`LPO ${saved.lpoNumber} submitted`);
+    } catch (error) {
+      setSaveError(`Not submitted: ${errorMessage(error, 'Could not submit the LPO')}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  /** Saves when the user presses Save. Says what is missing instead of saving half an LPO, except on a draft. */
   async function save() {
-    if (!document || saving || !editable) return;
+    if (!document || saving || !editable || submitOpen) return;
     const missing = !supplierId
       ? 'Choose a supplier'
-      : !lpoNumber.trim()
-        ? 'Enter the LPO number'
-        : lpoSheetProblem(document);
-    if (missing) {
-      setSaveError(missing);
-      toast.error(missing);
-      return;
-    }
+      : isDraft
+        ? null
+        : !lpoNumber.trim()
+          ? 'Enter the LPO number'
+          : lpoSheetProblem(document);
+    if (reportMissing(missing)) return;
     const key = currentKey;
     const body = {
       lpoNumber: lpoNumber.trim(),
@@ -198,10 +246,10 @@ export default function LpoForm() {
         window.history.replaceState(null, '', `/stock/local-purchase-orders/form?edit=${encodeURIComponent(saved.id)}`);
       }
       savedKey.current = key;
-      toast.success(id ? 'LPO saved' : `LPO ${saved.lpoNumber} created`);
+      toast.success(isDraft ? 'Draft saved' : id ? 'LPO saved' : `LPO ${saved.lpoNumber} created`);
     } catch (error) {
       const message = errorMessage(error, 'Could not save the local purchase order');
-      setSaveError(message);
+      setSaveError(`Not saved: ${message}`);
       toast.error(message);
     } finally {
       setSaving(false);
@@ -269,13 +317,15 @@ export default function LpoForm() {
       : saving
         ? 'Saving…'
         : saveError
-          ? `Not saved: ${saveError}`
+          ? saveError
           : dirty
             ? id ? 'Unsaved changes. Press Save (Ctrl+S).' : 'Not saved yet. Press Save (Ctrl+S) when it is ready.'
-            : hasReceipt
-              ? 'Part received. The supplier and LPO number cannot change, and a quantity cannot go below what was received.'
-              : 'Saved';
-  const badge = existing?.status === 'processed' ? 'Received' : existing?.partReceived ? 'Part received' : id ? 'Unprocessed' : 'Draft';
+            : isDraft
+              ? 'Draft saved. Press Submit when it is ready; it gets its LPO number then.'
+              : hasReceipt
+                ? 'Part received. The supplier and LPO number cannot change, and a quantity cannot go below what was received.'
+                : 'Saved';
+  const badge = isDraft ? 'Draft' : existing?.status === 'processed' ? 'Received' : existing?.partReceived ? 'Part received' : id ? 'Unprocessed' : 'Draft';
 
   return (
     <div className="flex flex-col gap-3">
@@ -283,23 +333,30 @@ export default function LpoForm() {
         <div>
           <Link href="/stock/local-purchase-orders" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> Local purchase orders</Link>
           <h1 className="mt-1 text-xl font-semibold text-foreground">
-            {id ? `LPO ${lpoNumber}` : 'New local purchase order'}
+            {isDraft ? `LPO for ${supplierKnownItem?.label ?? existing?.supplierName ?? 'supplier'}` : id ? `LPO ${lpoNumber}` : 'New local purchase order'}
             <span className={`ml-2 inline-flex rounded-full px-2 py-0.5 align-middle text-xs font-semibold text-white ${received ? 'bg-emerald-600' : 'bg-amber-500'}`}>{badge}</span>
           </h1>
           <p className={`mt-1 text-sm ${saveError && editable ? 'text-destructive' : dirty ? 'text-amber-600' : 'text-muted-foreground'}`} role="status">{statusText}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {id ? (
+          {id && !isDraft ? (
             <Link href={`/stock/local-purchase-orders?view=${encodeURIComponent(id)}`} className="inline-flex h-8 items-center rounded-md border border-border px-3 text-sm font-medium text-foreground hover:bg-muted">
               View order
             </Link>
           ) : null}
-          <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" disabled={pdfBusy} onClick={() => void downloadPdf()}>
-            <Download className="size-4" /> {pdfBusy ? 'Preparing…' : 'PDF'}
-          </Button>
+          {isDraft ? null : (
+            <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" disabled={pdfBusy} onClick={() => void downloadPdf()}>
+              <Download className="size-4" /> {pdfBusy ? 'Preparing…' : 'PDF'}
+            </Button>
+          )}
           {editable ? (
-            <Button type="button" size="sm" className="h-8 gap-1.5" disabled={saving || !dirty} onClick={() => void save()}>
-              <Save className="size-4" /> {saving ? 'Saving…' : 'Save'}
+            <Button type="button" variant={isDraft ? 'outline' : 'default'} size="sm" className="h-8 gap-1.5" disabled={saving || !dirty} onClick={() => void save()}>
+              <Save className="size-4" /> {saving ? 'Saving…' : isDraft ? 'Save draft' : 'Save'}
+            </Button>
+          ) : null}
+          {editable && isDraft ? (
+            <Button type="button" size="sm" className="h-8 gap-1.5" disabled={saving} onClick={openSubmit}>
+              <Send className="size-4" /> Submit
             </Button>
           ) : null}
         </div>
@@ -346,7 +403,7 @@ export default function LpoForm() {
         </label>
         <label className={LABEL}>
           LPO number
-          <input value={lpoNumber} disabled={!editable || hasReceipt} onChange={(event) => setLpoNumber(event.target.value)} className={FIELD} />
+          <input value={lpoNumber} disabled={!editable || hasReceipt || isDraft} placeholder={isDraft ? 'Given at Submit' : undefined} onChange={(event) => setLpoNumber(event.target.value)} className={FIELD} />
         </label>
         <div>
           <span className={`block ${LABEL}`}>Currency</span>
@@ -365,12 +422,16 @@ export default function LpoForm() {
           document={document}
           onChange={setDocument}
           readOnly={!editable || capturing}
-          lpoNumber={lpoNumber.trim() || 'Given when saved'}
+          lpoNumber={lpoNumber.trim() || (isDraft ? 'Given at Submit' : 'Given when saved')}
           letterheadUrl={company?.letterheadUrl}
           vatHundredths={hundredths}
           tools={tools}
         />
       </div>
+
+      {submitOpen ? (
+        <LpoSubmitDialog busy={saving} error={saveError} onCancel={() => setSubmitOpen(false)} onSubmit={(number) => void submit(number)} />
+      ) : null}
 
       {createMaterialContext ? (
         <QuickCreateMaterialModal

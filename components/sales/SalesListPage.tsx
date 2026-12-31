@@ -28,12 +28,12 @@ const CELL_LABEL_CLASS = 'mb-0.5 block text-xs font-semibold uppercase tracking-
 type QuotationColumnId = 'number' | 'customer' | 'location' | 'value' | 'status' | 'salesman' | 'updated';
 
 type ListColumn = {
-  id: QuotationColumnId;
+  id: QuotationColumnId | 'quotation' | 'job';
   label: string;
   width: string;
 };
 
-const QUOTATION_COLUMNS: Array<ListColumn & { defaultVisible: boolean }> = [
+const QUOTATION_COLUMNS: Array<ListColumn & { id: QuotationColumnId; defaultVisible: boolean }> = [
   { id: 'number', label: 'Number', width: 'minmax(0,1.2fr)', defaultVisible: true },
   { id: 'customer', label: 'Customer', width: 'minmax(0,1.3fr)', defaultVisible: true },
   { id: 'location', label: 'Location', width: 'minmax(0,1fr)', defaultVisible: true },
@@ -41,6 +41,15 @@ const QUOTATION_COLUMNS: Array<ListColumn & { defaultVisible: boolean }> = [
   { id: 'status', label: 'Status', width: 'minmax(8rem,12rem)', defaultVisible: true },
   { id: 'salesman', label: 'Salesman', width: 'minmax(0,0.9fr)', defaultVisible: false },
   { id: 'updated', label: 'Updated', width: 'minmax(7.5rem,max-content)', defaultVisible: false },
+];
+
+const PURCHASE_ORDER_COLUMNS: ListColumn[] = [
+  { id: 'number', label: 'Number', width: 'fit-content(7rem)' },
+  { id: 'quotation', label: 'Quotation No', width: 'fit-content(7rem)' },
+  { id: 'job', label: 'Job No', width: 'fit-content(7rem)' },
+  { id: 'customer', label: 'Customer', width: 'minmax(5.5rem,1.3fr)' },
+  { id: 'location', label: 'Location', width: 'minmax(4.75rem,1fr)' },
+  { id: 'status', label: 'Status', width: 'max-content' },
 ];
 
 const DEFAULT_QUOTATION_COLUMNS = QUOTATION_COLUMNS.filter((column) => column.defaultVisible).map((column) => column.id);
@@ -90,7 +99,7 @@ export default function SalesListPage({
   showQueryQueue,
   showClosureFilter,
   showGrandTotal,
-  withoutJob,
+  showJobFilter,
   addHref,
   addLabel,
 }: {
@@ -102,7 +111,7 @@ export default function SalesListPage({
   showQueryQueue?: boolean;
   showClosureFilter?: boolean;
   showGrandTotal?: boolean;
-  withoutJob?: boolean;
+  showJobFilter?: boolean;
   addHref?: string;
   addLabel?: string;
 }) {
@@ -115,6 +124,7 @@ export default function SalesListPage({
   const [search, setSearch] = useState('');
   const [queue, setQueue] = useState<'active' | 'rejected' | 'all'>('active');
   const [closureFilter, setClosureFilter] = useState<SalesClosure | 'ALL'>('OPEN');
+  const [jobFilter, setJobFilter] = useState<'all' | 'none'>('all');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(LIST_PAGE_SIZE_OPTIONS[0]);
   const [pendingDelete, setPendingDelete] = useState<SalesListItem | null>(null);
@@ -136,7 +146,7 @@ export default function SalesListPage({
         ? (closureFilter === 'ALL' ? undefined : closureFilter)
         : closure,
     excludeClosure: showQueryQueue && queue === 'active' ? 'REJECTED' : undefined,
-    withoutJob,
+    withoutJob: showJobFilter && jobFilter === 'none',
   });
 
   const items = query.currentData?.items ?? [];
@@ -149,7 +159,8 @@ export default function SalesListPage({
   const rows = useMemo(() => items, [items]);
   const currencyCode = query.currentData?.currencyCode;
 
-  const columns = useMemo(() => {
+  const columns = useMemo<ListColumn[]>(() => {
+    if (stage === 'PURCHASE_ORDER') return PURCHASE_ORDER_COLUMNS;
     if (stage === 'QUOTATION') {
       const selected = new Set(columnIds);
       const next = QUOTATION_COLUMNS.filter((column) => selected.has(column.id));
@@ -239,9 +250,17 @@ export default function SalesListPage({
           ) : null}
           {row.stage === 'PURCHASE_ORDER' ? (
             <span className="block text-xs text-muted-foreground">
-              Quotation {row.quotationNumber} · Query {row.queryNumber}
+              Query {row.queryNumber}
             </span>
           ) : null}
+        </span>
+      );
+    }
+    if (column.id === 'quotation' || column.id === 'job') {
+      return (
+        <span key={column.id} className="min-w-0 self-start break-words text-foreground">
+          <span className={CELL_LABEL_CLASS}>{column.label}</span>
+          {(column.id === 'job' ? row.job?.jobNumber : row.quotationNumber) || '—'}
         </span>
       );
     }
@@ -290,9 +309,9 @@ export default function SalesListPage({
         <span key={column.id} className="self-start">
           <span className={CELL_LABEL_CLASS}>{column.label}</span>
           <span className="flex flex-wrap gap-2">
-            <Badge variant="outline">{stageLabel(row.stage)}</Badge>
-            {row.closure !== 'OPEN' ? <Badge variant="outline">{row.closure}</Badge> : null}
-            {row.job ? <Badge variant="outline">{row.job.jobNumber}</Badge> : null}
+            <Badge variant="outline">{stage !== 'PURCHASE_ORDER' ? stageLabel(row.stage) : row.closure === 'OPEN' ? 'Open' : row.closure}</Badge>
+            {row.closure !== 'OPEN' && stage !== 'PURCHASE_ORDER' ? <Badge variant="outline">{row.closure}</Badge> : null}
+            {row.job && stage !== 'PURCHASE_ORDER' ? <Badge variant="outline">{row.job.jobNumber}</Badge> : null}
           </span>
         </span>
       );
@@ -357,6 +376,22 @@ export default function SalesListPage({
               <option value="LOST">Lost</option>
               <option value="CANCELLED">Cancelled</option>
               <option value="ALL">All</option>
+            </select>
+          </label>
+        ) : null}
+        {showJobFilter ? (
+          <label className="flex items-center gap-3">
+            <span className={LABEL_CLASS}>Job</span>
+            <select
+              value={jobFilter}
+              onChange={(event) => {
+                setJobFilter(event.target.value as 'all' | 'none');
+                setPage(1);
+              }}
+              className={STATUS_SELECT_CLASS}
+            >
+              <option value="all">All</option>
+              <option value="none">No job yet</option>
             </select>
           </label>
         ) : null}

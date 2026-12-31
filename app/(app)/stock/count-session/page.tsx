@@ -10,6 +10,7 @@ import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
 import { ListTable } from '@/components/ui/ListTable';
+import { useCanViewMaterialCost } from '@/lib/permissions/useCanViewMaterialCost';
 import { cn } from '@/lib/utils';
 import { formatDateTime } from '@/lib/utils/formatters';
 import {
@@ -98,6 +99,7 @@ export default function StockCountSessionPage() {
 
   const [draft, setDraft] = useState<DraftState>(emptyDraft);
   const [stockControlSettings, setStockControlSettings] = useState<StockControlSettings>(DEFAULT_STOCK_CONTROL_SETTINGS);
+  const showCost = useCanViewMaterialCost();
   const [search, setSearch] = useState('');
   const [showVarianceOnly, setShowVarianceOnly] = useState(false);
 
@@ -507,13 +509,13 @@ export default function StockCountSessionPage() {
                 <th className="min-w-[120px] px-3 py-3 text-right">System qty</th>
                 <th className="min-w-[140px] px-3 py-3">Counted qty</th>
                 <th className="min-w-[120px] px-3 py-3 text-right">Variance</th>
-                <th className="min-w-[120px] px-3 py-3 text-right">Unit cost</th>
+                {showCost ? <th className="min-w-[120px] px-3 py-3 text-right">Unit cost</th> : null}
               </tr>
             </thead>
             <tbody>
               {filteredLines.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-10 text-center text-muted-foreground">
+                  <td colSpan={showCost ? 5 : 4} className="px-4 py-10 text-center text-muted-foreground">
                     {draft.lines.length === 0 ? 'Load a warehouse count sheet to begin.' : 'No lines match your filters.'}
                   </td>
                 </tr>
@@ -555,7 +557,7 @@ export default function StockCountSessionPage() {
                     >
                       {formatQty(line.varianceQty)}
                     </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{formatQty(line.unitCost)}</td>
+                    {showCost ? <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{formatQty(line.unitCost)}</td> : null}
                   </tr>
                 ))
               )}

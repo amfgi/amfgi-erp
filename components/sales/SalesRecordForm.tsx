@@ -396,6 +396,7 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
   const [branchEpoch, setBranchEpoch] = useState(0);
   const [poDate, setPoDate] = useState('');
   const [poValue, setPoValue] = useState('');
+  const [customerLpoNumber, setCustomerLpoNumber] = useState('');
   const [budgetDetails, setBudgetDetails] = useState('');
   const [purchaseOrderNotes, setPurchaseOrderNotes] = useState('');
   const [viewChoice, setViewChoice] = useState<SalesRevision | null>(null);
@@ -454,6 +455,7 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
     acceptedForRecord.current = record.id;
     setPoDate(dateInputValue(record.poDate));
     setPoValue(record.poValue != null ? String(record.poValue) : '');
+    setCustomerLpoNumber(record.customerLpoNumber ?? '');
     setBudgetDetails(record.budgetDetails ?? '');
     setPurchaseOrderNotes(record.purchaseOrderNotes ?? '');
   }, [record]);
@@ -650,6 +652,7 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
             purchaseOrderNotes,
             poDate: poDate || null,
             poValue: poValue === '' ? null : Number(poValue),
+            customerLpoNumber,
           },
         }).unwrap();
       }
@@ -959,6 +962,7 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
         purchaseOrderNotes,
         poDate: poDate || null,
         poValue: poValue === '' ? null : Number(poValue),
+        customerLpoNumber,
       },
     }).unwrap();
     if (poFile) {
@@ -1435,6 +1439,10 @@ export default function SalesRecordForm({ section }: { section: 'query' | 'quota
             <label className={LABEL_CLASS}>
               PO number
               <input value={record.poNumber ?? ''} disabled className={INPUT_CLASS} />
+            </label>
+            <label className={LABEL_CLASS}>
+              Customer LPO No
+              <input value={customerLpoNumber} maxLength={100} onChange={(event) => setCustomerLpoNumber(event.target.value)} disabled={!purchaseOrderEditable} className={INPUT_CLASS} />
             </label>
             <label className={LABEL_CLASS}>
               PO date

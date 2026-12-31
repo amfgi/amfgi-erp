@@ -113,14 +113,14 @@ export default function LpoViewModal({
     }
   };
 
-  const status = !order ? '' : order.filled ? 'Processed' : order.partReceived ? 'Part received' : 'Unprocessed';
+  const status = !order ? '' : order.isDraft ? 'Draft' : order.filled ? 'Processed' : order.partReceived ? 'Part received' : 'Unprocessed';
 
   return (
     <>
       <Modal
         isOpen={Boolean(orderId)}
         onClose={onClose}
-        title={order?.lpoNumber ?? 'Local purchase order'}
+        title={order?.isDraft ? 'Draft LPO' : order?.lpoNumber ?? 'Local purchase order'}
         description={order ? `${order.supplierName} · ${order.orderDate.slice(0, 10)}` : undefined}
         size="2xl"
         actionsClassName="flex flex-wrap items-center justify-end gap-1"
@@ -140,12 +140,12 @@ export default function LpoViewModal({
                 <Trash2 className="size-4" />
               </IconButton>
             ) : null}
-            {order && !order.filled ? (
+            {order && !order.isDraft && !order.filled ? (
               <IconButton label="Goods receipt" onClick={() => router.push(`/stock/goods-receipt/receive?lpo=${order.id}`)}>
                 <PackagePlus className="size-4" />
               </IconButton>
             ) : null}
-            {order ? (
+            {order && !order.isDraft ? (
               <IconButton label="Download PDF" disabled={printing} onClick={() => void download()}>
                 <Download className="size-4" />
               </IconButton>

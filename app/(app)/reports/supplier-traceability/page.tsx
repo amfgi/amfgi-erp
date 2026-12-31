@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useSession } from 'next-auth/react';
 import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
+import { useCanViewMaterialCost } from '@/lib/permissions/useCanViewMaterialCost';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
@@ -58,6 +59,7 @@ function SummaryTile({
 
 export default function SupplierTraceabilityPage() {
   const currencyCode = useCompanyCurrency();
+  const showCost = useCanViewMaterialCost();
   const { data: session, status } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
@@ -195,8 +197,12 @@ export default function SupplierTraceabilityPage() {
                   <th className="min-w-[90px] px-3 py-3 text-right">Received</th>
                   <th className="min-w-[90px] px-3 py-3 text-right">Available</th>
                   <th className="min-w-[90px] px-3 py-3 text-right">Net issued</th>
-                  <th className="min-w-[120px] px-3 py-3 text-right">Receipt cost</th>
-                  <th className="min-w-[120px] px-3 py-3 text-right">Issued cost</th>
+                  {showCost ? (
+                    <th className="min-w-[120px] px-3 py-3 text-right">Receipt cost</th>
+                  ) : null}
+                  {showCost ? (
+                    <th className="min-w-[120px] px-3 py-3 text-right">Issued cost</th>
+                  ) : null}
                   <th className="min-w-[110px] px-3 py-3 text-right">Dispatches</th>
                   <th className="min-w-[220px] px-3 py-3">Jobs</th>
                   <th className="min-w-[220px] px-3 py-3">Customers</th>
@@ -206,13 +212,13 @@ export default function SupplierTraceabilityPage() {
               <tbody>
                 {reportAwaiting ? (
                   <tr>
-                    <td colSpan={12} className="px-4 py-10 text-center text-muted-foreground">
+                    <td colSpan={showCost ? 12 : 10} className="px-4 py-10 text-center text-muted-foreground">
                       Loading…
                     </td>
                   </tr>
                 ) : filteredRows.length === 0 ? (
                   <tr>
-                    <td colSpan={12} className="px-4 py-10 text-center text-muted-foreground">
+                    <td colSpan={showCost ? 12 : 10} className="px-4 py-10 text-center text-muted-foreground">
                       No rows match your filters.
                     </td>
                   </tr>
@@ -251,10 +257,14 @@ export default function SupplierTraceabilityPage() {
                       <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.quantityReceived)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.quantityAvailable)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.netIssuedQuantity)}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{formatMoney(row.receiptCost, currencyCode)}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
-                        {formatMoney(row.issuedCost - row.returnedCost, currencyCode)}
-                      </td>
+                      {showCost ? (
+                        <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{formatMoney(row.receiptCost, currencyCode)}</td>
+                      ) : null}
+                      {showCost ? (
+                        <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
+                          {formatMoney(row.issuedCost - row.returnedCost, currencyCode)}
+                        </td>
+                      ) : null}
                       <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
                         {row.dispatchCount}
                         <span className="ml-1 text-xs text-muted-foreground/80">DN {row.deliveryNoteCount}</span>
@@ -302,13 +312,15 @@ export default function SupplierTraceabilityPage() {
         </div>
       )}
 
-      <p className="text-xs leading-relaxed text-muted-foreground">
-        Use{' '}
-        <Link href="/reports/job-profitability" className="font-medium text-primary underline-offset-4 hover:underline">
-          customer and job profitability
-        </Link>{' '}
-        to evaluate the cost impact after tracing the batch path.
-      </p>
+      {showCost ? (
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          Use{' '}
+          <Link href="/reports/job-profitability" className="font-medium text-primary underline-offset-4 hover:underline">
+            customer and job profitability
+          </Link>{' '}
+          to evaluate the cost impact after tracing the batch path.
+        </p>
+      ) : null}
     </div>
   );
 }

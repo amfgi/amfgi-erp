@@ -355,7 +355,8 @@ export default function CustomerJobFormPage() {
       endDate: form.endDate || undefined,
       quotationNumber: form.quotationNumber.trim() || undefined,
       quotationDate: form.quotationDate || undefined,
-      lpoNumber: form.lpoNumber.trim() || undefined,
+      // Sent when blank too, so a number can be taken off a job.
+      lpoNumber: form.lpoNumber.trim(),
       lpoDate: form.lpoDate || undefined,
       lpoValue: parseNumberInput(form.lpoValue),
       projectName: form.projectName.trim() || undefined,

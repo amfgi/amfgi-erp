@@ -3,9 +3,10 @@ import {
   canViewStockCountSessionApi,
 } from '@/lib/permissions/stockModuleAccess';
 import { auth } from '@/auth';
+import { costsFor } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
-import { buildStockCountSessionSnapshot, mapStockCountSessionLine } from '@/lib/utils/stockCountSessionServer';
+import { buildStockCountSessionSnapshot, countLinesWithCost, mapStockCountSessionLine } from '@/lib/utils/stockCountSessionServer';
 import { z } from 'zod';
 
 const SessionLineSchema = z.object({
@@ -16,7 +17,7 @@ const SessionLineSchema = z.object({
   systemQty: z.number().finite(),
   countedQty: z.number().finite().nullable().optional(),
   varianceQty: z.number().finite(),
-  unitCost: z.number().finite().min(0),
+  unitCost: z.number().finite().min(0).nullish(),
   sortOrder: z.number().int().nonnegative(),
 });
 
@@ -94,6 +95,7 @@ export async function POST(req: Request) {
 
   try {
     const actorName = session.user.name || session.user.email || session.user.id || null;
+    const lines = await countLinesWithCost(prisma, session.user, session.user.activeCompanyId, parsed.data.lines);
     const created = await prisma.$transaction(async (tx) => {
       const sessionRow = await tx.stockCountSession.create({
         data: {
@@ -106,7 +108,7 @@ export async function POST(req: Request) {
           createdById: session.user.id ?? null,
           createdByName: actorName,
           lines: {
-            create: parsed.data.lines.map((line) => ({
+            create: lines.map((line) => ({
               materialId: line.materialId,
               materialName: line.materialName,
               unit: line.unit,
@@ -158,7 +160,7 @@ export async function POST(req: Request) {
     });
 
     return successResponse(
-      {
+      costsFor(session.user, {
         id: created.id,
         warehouseId: created.warehouseId,
         warehouseName: created.warehouse.name,
@@ -177,7 +179,7 @@ export async function POST(req: Request) {
         updatedAt: created.updatedAt.toISOString(),
         lines: created.lines.map(mapStockCountSessionLine),
         revisions: [],
-      },
+      }),
       201
     );
   } catch (error: unknown) {

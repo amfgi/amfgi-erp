@@ -14,6 +14,7 @@ import {
   getDateRangeForPreset,
   type DateRangePreset,
 } from '@/lib/reports/dateRangePresets';
+import { useCanViewMaterialCost } from '@/lib/permissions/useCanViewMaterialCost';
 import { cn } from '@/lib/utils';
 import { useLazyGetMaterialConsumptionQuery } from '@/store/hooks';
 
@@ -64,6 +65,7 @@ export default function MaterialConsumptionPage() {
   const { data: session } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
+  const showCost = useCanViewMaterialCost();
   const canView = isSA || perms.includes('report.view');
 
   const [triggerGetReport, { data: report, isLoading, isFetching }] = useLazyGetMaterialConsumptionQuery();
@@ -151,7 +153,7 @@ export default function MaterialConsumptionPage() {
         <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Insights</p>
         <h1 className="text-xl font-semibold tracking-tight text-foreground">Material consumption</h1>
         <p className="max-w-3xl text-sm text-muted-foreground">
-          Choose a date range and generate. Stock outs and returns are rolled up by material with net quantity and cost.
+          Choose a date range and generate. Stock outs and returns are rolled up by material with net quantity{showCost ? ' and cost' : ''}.
           Export one Excel sheet for the period.
         </p>
       </header>
@@ -278,8 +280,8 @@ export default function MaterialConsumptionPage() {
         />
       ) : (
         <div className="rounded-lg border border-dashed border-border bg-muted/20 px-6 py-16 text-center text-sm text-muted-foreground">
-          Select a date range, choose material labeling, then click Generate report. Excel download lists Material,
-          Unit, Net Qty, Unit Cost, and Net Cost for {dateRangeLabel}.
+          Select a date range, choose material labeling, then click Generate report. Excel download lists{' '}
+          {showCost ? 'Material, Unit, Net Qty, Unit Cost, and Net Cost' : 'Material, Unit, and Net Qty'} for {dateRangeLabel}.
         </div>
       )}
     </div>

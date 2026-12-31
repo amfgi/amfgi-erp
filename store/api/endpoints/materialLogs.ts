@@ -74,6 +74,14 @@ export const materialLogsApi = appApi.injectEndpoints({
       }),
     }),
 
+    /** The same log with every receipt of each supplier, not only the latest few. */
+    getMaterialSupplyHistory: builder.query<MaterialSupplierLog, string>({
+      query: (materialId) => `/materials/${encodeURIComponent(materialId)}/supplier-log?history=all`,
+      transformResponse: (r: { data?: { suppliers?: SupplierLogSupplier[] } }) => ({
+        suppliers: r.data?.suppliers ?? [],
+      }),
+    }),
+
     createMaterialLog: builder.mutation<MaterialLog, any>({
       query: (body) => ({
         url: '/materials/logs',
@@ -101,6 +109,7 @@ export const {
   useGetMaterialLogsQuery,
   useGetPriceLogsQuery,
   useGetMaterialSupplierLogQuery,
+  useGetMaterialSupplyHistoryQuery,
   useCreateMaterialLogMutation,
   useCreatePriceLogMutation,
 } = materialLogsApi;

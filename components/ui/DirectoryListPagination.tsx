@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 import { Button } from '@/components/ui/shadcn/button';
@@ -18,6 +18,10 @@ type DirectoryListPaginationProps = {
   onPageChange: (next: number) => void;
   onPageSizeChange: (next: number) => void;
   className?: string;
+  /** Everything on one line where there is room. */
+  inline?: boolean;
+  /** After the "Showing" text. */
+  note?: ReactNode;
 };
 
 function normalizePageSize(value: number, options: readonly number[]) {
@@ -40,6 +44,8 @@ export default function DirectoryListPagination({
   onPageChange,
   onPageSizeChange,
   className,
+  inline = false,
+  note,
 }: DirectoryListPaginationProps) {
   const [pageSizeInput, setPageSizeInput] = useState(String(pageSize));
 
@@ -64,11 +70,12 @@ export default function DirectoryListPagination({
   return (
     <div
       className={cn(
-        'flex flex-col gap-3 border-t border-border bg-muted/30 px-4 py-3 text-xs text-muted-foreground',
+        'flex gap-3 border-t border-border bg-muted/30 px-4 py-3 text-xs text-muted-foreground',
+        inline ? 'flex-wrap items-center gap-x-5' : 'flex-col',
         className,
       )}
     >
-      <div className="flex items-center justify-center gap-2">
+      <div className={cn('flex items-center justify-center gap-2', inline && 'order-last')}>
         <Button
           type="button"
           variant="outline"
@@ -96,7 +103,7 @@ export default function DirectoryListPagination({
         </Button>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className={cn('flex flex-wrap items-center justify-between gap-2', inline && 'min-w-0 flex-1 basis-72 flex-row-reverse gap-x-5')}>
         <label className="flex items-center gap-2">
           <span className="shrink-0">Per page</span>
           <Input
@@ -119,6 +126,7 @@ export default function DirectoryListPagination({
         <span className="tabular-nums">
           Showing <strong className="text-foreground">{showingFrom}</strong>–<strong className="text-foreground">{showingTo}</strong> of{' '}
           <strong className="text-foreground">{total}</strong>
+          {note ? <> · {note}</> : null}
         </span>
       </div>
     </div>

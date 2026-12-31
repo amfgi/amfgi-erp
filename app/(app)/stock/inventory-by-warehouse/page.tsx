@@ -10,6 +10,7 @@ import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
 import ResponsiveDialog from '@/components/ui/ResponsiveDialog';
 import { Button } from '@/components/ui/shadcn/button';
 import { DEFAULT_LIST_PAGE_SIZE, LIST_PAGE_SIZE_OPTIONS } from '@/lib/pagination/serverList';
+import { useCanViewMaterialCost } from '@/lib/permissions/useCanViewMaterialCost';
 import { dubaiToday, endOfDubaiDay, lastCalendarDay, pastStockOnDate } from '@/lib/stock/asOfStock';
 import { formatDate } from '@/lib/utils/formatters';
 import {
@@ -59,6 +60,8 @@ export default function InventoryByWarehousePage() {
     perms.includes('material.view') ||
     perms.includes('transaction.stock_in') ||
     perms.includes('transaction.stock_out');
+
+  const showCost = useCanViewMaterialCost();
 
   const [view, setView] = useState<'item' | 'batch'>('item');
   const byBatch = view === 'batch';
@@ -163,6 +166,7 @@ export default function InventoryByWarehousePage() {
         rows,
         fileName,
         periodLabel: periodLabel ?? undefined,
+        showCost,
       };
       if (format === 'excel') downloadItemwiseStocklistExcel(payload);
       else await downloadItemwiseStocklistPdf(payload);
@@ -194,6 +198,7 @@ export default function InventoryByWarehousePage() {
         search: search.trim(),
         date: today,
         stock,
+        showCost,
       };
       const blob = format === 'excel' ? buildBatchStocklistExcel(input) : await buildBatchStocklistPdf(input);
       downloadLedgerBlob(blob, `batchwise-stocklist-${today}.${format === 'excel' ? 'xlsx' : 'pdf'}`);
@@ -230,7 +235,7 @@ export default function InventoryByWarehousePage() {
     [rows, visibleWarehouses],
   );
   const pageValue = roundMoney(tableLines.reduce((sum, line) => sum + line.value, 0));
-  const columnCount = 5 + visibleWarehouses.length;
+  const columnCount = (showCost ? 5 : 3) + visibleWarehouses.length;
 
   if (status !== 'loading' && !canView) {
     return (
@@ -255,8 +260,10 @@ export default function InventoryByWarehousePage() {
           </h1>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600 dark:text-slate-400">
             {byBatch
-              ? 'Every batch that still has stock, by warehouse and item. The oldest batch is on top and goes out first. Value is at the price of each batch, and Avg. Value is the total value of the item in that warehouse divided by its stock there.'
-              : 'Each item is one row. Warehouse columns show quantity, including zero. Total is the quantity on this sheet, and value is that total times the unit cost.'}
+              ? !showCost
+                ? 'Every batch that still has stock, by warehouse and item. The oldest batch is on top and goes out first.'
+                : 'Every batch that still has stock, by warehouse and item. The oldest batch is on top and goes out first. Value is at the price of each batch, and Avg. Value is the total value of the item in that warehouse divided by its stock there.'
+              : `Each item is one row. Warehouse columns show quantity, including zero. Total is the quantity on this sheet${showCost ? ', and value is that total times the unit cost' : ''}.`}
           </p>
           <div role="group" aria-label="View" className="mt-3 inline-flex rounded-lg border border-slate-200 p-0.5 dark:border-slate-600">
             {([['item', 'Item wise'], ['batch', 'Batch wise']] as const).map(([value, label]) => (
@@ -385,10 +392,14 @@ export default function InventoryByWarehousePage() {
                     <th className="min-w-[88px] border-r border-slate-200 px-3 py-3 text-right dark:border-slate-800">
                       Total
                     </th>
-                    <th className="min-w-[120px] border-r border-slate-200 px-3 py-3 text-right dark:border-slate-800">
-                      Last purchase price
-                    </th>
-                    <th className="min-w-[110px] px-3 py-3 text-right">Value ({currencyCode})</th>
+                    {showCost ? (
+                      <>
+                        <th className="min-w-[120px] border-r border-slate-200 px-3 py-3 text-right dark:border-slate-800">
+                          Last purchase price
+                        </th>
+                        <th className="min-w-[110px] px-3 py-3 text-right">Value ({currencyCode})</th>
+                      </>
+                    ) : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -440,17 +451,21 @@ export default function InventoryByWarehousePage() {
                         <td className="border-r border-slate-200 px-3 py-2.5 text-right tabular-nums font-medium text-slate-900 dark:border-slate-800 dark:text-white">
                           {formatQty(row.total)}
                         </td>
-                        <td className="border-r border-slate-200 px-3 py-2.5 text-right tabular-nums text-slate-900 dark:border-slate-800 dark:text-white">
-                          {row.lastPurchasePrice == null ? '' : formatMoney(row.lastPurchasePrice)}
-                        </td>
-                        <td className="px-3 py-2.5 text-right tabular-nums text-slate-900 dark:text-white">
-                          {formatMoney(row.value)}
-                        </td>
+                        {showCost ? (
+                          <>
+                            <td className="border-r border-slate-200 px-3 py-2.5 text-right tabular-nums text-slate-900 dark:border-slate-800 dark:text-white">
+                              {row.lastPurchasePrice == null ? '' : formatMoney(row.lastPurchasePrice)}
+                            </td>
+                            <td className="px-3 py-2.5 text-right tabular-nums text-slate-900 dark:text-white">
+                              {formatMoney(row.value)}
+                            </td>
+                          </>
+                        ) : null}
                       </tr>
                     ))
                   )}
                 </tbody>
-                {tableLines.length > 0 ? (
+                {showCost && tableLines.length > 0 ? (
                   <tfoot>
                     <tr className="border-t border-slate-200 bg-slate-50 text-sm font-semibold dark:border-slate-800 dark:bg-slate-900/80">
                       <td className="sticky left-0 z-10 border-r border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-900/95">
@@ -501,8 +516,8 @@ export default function InventoryByWarehousePage() {
           <h2 className="text-lg font-semibold text-foreground">{byBatch ? 'Batchwise stocklist' : 'Itemwise stocklist'}</h2>
           <p className="mt-1 text-sm text-muted-foreground">
             {byBatch
-              ? 'Each batch with stock is one row, by warehouse and item, with its price and value. The search and warehouse you chose are used.'
-              : 'Each item is one row. Every warehouse has a quantity column, and zero is shown as 0, followed by the total quantity, last purchase price, and value.'}
+              ? 'Each batch with stock is one row, by warehouse and item' + (showCost ? ', with its price and value' : '') + '. The search and warehouse you chose are used.'
+              : 'Each item is one row. Every warehouse has a quantity column, and zero is shown as 0, followed by the total quantity' + (showCost ? ', last purchase price, and value.' : '.')}
             {!byBatch && periodLabel ? ` Quantities are the stock on ${periodLabel}.` : ''}
           </p>
           <div className="mt-5 grid grid-cols-2 gap-2">

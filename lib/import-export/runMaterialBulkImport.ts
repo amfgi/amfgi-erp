@@ -22,6 +22,9 @@ export type MaterialImportRow = {
   externalItemName?: string;
   ids?: string;
   unitCost?: number;
+  /** Only for new rows. */
+  salePrice?: number;
+  minSalePrice?: number;
   reorderLevel?: number;
   currentStock?: number;
 };
@@ -161,6 +164,8 @@ async function createMaterialRow(
       externalItemName: row.externalItemName?.trim() || null,
       ids: row.ids?.trim() || null,
       unitCost: decimalToNumber(row.unitCost) ?? null,
+      salePrice: row.salePrice ?? null,
+      minSalePrice: row.minSalePrice ?? null,
       reorderLevel: decimalToNumber(row.reorderLevel) ?? null,
       currentStock: decimalToNumber(row.currentStock) ?? 0,
       companyId,

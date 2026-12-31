@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client';
 
 import type { Material, MaterialUomDto } from '@/store/hooks';
 
-type UnitMaterial = Pick<Material, 'unit' | 'salePrice' | 'materialUoms' | 'buyingUomId' | 'sellingUomId'>;
+export type UnitMaterial = Pick<Material, 'unit' | 'salePrice' | 'materialUoms' | 'buyingUomId' | 'sellingUomId'>;
 
 /** The packing unit a material is bought or sold in. Undefined when that is its base unit. */
 export function tradeUom(material: UnitMaterial, kind: 'buying' | 'selling'): MaterialUomDto | undefined {

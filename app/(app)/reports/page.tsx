@@ -9,6 +9,7 @@ import {
   type WorkspaceHubSectionData,
   type WorkspaceHubTone,
 } from '@/components/workspace';
+import { useCanViewMaterialCost } from '@/lib/permissions/useCanViewMaterialCost';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/shadcn/alert';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/shadcn/card';
 
@@ -18,6 +19,8 @@ type ReportItem = {
   description: string;
   badge: string;
   tone: WorkspaceHubTone;
+  /** The report is about cost, so it is left out for someone who may not see it. */
+  costOnly?: boolean;
 };
 
 const REPORT_SECTIONS: Array<{
@@ -54,6 +57,7 @@ const REPORT_SECTIONS: Array<{
           'Each parent job in total with its variations: material budget, issued cost, returns, and reconcile-linked consumption.',
         badge: 'Profitability',
         tone: 'emerald',
+        costOnly: true,
       },
       {
         href: '/reports/supplier-traceability',
@@ -101,6 +105,7 @@ const REPORT_SECTIONS: Array<{
 export default function ReportsHubPage() {
   const { data: session } = useSession();
   const isSuperAdmin = session?.user?.isSuperAdmin ?? false;
+  const showCost = useCanViewMaterialCost();
   const permissions = (session?.user?.permissions ?? []) as string[];
   const canView = isSuperAdmin || permissions.includes('report.view');
 
@@ -108,7 +113,7 @@ export default function ReportsHubPage() {
     id: section.id,
     title: section.title,
     description: section.description,
-    links: section.reports.map(({ href, title, description, badge, tone }) => ({
+    links: section.reports.filter((report) => showCost || !report.costOnly).map(({ href, title, description, badge, tone }) => ({
       href,
       title,
       description,

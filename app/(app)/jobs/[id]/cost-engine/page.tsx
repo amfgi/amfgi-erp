@@ -9,11 +9,16 @@ import toast from 'react-hot-toast';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
+import { useCanViewMaterialCost } from '@/lib/permissions/useCanViewMaterialCost';
+import { overallCostWeightedProgress } from '@/lib/job-costing/overallProgress';
 import { cn } from '@/lib/utils';
 import { formatDate, formatDateTime } from '@/lib/utils/formatters';
 import Modal from '@/components/ui/Modal';
 import { openOnDoubleClick, RowActions, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
+import { ListTable } from '@/components/ui/ListTable';
 import SearchSelect from '@/components/ui/SearchSelect';
+import { JobFact, jobNumberCell, jobTable, jobTableHead, jobTableRow } from '@/components/jobs/details/JobDetailsParts';
+import { materialCard, materialHeading } from '@/components/materials/materialStyles';
 import Spinner from '@/components/ui/Spinner';
 import { useBreadcrumbLabel } from '@/components/layout/BreadcrumbLabel';
 import { DynamicAreaInstanceTable } from '@/components/job-costing/DynamicAreaInstanceTable';
@@ -280,6 +285,12 @@ function jobToScheduleForm(job: Job | undefined): ProgressForm {
   };
 }
 
+const fieldLabel = 'min-w-0 text-xs text-muted-foreground';
+const fieldInput =
+  'mt-1 h-9 w-full min-w-0 rounded-md border border-border bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60';
+const numberInput =
+  'h-full min-w-0 flex-1 bg-transparent px-3 text-sm text-foreground outline-none [appearance:textfield] disabled:opacity-60 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none';
+
 function JobExecutionScheduleEditor({
   job,
   canEdit,
@@ -296,60 +307,26 @@ function JobExecutionScheduleEditor({
   const [form, setForm] = useState(() => jobToScheduleForm(job));
 
   return (
-    <div className="rounded-2xl border border-border bg-muted/40 p-4 dark:border-border dark:bg-muted/30">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h3 className="text-sm font-semibold text-foreground">Progress & schedule</h3>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Status and planned dates come from the job profile. Use this panel to record actual execution dates and manual progress for the cost engine.
-          </p>
-        </div>
-        {canEdit ? (
-          <Button type="button" size="sm" onClick={() => void onPersist(form)} disabled={saving}>
-            {saving ? 'Saving…' : 'Save schedule'}
-          </Button>
-        ) : null}
-      </div>
+    <section className={cn(materialCard, 'p-5')}>
+      <h2 className={materialHeading}>Progress and schedule</h2>
       {hasAnyTrackedBudgetLine ? (
-        <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-100">
+        <p className="mt-2 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
           This job has trackable on one or more budget lines. Line-level % comes from dated entries; manual progress % is disabled while trackable exist.
-        </div>
+        </p>
       ) : null}
-      <div className="mt-4 rounded-xl border border-border bg-white px-3 py-3 text-xs dark:border-border dark:bg-background">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-            Job profile values
-          </span>
-          <span className="text-[11px] font-normal normal-case tracking-normal text-muted-foreground">
-            Edit on the job profile to change.
-          </span>
-        </div>
-        <div className="mt-2 grid gap-2 sm:grid-cols-3">
-          <div>
-            <span className="block font-medium text-muted-foreground">Status</span>
-            <span className="mt-1 inline-block rounded-full bg-muted px-2.5 py-1 text-[11px] font-semibold text-foreground dark:bg-muted dark:text-foreground">
-              {progressStatusLabel(mapJobStatusToProgressStatus(job?.status, !!form.actualStartDate))}
-              {job?.status ? ` · ${job.status.replace('_', ' ').toLowerCase()}` : ''}
-            </span>
-          </div>
-          <div>
-            <span className="block font-medium text-muted-foreground">Planned start</span>
-            <span className="mt-1 block text-sm font-semibold text-foreground">
-              {job?.startDate ? formatDate(job.startDate) : '—'}
-            </span>
-          </div>
-          <div>
-            <span className="block font-medium text-muted-foreground">Planned end</span>
-            <span className="mt-1 block text-sm font-semibold text-foreground">
-              {job?.endDate ? formatDate(job.endDate) : '—'}
-            </span>
-          </div>
-        </div>
-      </div>
-      <div className="mt-3 grid gap-3 md:grid-cols-2">
-        <label className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+      <dl className="mt-1">
+        <JobFact
+          label="Status"
+          value={`${progressStatusLabel(mapJobStatusToProgressStatus(job?.status, !!form.actualStartDate))}${job?.status ? ` · ${job.status.replace('_', ' ').toLowerCase()}` : ''}`}
+        />
+        <JobFact label="Planned start" value={formatDate(job?.startDate)} />
+        <JobFact label="Planned end" value={formatDate(job?.endDate)} />
+      </dl>
+      <p className="text-xs text-muted-foreground">These come from the job. Edit the job to change them.</p>
+      <div className="mt-3 grid gap-3">
+        <label className={fieldLabel}>
           Progress percent
-          <div className="mt-1.5 flex overflow-hidden rounded-xl border border-border bg-white focus-within:border-emerald-300 dark:border-border dark:bg-background">
+          <div className={cn(fieldInput, 'flex items-center p-0 focus-within:ring-2 focus-within:ring-ring')}>
             <input
               type="number"
               inputMode="decimal"
@@ -360,45 +337,48 @@ function JobExecutionScheduleEditor({
                 if (event.key === 'ArrowUp' || event.key === 'ArrowDown') event.preventDefault();
               }}
               disabled={!canEdit || hasAnyTrackedBudgetLine}
-              className="min-w-0 flex-1 bg-transparent px-3 py-2.5 text-sm font-normal text-foreground outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none disabled:bg-muted dark:disabled:bg-muted"
+              className={numberInput}
             />
-            <span className="border-l border-border px-3 py-2.5 text-sm font-medium normal-case tracking-normal text-muted-foreground dark:border-border">
-              %
-            </span>
+            <span className="px-3 text-muted-foreground">%</span>
           </div>
         </label>
-      </div>
-      <div className="mt-3 grid gap-3 md:grid-cols-2">
-        <label className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-          Actual start
-          <DateField
-            value={form.actualStartDate}
-            onChange={(event) => setForm((current) => ({ ...current, actualStartDate: event.target.value }))}
+        <div className="grid grid-cols-2 gap-3">
+          <label className={fieldLabel}>
+            Actual start
+            <DateField
+              value={form.actualStartDate}
+              onChange={(event) => setForm((current) => ({ ...current, actualStartDate: event.target.value }))}
+              disabled={!canEdit}
+              className={fieldInput}
+            />
+          </label>
+          <label className={fieldLabel}>
+            Actual end
+            <DateField
+              value={form.actualEndDate}
+              onChange={(event) => setForm((current) => ({ ...current, actualEndDate: event.target.value }))}
+              disabled={!canEdit}
+              className={fieldInput}
+            />
+          </label>
+        </div>
+        <label className={fieldLabel}>
+          Note
+          <textarea
+            value={form.progressNote}
+            onChange={(event) => setForm((current) => ({ ...current, progressNote: event.target.value }))}
+            rows={3}
             disabled={!canEdit}
-            className="mt-1.5 w-full rounded-xl border border-border bg-white px-3 py-2.5 text-sm font-normal text-foreground outline-none focus:border-emerald-300 disabled:bg-muted dark:border-border dark:bg-background dark:disabled:bg-muted"
+            className={cn(fieldInput, 'block h-auto py-2')}
           />
         </label>
-        <label className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-          Actual end
-          <DateField
-            value={form.actualEndDate}
-            onChange={(event) => setForm((current) => ({ ...current, actualEndDate: event.target.value }))}
-            disabled={!canEdit}
-            className="mt-1.5 w-full rounded-xl border border-border bg-white px-3 py-2.5 text-sm font-normal text-foreground outline-none focus:border-emerald-300 disabled:bg-muted dark:border-border dark:bg-background dark:disabled:bg-muted"
-          />
-        </label>
+        {canEdit ? (
+          <Button type="button" size="sm" className="justify-self-end" onClick={() => void onPersist(form)} disabled={saving}>
+            {saving ? 'Saving…' : 'Save schedule'}
+          </Button>
+        ) : null}
       </div>
-      <label className="mt-3 block text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-        Note
-        <textarea
-          value={form.progressNote}
-          onChange={(event) => setForm((current) => ({ ...current, progressNote: event.target.value }))}
-          rows={3}
-          disabled={!canEdit}
-          className="mt-1.5 w-full rounded-xl border border-border bg-white px-3 py-2.5 text-sm font-normal text-foreground outline-none focus:border-emerald-300 disabled:bg-muted dark:border-border dark:bg-background dark:disabled:bg-muted"
-        />
-      </label>
-    </div>
+    </section>
   );
 }
 
@@ -1070,6 +1050,7 @@ interface JobCostEnginePageProps {
 
 export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEnginePageProps = {}) {
   const currencyCode = useCompanyCurrency();
+  const showCost = useCanViewMaterialCost();
   const params = useParams();
   const router = useRouter();
   const { data: session } = useSession();
@@ -1407,19 +1388,11 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
       })
       .sort((a, b) => a.materialName.localeCompare(b.materialName));
   }, [displayResult, materials]);
-  const overallProgress = useMemo(() => {
-    const items = displayResult?.items ?? [];
-    if (items.length === 0) return 0;
-    const totalQuoted = items.reduce((sum, item) => sum + item.totalQuotedMaterialCost, 0);
-    if (totalQuoted <= 0) {
-      return items.reduce((sum, item) => sum + (item.progress?.percentComplete ?? 0), 0) / items.length;
-    }
-    const weighted = items.reduce(
-      (sum, item) => sum + ((item.totalQuotedMaterialCost / totalQuoted) * (item.progress?.percentComplete ?? 0)),
-      0
-    );
-    return weighted;
-  }, [displayResult]);
+  // Someone who may not see the cost gets the figure from the server, because it is weighted by cost.
+  const overallProgress = useMemo(
+    () => displayResult?.overallProgress ?? overallCostWeightedProgress(displayResult?.items ?? []),
+    [displayResult],
+  );
   const combinedProgressStats = useMemo(() => {
     const items = displayResult?.items ?? [];
     const jwa = displayResult?.summary?.jobWideAttendance;
@@ -1555,8 +1528,8 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
           toProcureQuantity: material.stockGapQuantity,
           estimatedProcurementCost: material.stockGapQuantity * material.quotedUnitCost,
         }))
-        .sort((a, b) => b.estimatedProcurementCost - a.estimatedProcurementCost),
-    [aggregatedMaterials]
+        .sort((a, b) => (showCost ? b.estimatedProcurementCost - a.estimatedProcurementCost : a.materialName.localeCompare(b.materialName))),
+    [aggregatedMaterials, showCost]
   );
   const procurementSummary = useMemo(() => ({
     shortageCount: procurementRows.length,
@@ -2276,12 +2249,15 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
           </Card>
           <Card>
             <CardContent className="p-4">
-              <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Cost & snapshots</p>
+              <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{showCost ? 'Cost & snapshots' : 'Time & snapshots'}</p>
               <p className="mt-2 text-xl font-semibold tabular-nums text-foreground">
-                {formatMoney(displayResult?.summary.totalQuotedMaterialCost ?? 0, currencyCode)}
+                {showCost
+                  ? formatMoney(displayResult?.summary.totalQuotedMaterialCost ?? 0, currencyCode)
+                  : formatDays(displayResult?.summary.totalEstimatedCompletionDays ?? 0)}
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
-                {pricingModeLabel(activePricingMode)} · {formatDays(displayResult?.summary.totalEstimatedCompletionDays ?? 0)}
+                {pricingModeLabel(activePricingMode)}
+                {showCost ? ` · ${formatDays(displayResult?.summary.totalEstimatedCompletionDays ?? 0)}` : ''}
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
                 {headerOverviewStats.savedSnapshots} saved
@@ -2366,7 +2342,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
               <option value="FIFO">FIFO</option>
               <option value="MOVING_AVERAGE">Moving average</option>
               <option value="CURRENT">Current material price</option>
-              <option value="CUSTOM">Custom price scenario</option>
+              {showCost ? <option value="CUSTOM">Custom price scenario</option> : null}
             </select>
           </div>
         </div>
@@ -2404,19 +2380,23 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                   Use this to compare what was approved for execution vs what the live costing says now.
                 </p>
               </div>
-              <div className="text-xs text-emerald-900 dark:text-emerald-100">
-                <div>Baseline quoted: {formatMoney(comparisonBaseline.result.summary.totalQuotedMaterialCost, currencyCode)}</div>
-                <div>Live quoted: {formatMoney(displayResult.summary.totalQuotedMaterialCost, currencyCode)}</div>
-              </div>
+              {showCost ? (
+                <div className="text-xs text-emerald-900 dark:text-emerald-100">
+                  <div>Baseline quoted: {formatMoney(comparisonBaseline.result.summary.totalQuotedMaterialCost, currencyCode)}</div>
+                  <div>Live quoted: {formatMoney(displayResult.summary.totalQuotedMaterialCost, currencyCode)}</div>
+                </div>
+              ) : null}
             </div>
 
             <div className="mt-4 grid gap-3 md:grid-cols-3">
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 px-4 py-3 dark:border-emerald-500/20 dark:bg-emerald-500/10">
-                <p className="text-[11px] uppercase tracking-[0.16em] text-emerald-800 dark:text-emerald-200">Material drift</p>
-                <p className="mt-1 text-lg font-semibold text-foreground">
-                  {formatMoney(displayResult.summary.totalQuotedMaterialCost - comparisonBaseline.result.summary.totalQuotedMaterialCost, currencyCode)}
-                </p>
-              </div>
+              {showCost ? (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 px-4 py-3 dark:border-emerald-500/20 dark:bg-emerald-500/10">
+                  <p className="text-[11px] uppercase tracking-[0.16em] text-emerald-800 dark:text-emerald-200">Material drift</p>
+                  <p className="mt-1 text-lg font-semibold text-foreground">
+                    {formatMoney(displayResult.summary.totalQuotedMaterialCost - comparisonBaseline.result.summary.totalQuotedMaterialCost, currencyCode)}
+                  </p>
+                </div>
+              ) : null}
               <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 px-4 py-3 dark:border-emerald-500/20 dark:bg-emerald-500/10">
                 <p className="text-[11px] uppercase tracking-[0.16em] text-emerald-800 dark:text-emerald-200">Timeline drift</p>
                 <p className="mt-1 text-lg font-semibold text-foreground">
@@ -2433,7 +2413,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
           </div>
         ) : null}
 
-        {activeTab === 'overview' && pricingMode === 'CUSTOM' && !selectedSnapshotData ? (
+        {showCost && activeTab === 'overview' && pricingMode === 'CUSTOM' && !selectedSnapshotData ? (
           <div className="mt-4 rounded-2xl border border-border bg-muted/40 p-4 dark:border-border dark:bg-muted/30">
             <div className="flex items-center justify-between gap-3">
               <div>
@@ -2546,7 +2526,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                 </div>
                 <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                   <div className="text-right text-xs text-muted-foreground sm:mr-2">
-                    <div>{formatMoney(snapshot.totalQuotedMaterialCost, currencyCode)}</div>
+                    {showCost ? <div>{formatMoney(snapshot.totalQuotedMaterialCost, currencyCode)}</div> : null}
                     <div>{formatDays(snapshot.totalEstimatedCompletionDays)}</div>
                   </div>
                   <RowActions
@@ -2678,14 +2658,14 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                 <th className="px-4 py-3">Material</th>
                 <th className="px-4 py-3 text-right">Estimated</th>
                 <th className="px-4 py-3 text-right">Expected by progress</th>
-                <th className="px-4 py-3 text-right">Quoted</th>
+                {showCost ? <th className="px-4 py-3 text-right">Quoted</th> : null}
                 <th className="px-4 py-3 text-right">Actual Issue</th>
                 <th className="px-4 py-3 text-right">Issue pacing</th>
                 <th className="px-4 py-3 text-right">Remaining need</th>
                 <th className="px-4 py-3 text-right">On hand</th>
                 <th className="px-4 py-3 text-right">Coverage</th>
                 <th className="px-4 py-3 text-right">Variance</th>
-                <th className="px-4 py-3">Source</th>
+                {showCost ? <th className="px-4 py-3">Source</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -2700,12 +2680,12 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                   </td>
                   <td className="px-4 py-3 text-right text-foreground">
                     {formatQty(material.expectedIssuedBaseQuantity)} {material.baseUnit}
-                    <div className="mt-1 text-xs text-muted-foreground">{formatMoney(material.expectedIssuedCost, currencyCode)}</div>
+                    {showCost ? <div className="mt-1 text-xs text-muted-foreground">{formatMoney(material.expectedIssuedCost, currencyCode)}</div> : null}
                   </td>
-                  <td className="px-4 py-3 text-right text-foreground">{formatMoney(material.quotedCost, currencyCode)}</td>
+                  {showCost ? <td className="px-4 py-3 text-right text-foreground">{formatMoney(material.quotedCost, currencyCode)}</td> : null}
                   <td className="px-4 py-3 text-right text-foreground">
                     {formatQty(material.actualIssuedBaseQuantity)} {material.baseUnit}
-                    <div className="mt-1 text-xs text-muted-foreground">{formatMoney(material.actualIssuedCost, currencyCode)}</div>
+                    {showCost ? <div className="mt-1 text-xs text-muted-foreground">{formatMoney(material.actualIssuedCost, currencyCode)}</div> : null}
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className={
@@ -2751,14 +2731,14 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                     <div className={material.quantityVariance >= 0 ? 'text-emerald-600 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-300'}>
                       {formatQty(material.quantityVariance)} {material.baseUnit}
                     </div>
-                    <div className="mt-1 text-xs text-muted-foreground">{formatMoney(material.costVariance, currencyCode)}</div>
+                    {showCost ? <div className="mt-1 text-xs text-muted-foreground">{formatMoney(material.costVariance, currencyCode)}</div> : null}
                   </td>
-                  <td className="px-4 py-3 text-xs text-muted-foreground">{material.pricingSource.replaceAll('_', ' ')}</td>
+                  {showCost ? <td className="px-4 py-3 text-xs text-muted-foreground">{material.pricingSource.replaceAll('_', ' ')}</td> : null}
                 </tr>
               ))}
               {aggregatedMaterials.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="px-4 py-6 text-center text-sm text-muted-foreground">
+                  <td colSpan={showCost ? 11 : 9} className="px-4 py-6 text-center text-sm text-muted-foreground">
                     No material budget rows yet. Add formula-based job items first.
                   </td>
                 </tr>
@@ -2778,7 +2758,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
           </p>
         </div>
 
-        <div className="grid gap-px bg-border dark:bg-border md:grid-cols-3">
+        <div className={cn('grid gap-px bg-border dark:bg-border', showCost ? 'md:grid-cols-3' : 'md:grid-cols-2')}>
           <div className="bg-card px-5 py-4">
             <p className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground">Short materials</p>
             <p className="mt-2 text-2xl font-semibold text-foreground">{procurementSummary.shortageCount}</p>
@@ -2787,10 +2767,12 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
             <p className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground">To procure qty</p>
             <p className="mt-2 text-2xl font-semibold text-foreground">{formatQty(procurementSummary.totalToProcureQuantity)}</p>
           </div>
-          <div className="bg-card px-5 py-4">
-            <p className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground">Procurement exposure</p>
-            <p className="mt-2 text-2xl font-semibold text-foreground">{formatMoney(procurementSummary.totalToProcureCost, currencyCode)}</p>
-          </div>
+          {showCost ? (
+            <div className="bg-card px-5 py-4">
+              <p className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground">Procurement exposure</p>
+              <p className="mt-2 text-2xl font-semibold text-foreground">{formatMoney(procurementSummary.totalToProcureCost, currencyCode)}</p>
+            </div>
+          ) : null}
         </div>
 
         <div className="overflow-x-auto">
@@ -2801,7 +2783,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                 <th className="px-4 py-3 text-right">Remaining need</th>
                 <th className="px-4 py-3 text-right">On hand</th>
                 <th className="px-4 py-3 text-right">To procure</th>
-                <th className="px-4 py-3 text-right">Estimated cost</th>
+                {showCost ? <th className="px-4 py-3 text-right">Estimated cost</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -2820,14 +2802,16 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                   <td className="px-4 py-3 text-right font-medium text-amber-700 dark:text-amber-300">
                     {formatQty(row.toProcureQuantity)} {row.baseUnit}
                   </td>
-                  <td className="px-4 py-3 text-right text-foreground">
-                    {formatMoney(row.estimatedProcurementCost, currencyCode)}
-                  </td>
+                  {showCost ? (
+                    <td className="px-4 py-3 text-right text-foreground">
+                      {formatMoney(row.estimatedProcurementCost, currencyCode)}
+                    </td>
+                  ) : null}
                 </tr>
               ))}
               {procurementRows.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-6 text-center text-sm text-muted-foreground">
+                  <td colSpan={showCost ? 5 : 4} className="px-4 py-6 text-center text-sm text-muted-foreground">
                     No procurement gap right now. Current stock covers the remaining planned need.
                   </td>
                 </tr>
@@ -2839,16 +2823,113 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
       ) : null}
 
       {activeTab === 'progress' ? (
-      <section className="rounded-2xl border border-border/90 bg-card shadow-sm dark:border-border">
-        <div className="border-b border-border px-4 py-4 dark:border-border sm:px-6">
-          <h2 className="text-base font-semibold tracking-tight text-foreground">Progress</h2>
-          <p className="mt-1 max-w-3xl text-sm leading-relaxed text-muted-foreground">
-            Roll-up across every budget line from the current costing result. Weighted % follows internal material budget by line.
-            Internal budget is from the cost engine; LPO / contract value comes from the job record. Pace uses HR attendance once for the whole job. Status, dates, and notes below apply to the entire job. Dated quantities are on the{' '}
-            <span className="font-medium text-foreground">Quantity log</span> tab.
-          </p>
-        </div>
-        <div className="space-y-5 p-4 sm:p-6">
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+          <div className="flex min-w-0 flex-col gap-4">
+            {(displayResult?.items?.length ?? 0) === 0 ? (
+              <p className={cn(materialCard, 'p-6 text-center text-sm text-muted-foreground')}>
+                Run costing (or open a snapshot) to see progress after budget lines exist in the result.
+              </p>
+            ) : (
+              <>
+                {combinedProgressStats.linesAwaitingAttendance > 0 ? (
+                  <div className="rounded-2xl bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-200/90">
+                    <p className="font-semibold">Pace is waiting on attendance</p>
+                    <p className="mt-0.5 text-xs">
+                      On {combinedProgressStats.linesAwaitingAttendance} tracked line(s), quantity is logged but there are not enough attendance work days yet to pace the remainder.
+                    </p>
+                  </div>
+                ) : null}
+                <section className={cn(materialCard, 'p-3.5')}>
+                  <h2 className={cn(materialHeading, 'px-2.5 pb-1')}>Budget lines ({formatQty(combinedProgressStats.lineCount)})</h2>
+                  <ListTable cards={false}>
+                    <table className={jobTable}>
+                      <thead className={jobTableHead}>
+                        <tr>
+                          <th>Line</th>
+                          <th className="text-right">Progress</th>
+                          <th>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(displayResult?.items ?? []).map((row) => (
+                          <tr key={row.itemId} className={jobTableRow}>
+                            <td className="font-medium text-foreground">{row.itemName}</td>
+                            <td className={jobNumberCell}>{formatQty(row.progress?.percentComplete ?? 0)}%</td>
+                            <td>{progressStatusLabel(row.progress?.status)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </ListTable>
+                </section>
+                <section className={cn(materialCard, 'grid gap-x-10 gap-y-5 p-5 md:grid-cols-2')}>
+                  <div>
+                    <h2 className={materialHeading}>Money</h2>
+                    <dl className="mt-1">
+                      {showCost ? (
+                        <>
+                          <JobFact label="Internal material budget" value={formatMoney(combinedProgressStats.internalMaterialBudget, currencyCode)} />
+                          <JobFact label="Actual consumption" value={formatMoney(combinedProgressStats.totalActualMaterialCost, currencyCode)} />
+                          <JobFact
+                            label="Remaining internal budget"
+                            value={
+                              <span className={cn('font-semibold', combinedProgressStats.remainingInternalBudget < 0 && 'text-rose-700 dark:text-rose-300')}>
+                                {formatMoney(combinedProgressStats.remainingInternalBudget, currencyCode)}
+                              </span>
+                            }
+                          />
+                        </>
+                      ) : null}
+                      <JobFact
+                        label="LPO / contract value"
+                        value={combinedProgressStats.lpoValue !== null ? formatMoney(combinedProgressStats.lpoValue, currencyCode) : null}
+                      />
+                      {showCost && combinedProgressStats.lpoRemainingAfterConsumption !== null ? (
+                        <JobFact label="LPO less consumption" value={formatMoney(combinedProgressStats.lpoRemainingAfterConsumption, currencyCode)} />
+                      ) : null}
+                      {showCost && combinedProgressStats.internalBudgetVsLpoRemaining !== null ? (
+                        <JobFact
+                          label="Internal budget less that"
+                          value={
+                            <span
+                              className={cn(
+                                combinedProgressStats.internalBudgetVsLpoRemaining > 0 && 'text-amber-800 dark:text-amber-200/90',
+                                combinedProgressStats.internalBudgetVsLpoRemaining < 0 && 'text-emerald-800 dark:text-emerald-300',
+                              )}
+                            >
+                              {formatMoney(combinedProgressStats.internalBudgetVsLpoRemaining, currencyCode)}
+                            </span>
+                          }
+                        />
+                      ) : null}
+                    </dl>
+                    {showCost ? (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {combinedProgressStats.lpoRemainingAfterConsumption === null ? 'Set the LPO value on the job to compare it with the consumption. ' : ''}
+                        Consumption is every issue and return on the job, budgeted or not.
+                      </p>
+                    ) : null}
+                  </div>
+                  <div>
+                    <h2 className={materialHeading}>Work</h2>
+                    <dl className="mt-1">
+                      <JobFact label="Weighted progress" value={<span className="font-semibold">{formatQty(combinedProgressStats.weightedPercent)}%</span>} />
+                      <JobFact label="Attendance work days" value={formatQty(combinedProgressStats.sumWorkedDays)} />
+                      <JobFact label="Worked hours" value={formatQty(combinedProgressStats.sumHours)} />
+                      <JobFact label="Workers" value={`${formatQty(combinedProgressStats.maxWorkers)}, average ${formatQty(combinedProgressStats.avgWorkersPerDay)} a day`} />
+                      <JobFact label="Tracked quantity" value={formatQty(combinedProgressStats.sumTrackedComplete)} />
+                      <JobFact label="Lines with tracking" value={formatQty(combinedProgressStats.linesWithTracking)} />
+                      <JobFact label="Lines awaiting pace" value={formatQty(combinedProgressStats.linesAwaitingAttendance)} />
+                    </dl>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {combinedProgressStats.hasJobWideAttendance ? '' : 'Recalculate cost to refresh job-wide attendance. '}
+                      Progress is weighted by the material budget of each line. Attendance is counted once for the whole job.
+                    </p>
+                  </div>
+                </section>
+              </>
+            )}
+          </div>
           <JobExecutionScheduleEditor
             key={executionFormSyncKey || 'job-schedule-pending'}
             job={job}
@@ -2857,358 +2938,190 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
             saving={updatingJob}
             onPersist={persistJobSchedule}
           />
-          {(displayResult?.items?.length ?? 0) === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              Run costing (or open a snapshot) to see progress after budget lines exist in the result.
-            </p>
-          ) : (
-            <>
-              {combinedProgressStats.linesAwaitingAttendance > 0 ? (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-100">
-                  <p className="font-semibold">Pace is waiting on attendance</p>
-                  <p className="mt-1 text-xs leading-relaxed opacity-90">
-                    On {combinedProgressStats.linesAwaitingAttendance} tracked line(s), quantity is logged but there are not enough attendance work days yet to pace the remainder.
-                  </p>
-                </div>
-              ) : null}
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Budget lines</p>
-                <div className="mt-2 flex flex-nowrap items-stretch gap-2 overflow-x-auto pb-1">
-                  {(displayResult?.items ?? []).map((row) => (
-                    <div
-                      key={row.itemId}
-                      className="inline-flex min-w-42 shrink-0 flex-col gap-0.5 rounded-xl border border-border bg-muted/40 px-3 py-2 dark:border-border dark:bg-muted/30"
-                    >
-                      <span className="text-sm font-semibold text-foreground">{row.itemName}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {formatQty(row.progress?.percentComplete ?? 0)}% · {progressStatusLabel(row.progress?.status)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Combined summary</p>
-                <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6">
-                  <div className="rounded-xl border border-border bg-muted/40/90 px-4 py-3 dark:border-border dark:bg-muted/30">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Weighted progress</p>
-                    <p className="mt-1.5 text-2xl font-semibold tabular-nums text-foreground">
-                      {formatQty(combinedProgressStats.weightedPercent)}%
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-border bg-muted/40/90 px-4 py-3 dark:border-border dark:bg-muted/30">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Budget lines</p>
-                    <p className="mt-1.5 text-2xl font-semibold tabular-nums text-foreground">
-                      {formatQty(combinedProgressStats.lineCount)}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-border bg-muted/40/90 px-4 py-3 dark:border-border dark:bg-muted/30">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Internal material budget</p>
-                    <p className="mt-1.5 text-2xl font-semibold tabular-nums text-foreground">
-                      {formatMoney(combinedProgressStats.internalMaterialBudget, currencyCode)}
-                    </p>
-                    {combinedProgressStats.lpoRemainingAfterConsumption !== null ? (
-                      <div className="mt-2 space-y-1 border-t border-border pt-2 text-xs text-muted-foreground">
-                        <p>
-                          <span className="text-muted-foreground">LPO − consumption: </span>
-                          <span className="font-semibold tabular-nums text-foreground">
-                            {formatMoney(combinedProgressStats.lpoRemainingAfterConsumption, currencyCode)}
-                          </span>
-                        </p>
-                        {combinedProgressStats.internalBudgetVsLpoRemaining !== null ? (
-                          <p>
-                            <span className="text-muted-foreground">Internal − (LPO − consumption): </span>
-                            <span
-                              className={`font-semibold tabular-nums ${
-                                combinedProgressStats.internalBudgetVsLpoRemaining > 0
-                                  ? 'text-amber-700 dark:text-amber-300'
-                                  : combinedProgressStats.internalBudgetVsLpoRemaining < 0
-                                    ? 'text-emerald-700 dark:text-emerald-300'
-                                    : 'text-foreground'
-                              }`}
-                            >
-                              {formatMoney(combinedProgressStats.internalBudgetVsLpoRemaining, currencyCode)}
-                            </span>
-                          </p>
-                        ) : null}
-                      </div>
-                    ) : (
-                      <p className="mt-2 text-xs text-muted-foreground">Set LPO value on the job to compare with contract headroom after consumption.</p>
-                    )}
-                  </div>
-                  <div className="rounded-xl border border-border bg-muted/40/90 px-4 py-3 dark:border-border dark:bg-muted/30">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">LPO / contract value</p>
-                    <p className="mt-1.5 text-2xl font-semibold tabular-nums text-foreground">
-                      {combinedProgressStats.lpoValue !== null ? formatMoney(combinedProgressStats.lpoValue, currencyCode) : '—'}
-                    </p>
-                    <p className="mt-1 text-xs text-muted-foreground">From job LPO</p>
-                  </div>
-                  <div className="rounded-xl border border-border bg-muted/40/90 px-4 py-3 dark:border-border dark:bg-muted/30">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Actual consumption</p>
-                    <p className="mt-1.5 text-2xl font-semibold tabular-nums text-foreground">
-                      {formatMoney(combinedProgressStats.totalActualMaterialCost, currencyCode)}
-                    </p>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      All job issues and returns (budgeted materials plus extras from dispatch / delivery notes, each material once)
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-border bg-muted/40/90 px-4 py-3 dark:border-border dark:bg-muted/30">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Remaining internal budget</p>
-                    <p
-                      className={`mt-1.5 text-2xl font-semibold tabular-nums ${
-                        combinedProgressStats.remainingInternalBudget < 0
-                          ? 'text-rose-700 dark:text-rose-300'
-                          : 'text-foreground'
-                      }`}
-                    >
-                      {formatMoney(combinedProgressStats.remainingInternalBudget, currencyCode)}
-                    </p>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Internal plan total minus actual consumption (quoted plan vs issued cost)
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-border bg-muted/40/90 px-4 py-3 dark:border-border dark:bg-muted/30">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Attendance work days (job)</p>
-                    <p className="mt-1.5 text-2xl font-semibold tabular-nums text-foreground">
-                      {formatQty(combinedProgressStats.sumWorkedDays)}
-                    </p>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {combinedProgressStats.hasJobWideAttendance
-                        ? `${combinedProgressStats.linesWithTracking} line(s) with tracking`
-                        : 'Recalculate cost to refresh job-wide attendance'}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-border bg-muted/40/90 px-4 py-3 dark:border-border dark:bg-muted/30">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Worked hours (job)</p>
-                    <p className="mt-1.5 text-2xl font-semibold tabular-nums text-foreground">
-                      {formatQty(combinedProgressStats.sumHours)}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-border bg-muted/40/90 px-4 py-3 dark:border-border dark:bg-muted/30">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Workers (distinct)</p>
-                    <p className="mt-1.5 text-2xl font-semibold tabular-nums text-foreground">
-                      {formatQty(combinedProgressStats.maxWorkers)}
-                    </p>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Avg {formatQty(combinedProgressStats.avgWorkersPerDay)} per attendance day
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-border bg-muted/40/90 px-4 py-3 dark:border-border dark:bg-muted/30">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Tracked quantity (sum)</p>
-                    <p className="mt-1.5 text-2xl font-semibold tabular-nums text-foreground">
-                      {formatQty(combinedProgressStats.sumTrackedComplete)}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-border bg-muted/40/90 px-4 py-3 dark:border-border dark:bg-muted/30">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Lines awaiting pace</p>
-                    <p className="mt-1.5 text-2xl font-semibold tabular-nums text-foreground">
-                      {formatQty(combinedProgressStats.linesAwaitingAttendance)}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </>
-          )}
         </div>
-      </section>
       ) : null}
 
       {activeTab === 'entries' ? (
-        <section className="rounded-2xl border border-border/90 bg-card shadow-sm dark:border-border">
-          <div className="border-b border-border px-4 py-4 dark:border-border sm:px-6">
-            <h2 className="text-base font-semibold tracking-tight text-foreground">Quantity log</h2>
-            <p className="mt-1 max-w-3xl text-sm leading-relaxed text-muted-foreground">
-              One job-wide view: every trackable target and every dated quantity entry, across all budget lines.
-            </p>
-          </div>
-          <div className="space-y-8 p-4 sm:p-6">
-            <div>
-              <h3 className="text-sm font-semibold text-foreground">Trackable targets</h3>
-              <p className="mt-1 text-xs text-muted-foreground">Progress % and completed qty come from the latest costing result when available.</p>
-              <div className="mt-3 overflow-x-auto rounded-xl border border-border dark:border-border">
-                <table className="w-full min-w-[720px] text-left text-sm">
-                  <thead className="bg-muted/40 text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
+        <div className="flex min-w-0 flex-col gap-4">
+          <section className={cn(materialCard, 'p-3.5')}>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 px-2.5 pb-1">
+              <h2 className={materialHeading}>Trackable targets</h2>
+              <p className="text-xs text-muted-foreground">Completed comes from the latest costing result.</p>
+            </div>
+            {flatTrackableRows.length === 0 ? (
+              <p className="px-2.5 py-6 text-center text-sm text-muted-foreground">
+                No trackable items on this job yet. Enable tracking on a budget line in Edit.
+              </p>
+            ) : (
+              <ListTable>
+                <table className={jobTable}>
+                  <thead className={jobTableHead}>
                     <tr>
-                      <th className="px-3 py-2.5">Budget line</th>
-                      <th className="px-3 py-2.5">Trackable</th>
-                      <th className="px-3 py-2.5 text-right">Target</th>
-                      <th className="px-3 py-2.5 text-right">Completed</th>
-                      <th className="px-3 py-2.5 text-right">Remaining</th>
-                      <th className="px-3 py-2.5 text-right">%</th>
-                      <th className="px-3 py-2.5">Unit</th>
-                      <th className="px-3 py-2.5 text-right">Entries</th>
+                      <th>Budget line</th>
+                      <th>Trackable</th>
+                      <th className="text-right">Target</th>
+                      <th className="text-right">Completed</th>
+                      <th className="text-right">Remaining</th>
+                      <th className="text-right">%</th>
+                      <th>Unit</th>
+                      <th className="text-right">Entries</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {flatTrackableRows.length === 0 ? (
-                      <tr>
-                        <td colSpan={8} className="px-3 py-6 text-center text-sm text-muted-foreground">
-                          No trackable items on this job yet. Enable tracking on a budget line in Edit.
-                        </td>
+                    {flatTrackableRows.map((row) => (
+                      <tr key={`${row.jobItemId}-${row.trackerId}`} className={jobTableRow}>
+                        <td className="font-medium text-foreground">{row.jobItemName}</td>
+                        <td>{row.label}</td>
+                        <td className={jobNumberCell}>{formatQty(row.targetValue)}</td>
+                        <td className={jobNumberCell}>{formatQty(row.completedValue)}</td>
+                        <td className={jobNumberCell}>{formatQty(Math.max(row.targetValue - row.completedValue, 0))}</td>
+                        <td className={jobNumberCell}>{formatQty(row.percentComplete)}</td>
+                        <td className="text-muted-foreground">{row.unit ?? '—'}</td>
+                        <td className={jobNumberCell}>{formatQty(row.entryCount)}</td>
                       </tr>
-                    ) : (
-                      flatTrackableRows.map((row) => (
-                        <tr key={`${row.jobItemId}-${row.trackerId}`} className="border-t border-border dark:border-border">
-                          <td className="px-3 py-2.5 font-medium text-foreground">{row.jobItemName}</td>
-                          <td className="px-3 py-2.5 text-foreground">{row.label}</td>
-                          <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.targetValue)}</td>
-                          <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.completedValue)}</td>
-                          <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(Math.max(row.targetValue - row.completedValue, 0))}</td>
-                          <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.percentComplete)}</td>
-                          <td className="px-3 py-2.5 text-muted-foreground">{row.unit ?? '—'}</td>
-                          <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.entryCount)}</td>
-                        </tr>
-                      ))
-                    )}
+                    ))}
                   </tbody>
                 </table>
-              </div>
-            </div>
+              </ListTable>
+            )}
+          </section>
 
+          <section className={cn(materialCard, 'p-3.5')}>
+            <h2 className={cn(materialHeading, 'px-2.5 pb-1')}>All dated entries</h2>
             {canEdit ? (
-              <div className="rounded-2xl border border-border bg-muted/40 p-4 dark:border-border dark:bg-muted/30">
-                <h3 className="text-sm font-semibold text-foreground">Add quantity entry</h3>
-                <div className="mt-4 grid gap-3 md:grid-cols-2 lg:grid-cols-[1fr_1fr_140px_minmax(0,1fr)_120px]">
-                  <label className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-                    Budget line
-                    <select
-                      value={entryFormJobItemId}
-                      onChange={(event) => {
-                        const id = event.target.value;
-                        setEntryFormJobItemId(id);
-                        const trackers = (jobItemsData?.items ?? []).find((item) => item.id === id)?.trackingItems ?? [];
-                        setProgressEntryForm((current) => ({
-                          ...current,
-                          trackerId: trackers[0]?.id ?? '',
-                        }));
-                      }}
-                      className="mt-1.5 w-full rounded-xl border border-border bg-white px-3 py-2.5 text-sm font-normal text-foreground outline-none focus:border-emerald-300 dark:border-border dark:bg-background"
-                    >
-                      <option value="">Select budget line</option>
-                      {(jobItemsData?.items ?? [])
-                        .filter((item) => (item.trackingItems?.length ?? 0) > 0)
-                        .map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.name}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                  <label className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-                    Trackable
-                    <select
-                      value={progressEntryForm.trackerId}
-                      onChange={(event) => setProgressEntryForm((current) => ({ ...current, trackerId: event.target.value }))}
-                      className="mt-1.5 w-full rounded-xl border border-border bg-white px-3 py-2.5 text-sm font-normal text-foreground outline-none focus:border-emerald-300 dark:border-border dark:bg-background"
-                    >
-                      <option value="">Select trackable</option>
-                      {entryFormTrackers.map((tracker) => (
-                        <option key={tracker.id} value={tracker.id}>
-                          {tracker.label}
+              <div className="grid items-end gap-2.5 px-2.5 pb-3 pt-1 sm:grid-cols-2 lg:grid-cols-[1.3fr_1fr_9rem_9rem_1fr_auto]">
+                <label className={fieldLabel}>
+                  Budget line
+                  <select
+                    value={entryFormJobItemId}
+                    onChange={(event) => {
+                      const id = event.target.value;
+                      setEntryFormJobItemId(id);
+                      const trackers = (jobItemsData?.items ?? []).find((item) => item.id === id)?.trackingItems ?? [];
+                      setProgressEntryForm((current) => ({
+                        ...current,
+                        trackerId: trackers[0]?.id ?? '',
+                      }));
+                    }}
+                    className={fieldInput}
+                  >
+                    <option value="">Select budget line</option>
+                    {(jobItemsData?.items ?? [])
+                      .filter((item) => (item.trackingItems?.length ?? 0) > 0)
+                      .map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name}
                         </option>
                       ))}
-                    </select>
-                  </label>
-                  <label className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-                    Entry date
-                    <DateField
-                      value={progressEntryForm.entryDate}
-                      onChange={(event) => setProgressEntryForm((current) => ({ ...current, entryDate: event.target.value }))}
-                      className="mt-1.5 w-full rounded-xl border border-border bg-white px-3 py-2.5 text-sm font-normal text-foreground outline-none focus:border-emerald-300 dark:border-border dark:bg-background"
-                    />
-                  </label>
-                  <label className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-                    Note
+                  </select>
+                </label>
+                <label className={fieldLabel}>
+                  Trackable
+                  <select
+                    value={progressEntryForm.trackerId}
+                    onChange={(event) => setProgressEntryForm((current) => ({ ...current, trackerId: event.target.value }))}
+                    className={fieldInput}
+                  >
+                    <option value="">Select trackable</option>
+                    {entryFormTrackers.map((tracker) => (
+                      <option key={tracker.id} value={tracker.id}>
+                        {tracker.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className={fieldLabel}>
+                  Entry date
+                  <DateField
+                    value={progressEntryForm.entryDate}
+                    onChange={(event) => setProgressEntryForm((current) => ({ ...current, entryDate: event.target.value }))}
+                    className={fieldInput}
+                  />
+                </label>
+                <label className={fieldLabel}>
+                  Quantity
+                  <div className={cn(fieldInput, 'flex items-center p-0 focus-within:ring-2 focus-within:ring-ring')}>
                     <input
-                      value={progressEntryForm.note}
-                      onChange={(event) => setProgressEntryForm((current) => ({ ...current, note: event.target.value }))}
-                      className="mt-1.5 w-full rounded-xl border border-border bg-white px-3 py-2.5 text-sm font-normal text-foreground outline-none focus:border-emerald-300 dark:border-border dark:bg-background"
+                      type="number"
+                      inputMode="decimal"
+                      value={progressEntryForm.quantity}
+                      onChange={(event) => setProgressEntryForm((current) => ({ ...current, quantity: event.target.value }))}
+                      onWheel={(event) => event.currentTarget.blur()}
+                      onKeyDown={(event) => {
+                        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') event.preventDefault();
+                      }}
+                      className={numberInput}
                     />
-                  </label>
-                  <label className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-                    Quantity
-                    <div className="mt-1.5 flex overflow-hidden rounded-xl border border-border bg-white focus-within:border-emerald-300 dark:border-border dark:bg-background">
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        value={progressEntryForm.quantity}
-                        onChange={(event) => setProgressEntryForm((current) => ({ ...current, quantity: event.target.value }))}
-                        onWheel={(event) => event.currentTarget.blur()}
-                        onKeyDown={(event) => {
-                          if (event.key === 'ArrowUp' || event.key === 'ArrowDown') event.preventDefault();
-                        }}
-                        className="min-w-0 flex-1 bg-transparent px-3 py-2.5 text-sm font-normal text-foreground outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                      />
-                      {entryFormTrackers.find((t) => t.id === progressEntryForm.trackerId)?.unit ? (
-                        <span className="border-l border-border px-3 py-2.5 text-sm font-medium text-muted-foreground dark:border-border">
-                          {entryFormTrackers.find((t) => t.id === progressEntryForm.trackerId)?.unit}
-                        </span>
-                      ) : null}
-                    </div>
-                  </label>
-                </div>
-                <div className="mt-3 flex justify-end">
-                  <Button type="button" size="sm" onClick={saveProgressEntry} disabled={addingProgressEntry}>
-                    {addingProgressEntry ? 'Adding…' : 'Add entry'}
-                  </Button>
-                </div>
+                    {entryFormTrackers.find((t) => t.id === progressEntryForm.trackerId)?.unit ? (
+                      <span className="shrink-0 pr-3 text-muted-foreground">
+                        {entryFormTrackers.find((t) => t.id === progressEntryForm.trackerId)?.unit}
+                      </span>
+                    ) : null}
+                  </div>
+                </label>
+                <label className={fieldLabel}>
+                  Note
+                  <input
+                    value={progressEntryForm.note}
+                    onChange={(event) => setProgressEntryForm((current) => ({ ...current, note: event.target.value }))}
+                    className={fieldInput}
+                  />
+                </label>
+                <Button type="button" size="sm" className="h-9" onClick={saveProgressEntry} disabled={addingProgressEntry}>
+                  {addingProgressEntry ? 'Adding…' : 'Add entry'}
+                </Button>
               </div>
             ) : null}
-
-            <div>
-              <h3 className="text-sm font-semibold text-foreground">All dated entries</h3>
-              <div className="mt-3 overflow-x-auto rounded-xl border border-border dark:border-border">
-                {jobProgressEntriesLoading ? (
-                  <div className="flex items-center gap-2 px-4 py-8 text-sm text-muted-foreground">
-                    <Spinner size="sm" /> Loading entries…
-                  </div>
-                ) : (
-                  <table className="w-full min-w-[800px] text-left text-sm">
-                    <thead className="bg-muted/40 text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
-                      <tr>
-                        <th className="px-3 py-2.5">Date</th>
-                        <th className="px-3 py-2.5">Budget line</th>
-                        <th className="px-3 py-2.5">Trackable</th>
-                        <th className="px-3 py-2.5 text-right">Qty</th>
-                        <th className="px-3 py-2.5">Unit</th>
-                        <th className="px-3 py-2.5">Note</th>
-                        {canEdit ? <RowActionsHead /> : null}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {jobProgressEntries.map((entry) => (
-                        <tr key={entry.id} className="border-t border-border dark:border-border">
-                          <td className="px-3 py-2.5 text-foreground">{formatDate(entry.entryDate)}</td>
-                          <td className="px-3 py-2.5 font-medium text-foreground">{entry.jobItemName}</td>
-                          <td className="px-3 py-2.5 text-foreground">{entry.trackerLabel}</td>
-                          <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(entry.quantity)}</td>
-                          <td className="px-3 py-2.5 text-muted-foreground">{entry.trackerUnit ?? '—'}</td>
-                          <td className="px-3 py-2.5 text-muted-foreground">{entry.note || '—'}</td>
-                          {canEdit ? (
-                            <RowActionsCell
-                              actions={[
-                                {
-                                  label: 'Delete',
-                                  icon: Trash2,
-                                  tone: 'danger',
-                                  disabled: deletingProgressEntry,
-                                  onClick: () => removeProgressEntry(entry),
-                                },
-                              ]}
-                            />
-                          ) : null}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-                {!jobProgressEntriesLoading && jobProgressEntries.length === 0 ? (
-                  <p className="px-3 py-6 text-center text-sm text-muted-foreground">No quantity entries yet.</p>
-                ) : null}
+            {jobProgressEntriesLoading ? (
+              <div className="flex items-center gap-2 px-2.5 py-6 text-sm text-muted-foreground">
+                <Spinner size="sm" /> Loading entries…
               </div>
-            </div>
-          </div>
-        </section>
+            ) : jobProgressEntries.length === 0 ? (
+              <p className="px-2.5 py-6 text-center text-sm text-muted-foreground">No quantity entries yet.</p>
+            ) : (
+              <ListTable>
+                <table className={jobTable}>
+                  <thead className={jobTableHead}>
+                    <tr>
+                      <th>Date</th>
+                      <th data-list-title="">Budget line</th>
+                      <th>Trackable</th>
+                      <th className="text-right">Qty</th>
+                      <th>Unit</th>
+                      <th>Note</th>
+                      {canEdit ? <RowActionsHead /> : null}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {jobProgressEntries.map((entry) => (
+                      <tr key={entry.id} className={cn(jobTableRow, 'bg-card')}>
+                        <td className="whitespace-nowrap">{formatDate(entry.entryDate)}</td>
+                        <td className="font-medium text-foreground">{entry.jobItemName}</td>
+                        <td>{entry.trackerLabel}</td>
+                        <td className={jobNumberCell}>{formatQty(entry.quantity)}</td>
+                        <td className="text-muted-foreground">{entry.trackerUnit ?? '—'}</td>
+                        <td className="break-words text-muted-foreground">{entry.note || '—'}</td>
+                        {canEdit ? (
+                          <RowActionsCell
+                            actions={[
+                              {
+                                label: 'Delete',
+                                icon: Trash2,
+                                tone: 'danger',
+                                disabled: deletingProgressEntry,
+                                onClick: () => removeProgressEntry(entry),
+                              },
+                            ]}
+                          />
+                        ) : null}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </ListTable>
+            )}
+          </section>
+        </div>
       ) : null}
 
       <Modal
@@ -4039,6 +3952,7 @@ function BudgetInput({
   onChange: (value: string) => void;
 }) {
   const currencyCode = useCompanyCurrency();
+  const showCost = useCanViewMaterialCost();
   if (field.inputType === 'boolean') {
     const enabled = value === 'true';
     return (
@@ -4077,8 +3991,8 @@ function BudgetInput({
     const searchableMaterials = materials.map((material) => ({
       id: material.id,
       label: material.name,
-      searchText: `${material.name} ${material.unit} ${Number(material.unitCost ?? 0).toFixed(2)}`,
-      description: `${material.unit} - ${currencyCode} ${Number(material.unitCost ?? 0).toFixed(2)}`,
+      searchText: `${material.name} ${material.unit}${showCost ? ` ${Number(material.unitCost ?? 0).toFixed(2)}` : ''}`,
+      description: `${material.unit}${showCost ? ` - ${currencyCode} ${Number(material.unitCost ?? 0).toFixed(2)}` : ''}`,
     }));
     return (
       <label className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">

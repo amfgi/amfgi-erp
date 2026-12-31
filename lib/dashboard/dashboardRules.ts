@@ -2,18 +2,21 @@ import type { DashboardBalance, DashboardCheque } from '@/lib/dashboard/overview
 import { P } from '@/lib/permissions';
 
 /** What each part of the dashboard needs. The same rules as the API behind it, so nothing is asked for and refused. */
-export function dashboardAccess(can: (permission: string) => boolean, accounting: boolean) {
+export function dashboardAccess(can: (permission: string) => boolean, accounting: boolean, seesCost: boolean) {
   const materials = can(P.MATERIAL_VIEW);
   const batches = materials || can(P.TXN_STOCK_IN);
   const corrections =
     can(P.REPORT_VIEW) || can(P.TXN_RECEIPT_CORRECTION_APPROVE) || can(P.TXN_RECEIPT_CORRECTION_REQUEST);
+  /** The company currency comes with the stock valuation, so it is read by some who do not see the value. */
+  const valuation = batches || corrections || can(P.TXN_STOCK_OUT) || can(P.TXN_RECONCILE) || can(P.TXN_ADJUST);
   const attendance = can(P.HR_ATTENDANCE_VIEW);
   const access = {
     materials,
     batches,
     corrections,
     integrity: batches || can(P.TXN_STOCK_OUT),
-    stock: batches || corrections || can(P.TXN_STOCK_OUT) || can(P.TXN_RECONCILE) || can(P.TXN_ADJUST),
+    valuation,
+    stock: valuation && seesCost,
     accounting,
     jobs: can(P.JOB_VIEW),
     employees: can(P.HR_EMPLOYEE_VIEW),

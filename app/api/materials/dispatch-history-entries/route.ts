@@ -4,6 +4,7 @@ import { isNonStock } from '@/lib/materials/nonStock';
 import { serializeJobWithContacts } from '@/lib/jobs/jobContacts';
 import { parseListLimit, parseListOffset } from '@/lib/pagination/serverList';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
+import { costsFor } from '@/lib/permissions/materialCost';
 import { parseDeliveryContactPerson } from '@/lib/deliveryNoteNumber';
 import {
   resolveTransactionFifoUnitCost,
@@ -537,14 +538,14 @@ export async function GET(req: Request) {
   if (limitParam !== null) {
     const limit = parseListLimit(limitParam);
     return successResponse({
-      entries: filteredEntries.slice(offset, offset + limit),
+      entries: costsFor(session.user, filteredEntries.slice(offset, offset + limit), ['totalValuation']),
       total: filteredEntries.length,
       dateRange,
     });
   }
 
   return successResponse({
-    entries: filteredEntries,
+    entries: costsFor(session.user, filteredEntries, ['totalValuation']),
     total: filteredEntries.length,
     dateRange,
   });

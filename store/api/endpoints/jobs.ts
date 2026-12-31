@@ -1,4 +1,6 @@
 import { JOB_CACHE_INVALIDATES, invalidateJobCaches, jobListInvalidationTags } from '@/lib/jobs/jobCacheInvalidation';
+import type { JobListSort } from '@/lib/jobs/jobListSort';
+import type { JobListMoney } from '@/lib/jobs/loadJobFamilyMoney';
 import { notifyJobLiveUpdate } from '@/lib/jobs/jobLiveUpdate';
 import { LIST_PAGE_SIZE_OPTIONS } from '@/lib/pagination/serverList';
 import { appApi } from '../appApi';
@@ -23,6 +25,12 @@ export interface Job {
   parentJobId?: string;
   parentJobNumber?: string | null;
   variationCount?: number;
+  /** Only with the PARENT_WITH_VARIATIONS scope: the variations of a parent job. */
+  variations?: Job[];
+  /** Only with the PARENT_WITH_VARIATIONS scope: false on a job that is there because of another job in its family. */
+  matchesFilter?: boolean;
+  /** Only with the PARENT_WITH_VARIATIONS scope. Null when this user may not see job values. */
+  money?: JobListMoney | null;
   startDate?: string | Date;
   endDate?: string | Date;
   quotationNumber?: string;
@@ -64,8 +72,8 @@ export interface Job {
       status: 'SAVED' | 'APPROVED' | 'SUPERSEDED';
       pricingMode: 'FIFO' | 'MOVING_AVERAGE' | 'CURRENT' | 'CUSTOM' | string;
       postingDate: string;
-      totalQuotedMaterialCost: number;
-      totalActualMaterialCost: number;
+      totalQuotedMaterialCost: number | null;
+      totalActualMaterialCost: number | null;
       totalEstimatedCompletionDays: number;
       createdAt: string;
     } | null;
@@ -74,7 +82,7 @@ export interface Job {
 
 export type JobStatusFilter = 'ALL' | Job['status'];
 
-export type JobScopeFilter = 'ALL' | 'PARENT_ONLY' | 'VARIATION_ONLY';
+export type JobScopeFilter = 'ALL' | 'PARENT_ONLY' | 'VARIATION_ONLY' | 'PARENT_WITH_VARIATIONS';
 
 export type JobsListParams = {
   limit: number;
@@ -82,6 +90,7 @@ export type JobsListParams = {
   search?: string;
   status?: JobStatusFilter;
   scope?: JobScopeFilter;
+  sort?: JobListSort;
 };
 
 export type JobsListResponse = {
@@ -89,6 +98,8 @@ export type JobsListResponse = {
   total: number;
   /** Active jobs matching search & scope (ignores status filter). */
   activeTotal: number;
+  /** Only with the PARENT_WITH_VARIATIONS scope: jobs matching the search in each status. */
+  statusCounts?: Record<JobStatusFilter, number>;
 };
 
 export interface FormulaLibrary {
@@ -440,6 +451,8 @@ export interface JobCostEngineItem {
 }
 
 export interface JobCostEngineResult {
+  /** Progress of the whole job, weighted by cost on the server. */
+  overallProgress?: number;
   job: {
     id: string;
     jobNumber: string;
@@ -546,13 +559,14 @@ export const jobsApi = appApi.injectEndpoints({
     }),
 
     getJobsPage: builder.query<JobsListResponse, JobsListParams>({
-      query: ({ limit, offset, search, status, scope }) => {
+      query: ({ limit, offset, search, status, scope, sort }) => {
         const params = new URLSearchParams();
         params.set('limit', String(limit));
         params.set('offset', String(offset));
         if (search?.trim()) params.set('search', search.trim());
         if (status && status !== 'ALL') params.set('status', status);
         if (scope && scope !== 'ALL') params.set('scope', scope);
+        if (sort) params.set('sort', sort);
         return `/jobs?${params.toString()}`;
       },
       transformResponse: (r: { data: JobsListResponse }) => r.data,
@@ -560,7 +574,9 @@ export const jobsApi = appApi.injectEndpoints({
         result
           ? [
               { type: 'Job', id: 'LIST' },
-              ...result.items.map((j) => ({ type: 'Job' as const, id: j.id })),
+              ...result.items
+                .flatMap((j) => [j, ...(j.variations ?? [])])
+                .map((j) => ({ type: 'Job' as const, id: j.id })),
             ]
           : [{ type: 'Job', id: 'LIST' }],
     }),
@@ -1051,6 +1067,7 @@ export const jobsApi = appApi.injectEndpoints({
       invalidatesTags: (result, error, { id }) => [
         { type: 'Job', id },
         { type: 'Job', id: 'LIST' },
+        'SalesQuery',
       ],
       async onQueryStarted(_arg, { queryFulfilled }) {
         try {

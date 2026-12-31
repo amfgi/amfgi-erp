@@ -43,6 +43,7 @@ import {
   paperColumns,
   proformaColumnWidths,
   proformaTotals,
+  readNumber,
   rowMaterialId,
   rowMoney,
   setFieldShown,
@@ -78,6 +79,7 @@ import { productLabel, visibleMaterialName } from '@/lib/materials/materialNames
 import { isNonStock } from '@/lib/materials/nonStock';
 import { padImageUrl, plainText } from '@/lib/sales/quotationDocument';
 import { priceAfterUnitChange, tradeUom } from '@/lib/materials/materialUnits';
+import { isBelowMinimum, minimumPriceIn } from '@/lib/materials/minimumPrice';
 import type { MaterialSelectItem } from '@/lib/stock/pagedSelectSearch';
 import type { Material } from '@/store/hooks';
 
@@ -273,15 +275,19 @@ export function ProformaSheet({
   const searchSeq = useRef(0);
   /** Unit prices filled in from a material's sale price, by row. */
   const filledPrice = useRef<Record<string, string>>({});
-  const seenMaterials = useRef(new Map<string, Material>());
+  /** The materials on the rows, for their unit prices and minimum prices. */
+  const [seenMaterials, setSeenMaterials] = useState<Record<string, Material>>({});
+  const askedMaterials = useRef(new Set<string>());
   const linkedMaterials = readOnly ? '' : [...new Set(document.rows.flatMap((row) => row.materialId ?? []))].join(',');
   useEffect(() => {
     if (!resolveMaterialById || !linkedMaterials) return;
     for (const id of linkedMaterials.split(',')) {
-      if (seenMaterials.current.has(id)) continue;
+      if (askedMaterials.current.has(id)) continue;
+      askedMaterials.current.add(id);
       void resolveMaterialById(id).then((item) => {
-        if (item) seenMaterials.current.set(id, item.material);
-      }).catch(() => undefined);
+        if (item) setSeenMaterials((seen) => ({ ...seen, [id]: item.material }));
+        else askedMaterials.current.delete(id);
+      }).catch(() => askedMaterials.current.delete(id));
     }
   }, [linkedMaterials, resolveMaterialById]);
   const savedSections = useSheetSections(!readOnly);
@@ -439,7 +445,8 @@ export function ProformaSheet({
   function pickMaterial(rowId: string, item: MaterialSelectItem, search: string) {
     stopLookUp();
     setSuggest(null);
-    seenMaterials.current.set(item.material.id, item.material);
+    askedMaterials.current.add(item.material.id);
+    setSeenMaterials((seen) => ({ ...seen, [item.material.id]: item.material }));
     const current = editor.documentRef.current;
     act({
       ...current,
@@ -493,7 +500,7 @@ export function ProformaSheet({
     });
     const unit = matched ?? '';
     if (unit === row.unit) return;
-    const material = row.materialId ? seenMaterials.current.get(row.materialId) : undefined;
+    const material = row.materialId ? seenMaterials[row.materialId] : undefined;
     if (!material || row.nonStock) {
       setRow(row.id, { unit }, 'unit');
       return;
@@ -819,6 +826,16 @@ export function ProformaSheet({
     edit({ ...document, rows: document.rows.map((row) => (row.id === rowId ? { ...row, ...patch } : row)) }, `${key}:${rowId}`);
   }
 
+  /** The minimum sale price a row's typed unit price is under. Null when it is fine. */
+  function brokenMinimum(row: ProformaRow): string | null {
+    const price = readNumber(row.unitPrice);
+    const materialId = rowMaterialId(row);
+    const material = materialId ? seenMaterials[materialId] : undefined;
+    if (price === null || !material) return null;
+    const minimum = minimumPriceIn(material, hasColumn(document, 'unit') ? row.unit : '', document);
+    return isBelowMinimum(price, minimum, document) ? minimum : null;
+  }
+
   function addColumn(kind: ProformaColumnKind) {
     if (kind === 'custom') {
       if (document.columns.filter((column) => column.kind === 'custom').length >= 4) return;
@@ -950,16 +967,20 @@ export function ProformaSheet({
           : value;
       return <span className={`block tabular-nums ${key === 'unitPrice' ? 'text-right' : 'text-center'}`}>{shown}</span>;
     }
+    const minimum = key === 'unitPrice' ? brokenMinimum(row) : null;
     return (
-      <span className="flex items-center">
+      <span className={minimum === null ? 'flex items-center' : 'block'}>
         <input
           value={row[key]}
           inputMode="decimal"
           aria-label={column.name}
-          className={`min-w-0 flex-1 bg-transparent tabular-nums outline-none ${key === 'unitPrice' ? 'text-right' : 'text-center'}`}
+          aria-invalid={minimum !== null || undefined}
+          title={minimum === null ? undefined : `The minimum sale price of this item is ${code} ${minimum}. It cannot be saved below that.`}
+          className={`min-w-0 bg-transparent tabular-nums outline-none ${key === 'unitPrice' ? 'text-right' : 'text-center'} ${minimum === null ? 'flex-1' : 'w-full rounded-sm text-[#b91c1c] ring-1 ring-[#ef4444]'}`}
           onChange={(event) => setRow(row.id, { [key]: event.target.value } as Partial<ProformaRow>, key)}
         />
         {key === 'percent' ? <span>%</span> : null}
+        {minimum === null ? null : <span className="quotation-edit-only block text-right text-[7pt] leading-tight text-[#b91c1c]">Minimum {minimum}</span>}
       </span>
     );
   }

@@ -6,9 +6,11 @@ import {
   pickDashboardFigures,
 } from '@/lib/dashboard/dashboardRules';
 import { P } from '@/lib/permissions';
+import { canViewMaterialCost } from '@/lib/permissions/materialCost';
 import { warehouseStockValues } from '@/lib/stock/warehouseValue';
 
-const access = (...permissions: string[]) => dashboardAccess((permission) => permissions.includes(permission), false);
+const access = (...permissions: string[]) =>
+  dashboardAccess((permission) => permissions.includes(permission), false, canViewMaterialCost(permissions, false));
 
 describe('dashboard access', () => {
   it('asks only for what the API allows', () => {
@@ -17,6 +19,11 @@ describe('dashboard access', () => {
     expect(access(P.HR_COMPENSATION_VIEW)).toMatchObject({ payPackages: false, any: false });
     expect(access(P.JOB_VIEW)).toMatchObject({ jobs: true, stock: false, any: true });
     expect(access(P.SUPPLIER_VIEW).any).toBe(false);
+  });
+
+  it('keeps the stock value from someone with only Materials View', () => {
+    expect(access(P.MATERIAL_VIEW)).toMatchObject({ stock: false, valuation: true, materials: true, integrity: true });
+    expect(access(P.MATERIAL_VIEW, P.TXN_STOCK_OUT)).toMatchObject({ stock: true });
   });
 });
 

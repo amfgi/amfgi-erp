@@ -165,10 +165,13 @@ export function downloadItemwiseStocklistExcel(args: {
   rows: ItemwiseStocklistRow[];
   fileName: string;
   periodLabel?: string;
+  /** False leaves out the price and value columns and the total value. */
+  showCost?: boolean;
 }) {
+  const showCost = args.showCost ?? true;
   const { lines, grandTotal } = buildMatrix(args.warehouses, args.rows);
-  const lastCol = args.warehouses.length + 4;
-  const headers = ['Item', 'Unit', ...args.warehouses.map((warehouse) => warehouse.name), 'Total', 'Last purchase price', `Value (${args.currencyCode})`];
+  const lastCol = args.warehouses.length + (showCost ? 4 : 2);
+  const headers = ['Item', 'Unit', ...args.warehouses.map((warehouse) => warehouse.name), 'Total', ...(showCost ? ['Last purchase price', `Value (${args.currencyCode})`] : [])];
   const sheet: XLSX.WorkSheet = {};
   const merges: XLSX.Range[] = [];
   let row = 0;
@@ -185,9 +188,7 @@ export function downloadItemwiseStocklistExcel(args: {
     sheet,
     row,
     0,
-    args.periodLabel
-      ? `Stock on ${args.periodLabel} · Currency: ${args.currencyCode}`
-      : `Currency: ${args.currencyCode} · ${localDateStamp()}`,
+    subtitle(args, showCost),
     excelStyles.meta,
   );
   mergeTitle(row, excelStyles.meta);
@@ -206,7 +207,7 @@ export function downloadItemwiseStocklistExcel(args: {
     paintRow(
       sheet,
       row,
-      [line.item, line.unit, ...line.qtys, line.total, line.lastPurchasePrice ?? '', line.value],
+      [line.item, line.unit, ...line.qtys, line.total, ...(showCost ? [line.lastPurchasePrice ?? '', line.value] : [])],
       [excelStyles.text, excelStyles.text, ...line.qtys.map(() => excelStyles.qty), excelStyles.qty, line.lastPurchasePrice == null ? excelStyles.text : excelStyles.money, excelStyles.money],
     );
     row += 1;
@@ -221,7 +222,8 @@ export function downloadItemwiseStocklistExcel(args: {
     excelStyles.totalEmpty,
     excelStyles.totalMoney,
   ];
-  paintRow(sheet, row, footer, footerStyles);
+  if (showCost) paintRow(sheet, row, footer, footerStyles);
+  else row -= 1;
 
   sheet['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: row, c: lastCol } });
   sheet['!merges'] = merges;
@@ -230,8 +232,7 @@ export function downloadItemwiseStocklistExcel(args: {
     { wch: 14 },
     ...args.warehouses.map((warehouse) => ({ wch: columnWidth(warehouse.name) })),
     { wch: 12 },
-    { wch: 20 },
-    { wch: 16 },
+    ...(showCost ? [{ wch: 20 }, { wch: 16 }] : []),
   ];
   sheet['!rows'] = [];
   sheet['!rows'][headerRow] = { hpt: args.warehouses.some((warehouse) => warehouse.name.length > 14) ? 32 : 18 };
@@ -245,6 +246,12 @@ export function downloadItemwiseStocklistExcel(args: {
     frozen,
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   );
+}
+
+function subtitle(args: { currencyCode: string; periodLabel?: string }, showCost: boolean) {
+  const currency = `Currency: ${args.currencyCode}`;
+  if (args.periodLabel) return [`Stock on ${args.periodLabel}`, ...(showCost ? [currency] : [])].join(' · ');
+  return [...(showCost ? [currency] : []), localDateStamp()].join(' · ');
 }
 
 type PdfDoc = {
@@ -289,7 +296,10 @@ export async function downloadItemwiseStocklistPdf(args: {
   rows: ItemwiseStocklistRow[];
   fileName: string;
   periodLabel?: string;
+  /** False leaves out the price and value columns and the total value. */
+  showCost?: boolean;
 }) {
+  const showCost = args.showCost ?? true;
   const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' }) as unknown as PdfDoc;
   const margin = 8;
@@ -299,8 +309,8 @@ export async function downloadItemwiseStocklistPdf(args: {
   const itemW = 42;
   const unitW = 14;
   const totalW = 16;
-  const priceW = 22;
-  const valueW = 22;
+  const priceW = showCost ? 22 : 0;
+  const valueW = showCost ? 22 : 0;
   const fixed = itemW + unitW + totalW + priceW + valueW;
   const warehouseW = args.warehouses.length > 0 ? (tableW - fixed) / args.warehouses.length : 0;
   const widths = [
@@ -308,10 +318,9 @@ export async function downloadItemwiseStocklistPdf(args: {
     unitW,
     ...args.warehouses.map(() => warehouseW),
     totalW,
-    priceW,
-    valueW,
+    ...(showCost ? [priceW, valueW] : []),
   ];
-  const headers = ['Item', 'Unit', ...args.warehouses.map((warehouse) => warehouse.name), 'Total', 'Last purchase price', `Value (${args.currencyCode})`];
+  const headers = ['Item', 'Unit', ...args.warehouses.map((warehouse) => warehouse.name), 'Total', ...(showCost ? ['Last purchase price', `Value (${args.currencyCode})`] : [])];
   const { lines, grandTotal } = buildMatrix(args.warehouses, args.rows);
   const rowH = 6;
   const headerH = 10;
@@ -368,9 +377,7 @@ export async function downloadItemwiseStocklistPdf(args: {
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(9);
   pdf.text(
-    args.periodLabel
-      ? `Stock on ${args.periodLabel} · Currency: ${args.currencyCode}`
-      : `Currency: ${args.currencyCode} · ${localDateStamp()}`,
+    subtitle(args, showCost),
     margin,
     y + 4,
   );
@@ -387,15 +394,16 @@ export async function downloadItemwiseStocklistPdf(args: {
       line.unit,
       ...line.qtys.map(formatQty),
       formatQty(line.total),
-      line.lastPurchasePrice == null ? '' : line.lastPurchasePrice.toFixed(2),
-      line.value.toFixed(2),
+      ...(showCost ? [line.lastPurchasePrice == null ? '' : line.lastPurchasePrice.toFixed(2), line.value.toFixed(2)] : []),
     ]);
   }
 
-  if (y + rowH > pageHeight - margin) {
-    newPage();
-    drawHeader();
+  if (showCost) {
+    if (y + rowH > pageHeight - margin) {
+      newPage();
+      drawHeader();
+    }
+    drawRow(['Total value', '', ...args.warehouses.map(() => ''), '', '', grandTotal.toFixed(2)], true);
   }
-  drawRow(['Total value', '', ...args.warehouses.map(() => ''), '', '', grandTotal.toFixed(2)], true);
   pdf.save(args.fileName);
 }

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useSession } from 'next-auth/react';
 import { Eye } from 'lucide-react';
 import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
+import { useCanViewMaterialCost } from '@/lib/permissions/useCanViewMaterialCost';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import { Input } from '@/components/ui/shadcn/input';
 import { buttonVariants } from '@/components/ui/shadcn/button';
@@ -73,6 +74,8 @@ export default function StockBatchesPage() {
     perms.includes('material.view') ||
     perms.includes('transaction.stock_in') ||
     perms.includes('transaction.stock_out');
+
+  const showCost = useCanViewMaterialCost();
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_LIST_PAGE_SIZE);
@@ -215,7 +218,7 @@ export default function StockBatchesPage() {
         );
       },
     },
-    {
+    ...(showCost ? [{
       key: 'unitCost',
       header: 'Base Cost',
       tuck: 'wide',
@@ -225,7 +228,7 @@ export default function StockBatchesPage() {
           {formatMoney(batch.unitCost, currencyCode)}
         </div>
       ),
-    },
+    } satisfies Column<StockBatch>] : []),
     {
       key: 'receivedDate',
       header: 'Received',
@@ -275,7 +278,7 @@ export default function StockBatchesPage() {
         </div>
       </header>
 
-      <div className="grid divide-y divide-border overflow-hidden rounded-lg border border-border bg-card shadow-sm sm:grid-cols-2 sm:divide-x sm:divide-y-0 xl:grid-cols-4">
+      <div className={`grid divide-y divide-border overflow-hidden rounded-lg border border-border bg-card shadow-sm sm:grid-cols-2 sm:divide-x sm:divide-y-0 ${showCost ? 'xl:grid-cols-4' : 'xl:grid-cols-3'}`}>
         {[
           {
             label: 'Matching batches',
@@ -287,11 +290,11 @@ export default function StockBatchesPage() {
             value: String(openBatchCountOnPage),
             note: 'Still carrying available stock',
           },
-          {
+          ...(showCost ? [{
             label: 'Available value (page)',
             value: formatMoney(availableValueOnPage, currencyCode),
             note: 'Available qty x base unit cost',
-          },
+          }] : []),
           {
             label: 'Materials on page',
             value: String(materialCoverageOnPage),
@@ -309,15 +312,17 @@ export default function StockBatchesPage() {
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.55fr)_minmax(21rem,0.95fr)]">
         <SectionShell
           title="Batch list"
-          description="Search by batch, material, supplier, or receipt number. Select a row to inspect the costing and consumption flow."
+          description={`Search by batch, material, supplier, or receipt number. Select a row to inspect the ${showCost ? 'costing and ' : ''}consumption flow.`}
         >
           <div className="mb-3 flex flex-wrap gap-2 text-xs text-muted-foreground">
             <span className="rounded-full border border-border bg-muted/40 px-2.5 py-1">
               FIFO-ready receipt batches
             </span>
-            <span className="rounded-full border border-border bg-muted/40 px-2.5 py-1">
-              Base cost stored per unit
-            </span>
+            {showCost ? (
+              <span className="rounded-full border border-border bg-muted/40 px-2.5 py-1">
+                Base cost stored per unit
+              </span>
+            ) : null}
             <span className="rounded-full border border-border bg-muted/40 px-2.5 py-1">
               Click row for detail
             </span>
@@ -396,8 +401,12 @@ export default function StockBatchesPage() {
                     ...(selectedBatch.quantityAdjusted > 0
                       ? [['Adjusted', `${formatQty(selectedBatch.quantityAdjusted)} ${selectedBatch.materialUnit}`]]
                       : []),
-                    ['Base unit cost', formatMoney(selectedBatch.unitCost, currencyCode)],
-                    ['Batch value', formatMoney(isNonStock(selectedBatch.stockType) ? 0 : selectedBatch.totalCost, currencyCode)],
+                    ...(showCost
+                      ? [
+                          ['Base unit cost', formatMoney(selectedBatch.unitCost, currencyCode)],
+                          ['Batch value', formatMoney(isNonStock(selectedBatch.stockType) ? 0 : selectedBatch.totalCost, currencyCode)],
+                        ]
+                      : []),
                     ['Supplier', selectedBatch.supplierName || 'Not linked'],
                     ['Latest usage', formatDate(selectedBatch.latestUsageDate)],
                   ].map(([label, value]) => (

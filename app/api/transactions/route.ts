@@ -42,6 +42,9 @@ export async function GET(req: Request) {
   const jobIdsParam = searchParams.getAll('jobIds').filter(Boolean);
   const type = searchParams.get('type');
   const limit = Math.min(Number(searchParams.get('limit') ?? 50), 200);
+  const offset = Math.max(0, Math.trunc(Number(searchParams.get('offset') ?? 0)) || 0);
+  /** Answers with { items, total } in place of the plain list. */
+  const withTotal = searchParams.get('withTotal') === '1';
 
   try {
     const companyId = session.user.activeCompanyId;
@@ -53,12 +56,14 @@ export async function GET(req: Request) {
           ? jobId
           : undefined;
 
+    const where = {
+      companyId,
+      jobId: jobFilter,
+      type: type ? (type as TransactionFilterType) : undefined,
+    };
+
     const transactions = await prisma.transaction.findMany({
-      where: {
-        companyId,
-        jobId: jobFilter,
-        type: type ? (type as TransactionFilterType) : undefined,
-      },
+      where,
       select: {
         id: true,
         type: true,
@@ -70,6 +75,13 @@ export async function GET(req: Request) {
         parentTransactionId: true,
         totalCost: true,
         averageCost: true,
+        performedBy: true,
+        performedByName: true,
+        performedByUser: {
+          select: {
+            name: true,
+          },
+        },
         warehouse: {
           select: {
             id: true,
@@ -88,13 +100,26 @@ export async function GET(req: Request) {
           },
         },
       },
-      orderBy: {
-        date: 'desc',
-      },
+      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+      skip: offset,
       take: limit,
     });
 
-    return successResponse(transactions);
+    // Older entries keep only the user's id.
+    const unnamedIds = transactions
+      .filter((row) => !row.performedByName?.trim() && !row.performedByUser?.name)
+      .map((row) => row.performedBy);
+    const users = unnamedIds.length > 0
+      ? await prisma.user.findMany({ where: { id: { in: [...new Set(unnamedIds)] } }, select: { id: true, name: true } })
+      : [];
+    const nameById = new Map(users.map((user) => [user.id, user.name]));
+    const items = transactions.map(({ performedByUser, ...row }) => ({
+      ...row,
+      performedByName: row.performedByName?.trim() || performedByUser?.name || nameById.get(row.performedBy) || row.performedBy,
+    }));
+
+    if (withTotal) return successResponse({ items, total: await prisma.transaction.count({ where }) });
+    return successResponse(items);
   } catch (err) {
     console.error('Transaction GET error:', err);
     return errorResponse('Failed to fetch transactions', 500);

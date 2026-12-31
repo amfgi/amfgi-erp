@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { canViewMaterialCost } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 
@@ -6,6 +7,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const session = await auth();
   if (!session?.user) return errorResponse('Unauthorized', 401);
 
+  if (!canViewMaterialCost(session.user.permissions, session.user.isSuperAdmin)) return errorResponse('Forbidden', 403);
   if (!session.user.activeCompanyId) return errorResponse('No active company selected', 400);
 
   const { id } = await params;

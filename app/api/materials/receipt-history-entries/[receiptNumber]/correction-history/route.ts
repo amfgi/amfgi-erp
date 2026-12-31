@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { canViewMaterialCost } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
 
@@ -20,6 +21,7 @@ export async function GET(
   if (!session.user.activeCompanyId) return errorResponse('No active company selected', 400);
 
   const companyId = session.user.activeCompanyId;
+  const seesCost = canViewMaterialCost(session.user.permissions, session.user.isSuperAdmin);
   const { receiptNumber } = await params;
   if (!receiptNumber) return errorResponse('Receipt number is required', 400);
 
@@ -46,7 +48,7 @@ export async function GET(
         exceptionType: row.exceptionType,
         status: row.status,
         reason: row.reason,
-        payload: row.payload,
+        payload: seesCost ? row.payload : null,
         createdByName: row.createdByName,
         createdAt: row.createdAt,
         decidedByName: row.decidedByName,

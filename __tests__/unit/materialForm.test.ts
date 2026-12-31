@@ -16,6 +16,15 @@ describe('material form', () => {
     expect(materialFormPayload(form, 0)).toMatchObject({ description: null, category: null, warehouse: null, externalItemName: null, salePrice: null, unitCost: 4 });
   });
 
+  it('saves, clears, logs and checks the minimum sale price', () => {
+    const before = materialFormState({ ...material, minSalePrice: 5 });
+    expect(materialFormPayload(before, 0)).toMatchObject({ salePrice: 7, minSalePrice: 5 });
+    expect(materialFormPayload({ ...before, minSalePrice: '' }, 0)).toMatchObject({ minSalePrice: null });
+    expect(materialFormChanges(before, { ...before, minSalePrice: '6' }, String)).toEqual({ minSalePrice: { from: 5, to: 6 } });
+    expect(materialFormError({ ...before, minSalePrice: '7' }, before)).toBeNull();
+    expect(materialFormError({ ...before, minSalePrice: '7.5' }, before)).toBe('Minimum sale price cannot be more than the sale price');
+  });
+
   it('leaves empty fields out when creating', () => {
     const payload = materialCreatePayload({ ...materialFormState(), name: 'New', unit: 'kg', stockType: 'Other', unitCost: '2', openingStock: '5' }, 0);
     expect(payload).toMatchObject({ name: 'New', unitCost: 2, currentStock: 5 });

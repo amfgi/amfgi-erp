@@ -166,11 +166,11 @@ function displayName(group: SupplierGroup) {
   return 'Supplier';
 }
 
-function latestReceiptSupplies(lines: SupplyLine[]): SupplierLogSupply[] {
+function latestReceiptSupplies(lines: SupplyLine[], receiptLimit: number): SupplierLogSupply[] {
   const receiptNumbers = new Set<string>();
   for (const line of lines) {
     if (receiptNumbers.has(line.receiptNumber)) continue;
-    if (receiptNumbers.size === SUPPLY_RECEIPT_LIMIT) break;
+    if (receiptNumbers.size === receiptLimit) break;
     receiptNumbers.add(line.receiptNumber);
   }
   return lines
@@ -188,7 +188,9 @@ function latestReceiptSupplies(lines: SupplyLine[]): SupplierLogSupply[] {
 
 export function buildMaterialSupplierLog(
   batches: SupplierLogBatchInput[],
-  excludedReceiptNumbers: ReadonlySet<string> = new Set()
+  excludedReceiptNumbers: ReadonlySet<string> = new Set(),
+  /** Receipts kept per supplier. Infinity keeps the whole history. */
+  receiptLimit: number = SUPPLY_RECEIPT_LIMIT
 ): SupplierLogSupplier[] {
   const lines = batches
     .map(toLine)
@@ -245,7 +247,7 @@ export function buildMaterialSupplierLog(
         lastPrice: latest.price,
         lastQuantity: latest.quantity,
         lastUnit: latest.unit,
-        supplies: latestReceiptSupplies(group.lines),
+        supplies: latestReceiptSupplies(group.lines, receiptLimit),
         sortLine: latest,
       };
     })
@@ -253,4 +255,19 @@ export function buildMaterialSupplierLog(
     .map(({ sortLine: _sortLine, ...supplier }) => supplier);
 
   return suppliers;
+}
+
+export type MaterialSupply = SupplierLogSupply & { supplierId: string | null; supplierName: string };
+
+/** Every supply of a material in one list, whoever supplied it, latest first. */
+export function listMaterialSupplies(suppliers: SupplierLogSupplier[]): MaterialSupply[] {
+  return suppliers
+    .flatMap((supplier) =>
+      supplier.supplies.map((supply) => ({
+        ...supply,
+        supplierId: supplier.supplierId,
+        supplierName: supplier.supplierName,
+      }))
+    )
+    .sort((left, right) => right.receivedDate.localeCompare(left.receivedDate));
 }

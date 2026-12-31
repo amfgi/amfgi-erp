@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useSession } from 'next-auth/react';
 import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
+import { useCanViewMaterialCost } from '@/lib/permissions/useCanViewMaterialCost';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import { formatDateTime as formatCalendarDateTime } from '@/lib/utils/formatters';
 
@@ -103,6 +104,7 @@ const SESSION_TABLE_ROW =
 
 export default function StockCountSessionsReportPage() {
   const currencyCode = useCompanyCurrency();
+  const showCost = useCanViewMaterialCost();
   const { data: session, status: sessionStatus } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
@@ -235,7 +237,9 @@ export default function StockCountSessionsReportPage() {
             Variance only
           </label>
           <div className="flex items-end">
-            <p className="text-xs text-muted-foreground">Estimated value uses the count-session line cost snapshot.</p>
+            {showCost ? (
+              <p className="text-xs text-muted-foreground">Estimated value uses the count-session line cost snapshot.</p>
+            ) : null}
           </div>
         </div>
       </section>
@@ -258,20 +262,22 @@ export default function StockCountSessionsReportPage() {
                   <th className="min-w-[120px] px-3 py-3 text-right">Excess qty</th>
                   <th className="min-w-[120px] px-3 py-3 text-right">Shortage qty</th>
                   <th className="min-w-[120px] px-3 py-3 text-right">Net qty</th>
-                  <th className="min-w-[140px] px-3 py-3 text-right">Est. value</th>
+                  {showCost ? (
+                    <th className="min-w-[140px] px-3 py-3 text-right">Est. value</th>
+                  ) : null}
                   <th className="min-w-[200px] px-3 py-3">Requester / Review</th>
                 </tr>
               </thead>
               <tbody>
                 {reportAwaiting ? (
                   <tr>
-                    <td colSpan={10} className="px-4 py-10 text-center text-muted-foreground">
+                    <td colSpan={showCost ? 10 : 9} className="px-4 py-10 text-center text-muted-foreground">
                       Loading…
                     </td>
                   </tr>
                 ) : filteredRows.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="px-4 py-10 text-center text-muted-foreground">
+                    <td colSpan={showCost ? 10 : 9} className="px-4 py-10 text-center text-muted-foreground">
                       No count sessions match your filters.
                     </td>
                   </tr>
@@ -313,9 +319,11 @@ export default function StockCountSessionsReportPage() {
                         {formatQty(row.grossShortageQty)}
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.netVarianceQty)}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
-                        {formatMoney(row.estimatedNetValue, currencyCode)}
-                      </td>
+                      {showCost ? (
+                        <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
+                          {formatMoney(row.estimatedNetValue, currencyCode)}
+                        </td>
+                      ) : null}
                       <td className="px-3 py-2.5 text-foreground">
                         <div>{row.createdByName || '-'}</div>
                         <div className="mt-1 text-xs text-muted-foreground">
@@ -359,7 +367,9 @@ export default function StockCountSessionsReportPage() {
                   <th className="min-w-[120px] px-3 py-3 text-right">Excess qty</th>
                   <th className="min-w-[120px] px-3 py-3 text-right">Shortage qty</th>
                   <th className="min-w-[120px] px-3 py-3 text-right">Net qty</th>
-                  <th className="min-w-[140px] px-3 py-3 text-right">Est. value</th>
+                  {showCost ? (
+                    <th className="min-w-[140px] px-3 py-3 text-right">Est. value</th>
+                  ) : null}
                   <th className="min-w-[120px] px-3 py-3 text-right">Avg hrs</th>
                   <th className="min-w-[160px] px-3 py-3">Latest session</th>
                 </tr>
@@ -367,7 +377,7 @@ export default function StockCountSessionsReportPage() {
               <tbody>
                 {warehouseRows.length === 0 ? (
                   <tr>
-                    <td colSpan={11} className="px-4 py-10 text-center text-muted-foreground">
+                    <td colSpan={showCost ? 11 : 10} className="px-4 py-10 text-center text-muted-foreground">
                       No warehouse variance trends yet.
                     </td>
                   </tr>
@@ -395,9 +405,11 @@ export default function StockCountSessionsReportPage() {
                         {formatQty(row.grossShortageQty)}
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.netVarianceQty)}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
-                        {formatMoney(row.estimatedNetValue, currencyCode)}
-                      </td>
+                      {showCost ? (
+                        <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
+                          {formatMoney(row.estimatedNetValue, currencyCode)}
+                        </td>
+                      ) : null}
                       <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
                         {row.avgApprovalHours == null
                           ? '-'
@@ -428,14 +440,16 @@ export default function StockCountSessionsReportPage() {
                   <th className="min-w-[120px] px-3 py-3 text-right">Excess qty</th>
                   <th className="min-w-[120px] px-3 py-3 text-right">Shortage qty</th>
                   <th className="min-w-[120px] px-3 py-3 text-right">Net qty</th>
-                  <th className="min-w-[140px] px-3 py-3 text-right">Est. value</th>
+                  {showCost ? (
+                    <th className="min-w-[140px] px-3 py-3 text-right">Est. value</th>
+                  ) : null}
                   <th className="min-w-[160px] px-3 py-3">Latest session</th>
                 </tr>
               </thead>
               <tbody>
                 {materialRows.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-10 text-center text-muted-foreground">
+                    <td colSpan={showCost ? 7 : 6} className="px-4 py-10 text-center text-muted-foreground">
                       No variance material patterns yet.
                     </td>
                   </tr>
@@ -454,9 +468,11 @@ export default function StockCountSessionsReportPage() {
                         {formatQty(row.grossShortageQty)}
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.netVarianceQty)}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
-                        {formatMoney(row.estimatedNetValue, currencyCode)}
-                      </td>
+                      {showCost ? (
+                        <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
+                          {formatMoney(row.estimatedNetValue, currencyCode)}
+                        </td>
+                      ) : null}
                       <td className="px-3 py-2.5 text-foreground">{formatDateTime(row.latestSessionAt)}</td>
                     </tr>
                   ))

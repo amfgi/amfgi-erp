@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { canViewMaterialCost } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import { leavesMadeItemsOut } from '@/lib/customers/customerJobMoney';
 import { buildStoredJobItemEstimate } from '@/lib/job-costing/buildStoredJobItemEstimate';
@@ -123,6 +124,8 @@ export async function GET() {
   if (!session.user.isSuperAdmin && !session.user.permissions.includes('report.view')) {
     return errorResponse('Forbidden', 403);
   }
+  // Every figure in this report is a material cost.
+  if (!canViewMaterialCost(session.user.permissions, session.user.isSuperAdmin)) return errorResponse('Forbidden', 403);
   if (!session.user.activeCompanyId) return errorResponse('No active company selected', 400);
 
   const companyId = session.user.activeCompanyId;

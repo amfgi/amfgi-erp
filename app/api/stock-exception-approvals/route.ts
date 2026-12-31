@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { canViewMaterialCost, hideCosts } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
 
@@ -53,6 +54,7 @@ export async function GET(req: Request) {
   if (!session.user.activeCompanyId) return errorResponse('No active company selected', 400);
 
   const companyId = session.user.activeCompanyId;
+  const seesCost = canViewMaterialCost(session.user.permissions, session.user.isSuperAdmin);
   const { searchParams } = new URL(req.url);
   const requestedStatus = searchParams.get('status');
   const status =
@@ -145,7 +147,7 @@ export async function GET(req: Request) {
         referenceId: row.referenceId,
         referenceNumber: row.referenceNumber,
         reason: row.reason,
-        payload: row.payload,
+        payload: seesCost ? row.payload : row.exceptionType === 'RECEIPT_LINE_CORRECTION' ? null : hideCosts(row.payload),
         createdById: row.createdById,
         createdByName: row.createdByName,
         createdAt: row.createdAt.toISOString(),

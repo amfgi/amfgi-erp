@@ -16,6 +16,8 @@ interface JobDeleteModalProps {
   onClose: () => void;
   job: JobDeleteTarget | null;
   canEdit?: boolean;
+  /** Runs in place of onClose once the job is gone. */
+  onDeleted?: () => void;
 }
 
 function extractApiErrorMessage(error: unknown, fallback: string) {
@@ -37,7 +39,7 @@ function formatLinkLine(link: JobDeleteCheckResult['links'][number]) {
   return `${link.count} ${noun}`;
 }
 
-export default function JobDeleteModal({ isOpen, onClose, job, canEdit = false }: JobDeleteModalProps) {
+export default function JobDeleteModal({ isOpen, onClose, job, canEdit = false, onDeleted }: JobDeleteModalProps) {
   const [check, setCheck] = useState<JobDeleteCheckResult | null>(null);
   const [loadingCheck, setLoadingCheck] = useState(false);
   const [actionLoading, setActionLoading] = useState<'delete' | 'on_hold' | 'cancel' | null>(null);
@@ -94,7 +96,7 @@ export default function JobDeleteModal({ isOpen, onClose, job, canEdit = false }
     try {
       await deleteJob(job.id).unwrap();
       toast.success(isVariation ? 'Variation deleted' : 'Job deleted');
-      onClose();
+      (onDeleted ?? onClose)();
     } catch (error) {
       toast.error(extractApiErrorMessage(error, 'Failed to delete job'));
       setActionLoading(null);

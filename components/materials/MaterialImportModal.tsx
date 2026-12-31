@@ -92,6 +92,8 @@ function downloadTemplate() {
     ['External Item Name', 'No', 'Optional external system item name.'],
     ['IDs', 'No', 'Codes, tags or numbers, one or many. Saved exactly as typed, for example: abcd, Abcd, GHGF'],
     ['Unit Cost', 'No', 'Numeric only. Example: 12.5'],
+    ['Sale Price', 'No', 'Numeric only, before VAT, for one selling unit of the material. A new material is sold in its base unit.'],
+    ['Minimum Sale Price', 'No', 'Numeric only. The lowest price allowed on proformas and invoices. Cannot be more than the Sale Price. 0 means no limit.'],
     ['Reorder Level', 'No', 'Numeric only. Example: 25'],
     ['Opening Stock', 'No', 'Numeric only. Only used for new materials.'],
     ['', '', 'A blank cell never changes a saved value.'],
@@ -113,6 +115,8 @@ function downloadTemplate() {
       'External Item Name': 'FG-MAT-300',
       IDs: 'FGM300, fg-mat',
       'Unit Cost': 18.75,
+      'Sale Price': 25,
+      'Minimum Sale Price': 22,
       'Reorder Level': 50,
       'Opening Stock': 120,
     },
@@ -500,6 +504,8 @@ export default function MaterialImportModal({
                       <th className="px-3 py-2">Stock Type</th>
                       <th className="px-3 py-2">Category</th>
                       <th className="px-3 py-2">IDs</th>
+                      <th className="px-3 py-2">Sale Price</th>
+                      <th className="px-3 py-2">Minimum Sale Price</th>
                       <th className="px-3 py-2">Opening Stock</th>
                     </tr>
                   </thead>
@@ -512,6 +518,8 @@ export default function MaterialImportModal({
                         <td className="px-3 py-2">{row.newMaterial?.stockType}</td>
                         <td className="px-3 py-2">{formatValue(row.newMaterial?.category)}</td>
                         <td className="px-3 py-2">{formatValue(row.newMaterial?.ids)}</td>
+                        <td className="px-3 py-2 tabular-nums">{formatValue(row.newMaterial?.salePrice)}</td>
+                        <td className="px-3 py-2 tabular-nums">{formatValue(row.newMaterial?.minSalePrice)}</td>
                         <td className="px-3 py-2 tabular-nums">{formatValue(row.newMaterial?.currentStock)}</td>
                       </tr>
                     ))}

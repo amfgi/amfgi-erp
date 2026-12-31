@@ -1,4 +1,6 @@
 import { auth } from '@/auth';
+import { costsFor } from '@/lib/permissions/materialCost';
+import { overallCostWeightedProgress } from '@/lib/job-costing/overallProgress';
 import { calculateJobCostEngine } from '@/lib/job-costing/costEngine';
 import type { PricingMode } from '@/lib/job-costing/types';
 import { P } from '@/lib/permissions';
@@ -43,7 +45,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       jobItemIds: parsed.data.jobItemIds,
       customUnitCosts: parsed.data.customUnitCosts,
     });
-    return successResponse(result);
+    return successResponse(costsFor(session.user, { ...result, overallProgress: overallCostWeightedProgress(result.items) }));
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to calculate job costing';
     if (message === 'Job not found') return errorResponse(message, 404);

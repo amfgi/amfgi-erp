@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { costsFor } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import { isNonStock } from '@/lib/materials/nonStock';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
@@ -297,7 +298,7 @@ export async function GET() {
       .map((row) => row.approvalHours)
       .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
 
-    return successResponse({
+    return successResponse(costsFor(session.user, {
       summary: {
         totalSessions: rows.length,
         draftCount: rows.filter((row) => row.status === 'DRAFT').length,
@@ -327,7 +328,7 @@ export async function GET() {
       rows,
       warehouseRows,
       materialRows,
-    });
+    }));
   } catch (error: unknown) {
     return errorResponse(
       error instanceof Error ? error.message : 'Failed to load stock count sessions report',

@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { costsFor } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import { isNonStock } from '@/lib/materials/nonStock';
 import { resolveJobBudgetContext } from '@/lib/job-costing/budgetJobContext';
@@ -349,12 +350,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       }
     }
 
-    return successResponse({
+    return successResponse(costsFor(session.user, {
       applicable: true,
       reason: null,
       warningCount: warningRows.length,
       rows: warningRows.sort((a, b) => b.quantityOverrun - a.quantityOverrun || b.costOverrun - a.costOverrun),
-    });
+    }));
   } catch (error) {
     console.error('[dispatch-budget-warning]', error);
     return errorResponse('Failed to evaluate dispatch budget warning', 500);

@@ -572,6 +572,8 @@ model Material {
   unitCost                 Decimal?                 @db.Decimal(18, 4)
   /// Selling price per selling unit, before VAT. Fills the unit price on proformas and invoices.
   salePrice                Decimal?                 @db.Decimal(18, 2)
+  /// Lowest unit price allowed on proformas and invoices, per selling unit, before VAT. Empty means no limit.
+  minSalePrice             Decimal?                 @db.Decimal(18, 2)
   netWeight                Decimal?                 @db.Decimal(18, 3)
   grossWeight              Decimal?                 @db.Decimal(18, 3)
   dimension                String?
@@ -585,7 +587,7 @@ model Material {
   inventoryAccountId       String?
   /// The packing unit an LPO starts with. Empty means the base unit.
   buyingUomId              String?
-  /// The packing unit it is sold in, which salePrice is for. Empty means the base unit.
+  /// The packing unit it is sold in, which salePrice and minSalePrice are for. Empty means the base unit.
   sellingUomId             String?
   createdAt                DateTime                 @default(now())
   updatedAt                DateTime                 @updatedAt
@@ -1310,6 +1312,8 @@ model SalesQuery {
   poNumberKey        String?            @db.VarChar(100)
   poDate             DateTime?          @db.Date
   poValue            Decimal?           @db.Decimal(18, 2)
+  /// The customer's own LPO number. poNumber is our serial.
+  customerLpoNumber  String?            @db.VarChar(100)
   budgetDetails       String?            @db.Text
   purchaseOrderNotes  String?            @db.Text
   quotationDocument   Json?
@@ -1728,7 +1732,10 @@ model SalesQuotationDocument {
 model LocalPurchaseOrder {
   id           String    @id @default(cuid())
   companyId    String
-  lpoNumber    String    @db.VarChar(100)
+  /// Empty on a draft. It is given when the draft is submitted.
+  lpoNumber    String?   @db.VarChar(100)
+  /// Not sent to the supplier yet: only the sheet is kept, without lines, and no goods can be received on it.
+  isDraft      Boolean   @default(false)
   supplierId   String
   orderDate    DateTime
   expectedDate DateTime?

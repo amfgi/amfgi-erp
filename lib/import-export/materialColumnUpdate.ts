@@ -5,11 +5,13 @@ import {
   MATERIAL_STOCK_TYPES,
   type MaterialHeaderKind,
 } from '@/lib/import-export/materialImportColumns';
+import { minimumAboveSalePrice } from '@/lib/materials/minimumPrice';
 
 export const MATERIAL_COLUMN_UPDATE_MAX_ROWS = 5000;
 export const MATERIAL_COLUMN_UPDATE_APPLY_CHUNK = 50;
 
 const UNIT_COST_PLACES = 4;
+const SALE_PRICE_PLACES = 2;
 const REORDER_LEVEL_PLACES = 3;
 const OPENING_STOCK_PLACES = 3;
 
@@ -30,6 +32,8 @@ export type CatalogMaterial = {
   externalItemName: string | null;
   ids: string | null;
   unitCost: number | null;
+  salePrice: number | null;
+  minSalePrice: number | null;
   reorderLevel: number | null;
 };
 
@@ -48,7 +52,7 @@ export type RefTarget = { id: string; name: string };
 
 type TextField = 'name' | 'description' | 'unit' | 'stockType' | 'externalItemName' | 'ids';
 type BoolField = 'allowNegativeConsumption' | 'assemblyUseDynamicCost';
-type NumberField = 'unitCost' | 'reorderLevel';
+type NumberField = 'unitCost' | 'salePrice' | 'minSalePrice' | 'reorderLevel';
 type RefField = 'category' | 'warehouse';
 
 export type MaterialColumnChange =
@@ -72,6 +76,8 @@ export type NewMaterialRow = {
   externalItemName?: string;
   ids?: string;
   unitCost?: number;
+  salePrice?: number;
+  minSalePrice?: number;
   reorderLevel?: number;
   currentStock?: number;
 };
@@ -263,6 +269,19 @@ function sameRef(currentId: string | null, currentName: string | null, next: Ref
   return (currentId ?? null) === next.id && namesMatch(currentName ?? '', next.name);
 }
 
+/** Whether the material would have a minimum above its sale price once these changes are saved. */
+export function minimumProblemAfter(material: CatalogMaterial, changes: MaterialColumnChange[]): string | null {
+  const next = { stockType: material.stockType, salePrice: material.salePrice, minSalePrice: material.minSalePrice };
+  let touched = false;
+  for (const change of changes) {
+    if (change.field === 'stockType') next.stockType = change.to;
+    else if (change.field === 'salePrice' || change.field === 'minSalePrice') next[change.field] = change.to;
+    else continue;
+    touched = true;
+  }
+  return touched ? minimumAboveSalePrice(next) : null;
+}
+
 type ColumnIndex = (kind: HeaderKind) => number | undefined;
 
 function classifyNewRow(
@@ -353,6 +372,8 @@ function classifyNewRow(
 
   const numberFields = [
     ['unitCost', 'unitCost', UNIT_COST_PLACES],
+    ['salePrice', 'salePrice', SALE_PRICE_PLACES],
+    ['minSalePrice', 'minSalePrice', SALE_PRICE_PLACES],
     ['reorderLevel', 'reorderLevel', REORDER_LEVEL_PLACES],
     ['openingStock', 'currentStock', OPENING_STOCK_PLACES],
   ] as const;
@@ -362,6 +383,13 @@ function classifyNewRow(
     if (parsed === 'invalid') reasons.push(`${HEADER_LABELS[kind]} must be a number zero or greater`);
     else draft[key] = parsed;
   }
+
+  const minimumProblem = minimumAboveSalePrice({
+    stockType: draft.stockType,
+    salePrice: draft.salePrice ?? null,
+    minSalePrice: draft.minSalePrice ?? null,
+  });
+  if (minimumProblem) reasons.push(minimumProblem);
 
   if (reasons.length > 0) return skipRow(rowNumber, null, name, reasons.join('; '));
 
@@ -465,6 +493,8 @@ function classifyExistingRow(
   };
 
   pushNumber('unitCost', material.unitCost, UNIT_COST_PLACES);
+  pushNumber('salePrice', material.salePrice, SALE_PRICE_PLACES);
+  pushNumber('minSalePrice', material.minSalePrice, SALE_PRICE_PLACES);
   pushNumber('reorderLevel', material.reorderLevel, REORDER_LEVEL_PLACES);
 
   const pushRef = (
@@ -521,6 +551,9 @@ function classifyExistingRow(
       reasons.push('Unit Cost of this Stock Assembly comes from its components and cannot be imported');
     }
   }
+
+  const minimumProblem = minimumProblemAfter(material, changes);
+  if (minimumProblem) reasons.push(minimumProblem);
 
   if (reasons.length > 0) return skipRow(rowNumber, material.id, material.name, reasons.join('; '));
 
@@ -743,6 +776,9 @@ function fromMatchesMaterial(material: CatalogMaterial, change: MaterialColumnCh
       return material.assemblyUseDynamicCost === change.from;
     case 'unitCost':
       return numbersMatch(material.unitCost, change.from, UNIT_COST_PLACES);
+    case 'salePrice':
+    case 'minSalePrice':
+      return numbersMatch(material[change.field], change.from, SALE_PRICE_PLACES);
     case 'reorderLevel':
       return numbersMatch(material.reorderLevel, change.from, REORDER_LEVEL_PLACES);
     case 'category':
@@ -774,6 +810,9 @@ function toMatchesMaterial(material: CatalogMaterial, change: MaterialColumnChan
       return material.assemblyUseDynamicCost === change.to;
     case 'unitCost':
       return numbersMatch(material.unitCost, change.to, UNIT_COST_PLACES);
+    case 'salePrice':
+    case 'minSalePrice':
+      return numbersMatch(material[change.field], change.to, SALE_PRICE_PLACES);
     case 'reorderLevel':
       return numbersMatch(material.reorderLevel, change.to, REORDER_LEVEL_PLACES);
     case 'category':

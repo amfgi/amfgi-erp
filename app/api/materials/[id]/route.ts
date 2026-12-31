@@ -1,8 +1,10 @@
 import { auth }              from '@/auth';
+import { costsFor } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 import { serializeMaterialUoms } from '@/lib/utils/materialUom';
 import type { MaterialUomWithUnit } from '@/lib/utils/materialUom';
+import { minimumAboveSalePrice } from '@/lib/materials/minimumPrice';
 import { decimalEqualsNullable, decimalToNumber, decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { resolveCategoryRef, resolveWarehouseRef } from '@/lib/materialMasterData';
 import {
@@ -32,6 +34,7 @@ const UpdateSchema = z.object({
   ids:                 z.string().max(2000).nullable().optional(),
   unitCost:            z.number().finite().min(0).optional(),
   salePrice:           z.number().finite().min(0).nullable().optional(),
+  minSalePrice:        z.number().finite().min(0).nullable().optional(),
   reorderLevel:        z.number().finite().min(0).nullable().optional(),
   netWeight:           z.number().finite().min(0).nullable().optional(),
   grossWeight:         z.number().finite().min(0).nullable().optional(),
@@ -153,7 +156,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   });
 
   const { materialUoms, materialWarehouseStocks, stockBatches, ...rest } = material;
-  return successResponse({
+  return successResponse(costsFor(session.user, {
     ...rest,
     ...ledger,
     batchStock: materialBatchStock({
@@ -179,7 +182,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
       ...row,
       warehouseName: warehouse.name,
     })),
-  });
+  }, ['value']));
 }
 
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -200,6 +203,15 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   const existing = await prisma.material.findUnique({ where: { id } });
   if (!existing || existing.companyId !== session.user.activeCompanyId) {
     return errorResponse('Material not found', 404);
+  }
+
+  if (parsed.data.salePrice !== undefined || parsed.data.minSalePrice !== undefined) {
+    const problem = minimumAboveSalePrice({
+      stockType: parsed.data.stockType ?? existing.stockType,
+      salePrice: parsed.data.salePrice !== undefined ? parsed.data.salePrice : decimalToNumber(existing.salePrice) ?? null,
+      minSalePrice: parsed.data.minSalePrice !== undefined ? parsed.data.minSalePrice : decimalToNumber(existing.minSalePrice) ?? null,
+    });
+    if (problem) return errorResponse(problem, 422);
   }
 
   // If renaming, check uniqueness in this company

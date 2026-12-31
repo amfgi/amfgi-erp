@@ -1,5 +1,7 @@
+import * as XLSX from 'xlsx-js-style';
+
 import { batchStocklist, type BatchStocklistMaterial } from '@/lib/stock/batchStocklist';
-import { batchStocklistLines } from '@/lib/stock/batchStocklistExport';
+import { batchStocklistLines, buildBatchStocklistExcel } from '@/lib/stock/batchStocklistExport';
 import { materialBatchStock, type MaterialBatchInput } from '@/lib/stock/materialBatchStock';
 
 const warehouses = [{ id: 'w1', name: 'Main' }, { id: 'w2', name: 'Yard' }];
@@ -76,5 +78,25 @@ describe('batchStocklist', () => {
       'Main Receipt R-old 200', 'Main Receipt R-early 220', 'Main Receipt R-late 360', 'Main total 780',
       'Yard Receipt R-yard 140', 'Yard total 140', 'Grand total 920',
     ]);
+  });
+
+  it('has no price, value or total in the file of someone who may not see the cost', async () => {
+    const file = async (showCost: boolean) => {
+      const blob = buildBatchStocklistExcel({
+        companyName: 'Company', currencyCode: 'AED', warehouseFilter: 'All warehouses', search: '', date: '2026-12-31',
+        stock: batchStocklist({ warehouses, materials: [acetone] }), showCost,
+      });
+      const book = XLSX.read(new Uint8Array(await blob.arrayBuffer()), { type: 'array' });
+      return XLSX.utils.sheet_to_json<unknown[]>(book.Sheets[book.SheetNames[0]], { header: 1 });
+    };
+    const start = (rows: unknown[][]) => rows.findIndex((row) => row[0] === 'Warehouse');
+
+    const full = await file(true);
+    expect(full[start(full)]).toHaveLength(10);
+    const rows = await file(false);
+    expect(rows[start(rows)]).toEqual(['Warehouse', 'Item', 'Batch', 'Supplier', 'Received', 'In stock', 'Unit']);
+    expect(rows.slice(start(rows) + 1)).toHaveLength(4);
+    expect(rows.slice(start(rows) + 1).every((row) => row.length <= 7)).toBe(true);
+    expect(JSON.stringify(rows)).not.toMatch(/total/i);
   });
 });

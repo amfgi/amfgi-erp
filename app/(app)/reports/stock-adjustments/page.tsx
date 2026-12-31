@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useSession } from 'next-auth/react';
 import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
+import { useCanViewMaterialCost } from '@/lib/permissions/useCanViewMaterialCost';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import { formatDateTime as formatCalendarDateTime } from '@/lib/utils/formatters';
 
@@ -96,6 +97,7 @@ function SummaryTile({
 
 export default function StockAdjustmentsPage() {
   const currencyCode = useCompanyCurrency();
+  const showCost = useCanViewMaterialCost();
   const { data: session, status: sessionStatus } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
@@ -162,7 +164,7 @@ export default function StockAdjustmentsPage() {
           <h1 className="text-xl font-semibold tracking-tight text-foreground">Stock adjustment report</h1>
           <p className="text-sm text-muted-foreground">
             Bulk manual adjustments grouped by request, with evidence, requester, approver, warehouse coverage, and
-            quantity and value impact.
+            quantity{showCost ? ' and value' : ''} impact.
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -175,14 +177,16 @@ export default function StockAdjustmentsPage() {
         </div>
       </header>
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-7">
+      <div className={cn('grid gap-3 sm:grid-cols-2', showCost ? 'xl:grid-cols-7' : 'xl:grid-cols-6')}>
         <SummaryTile label="Requests" value={summary?.total ?? 0} />
         <SummaryTile label="Pending" value={summary?.pending ?? 0} tone="yellow" />
         <SummaryTile label="Approved" value={summary?.approved ?? 0} tone="emerald" />
         <SummaryTile label="Rejected" value={summary?.rejected ?? 0} tone="destructive" />
         <SummaryTile label="Add qty" value={formatQty(summary?.grossIncreaseQty ?? 0)} />
         <SummaryTile label="Remove qty" value={formatQty(summary?.grossDecreaseQty ?? 0)} />
-        <SummaryTile label="Applied net value" value={formatMoney(summary?.appliedNetValue ?? 0, currencyCode)} />
+        {showCost ? (
+          <SummaryTile label="Applied net value" value={formatMoney(summary?.appliedNetValue ?? 0, currencyCode)} />
+        ) : null}
       </div>
 
       <section className="rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
@@ -217,9 +221,11 @@ export default function StockAdjustmentsPage() {
             </Select>
           </div>
           <div className="flex items-end">
-            <p className="text-xs text-muted-foreground">
-              Estimated value uses the requested line cost. Applied value uses approved transactions only.
-            </p>
+            {showCost ? (
+              <p className="text-xs text-muted-foreground">
+                Estimated value uses the requested line cost. Applied value uses approved transactions only.
+              </p>
+            ) : null}
           </div>
         </div>
       </section>
@@ -243,21 +249,25 @@ export default function StockAdjustmentsPage() {
                   <th className="min-w-[110px] px-3 py-3 text-right">Add qty</th>
                   <th className="min-w-[110px] px-3 py-3 text-right">Remove qty</th>
                   <th className="min-w-[110px] px-3 py-3 text-right">Net qty</th>
-                  <th className="min-w-[130px] px-3 py-3 text-right">Estimated</th>
-                  <th className="min-w-[130px] px-3 py-3 text-right">Applied</th>
+                  {showCost ? (
+                    <th className="min-w-[130px] px-3 py-3 text-right">Estimated</th>
+                  ) : null}
+                  {showCost ? (
+                    <th className="min-w-[130px] px-3 py-3 text-right">Applied</th>
+                  ) : null}
                   <th className="min-w-[180px] px-3 py-3">Requester / Approver</th>
                 </tr>
               </thead>
               <tbody>
                 {reportAwaiting ? (
                   <tr>
-                    <td colSpan={12} className="px-4 py-10 text-center text-muted-foreground">
+                    <td colSpan={showCost ? 12 : 10} className="px-4 py-10 text-center text-muted-foreground">
                       Loading…
                     </td>
                   </tr>
                 ) : filteredRows.length === 0 ? (
                   <tr>
-                    <td colSpan={12} className="px-4 py-10 text-center text-muted-foreground">
+                    <td colSpan={showCost ? 12 : 10} className="px-4 py-10 text-center text-muted-foreground">
                       No rows match your filters.
                     </td>
                   </tr>
@@ -296,12 +306,16 @@ export default function StockAdjustmentsPage() {
                         {formatQty(row.grossDecreaseQty)}
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-foreground">{formatQty(row.netQty)}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
-                        {formatMoney(row.estimatedNetValue, currencyCode)}
-                      </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
-                        {formatMoney(row.appliedNetValue, currencyCode)}
-                      </td>
+                      {showCost ? (
+                        <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
+                          {formatMoney(row.estimatedNetValue, currencyCode)}
+                        </td>
+                      ) : null}
+                      {showCost ? (
+                        <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
+                          {formatMoney(row.appliedNetValue, currencyCode)}
+                        </td>
+                      ) : null}
                       <td className="px-3 py-2.5 text-foreground">
                         <div>{row.createdByName || '-'}</div>
                         <div className="mt-1 text-xs text-muted-foreground">

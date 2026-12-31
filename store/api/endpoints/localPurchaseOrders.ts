@@ -1,4 +1,5 @@
 import type { LpoDocument } from '@/lib/stock/lpoDocument';
+import type { LpoSupplierOption, MaterialOrderStatus } from '@/lib/stock/lpoOrderList';
 import { appApi } from '../appApi';
 
 export type LocalPurchaseOrderLine = {
@@ -23,7 +24,7 @@ export type LocalPurchaseOrderLine = {
   openQty: number;
 };
 
-export type LocalPurchaseOrderStatus = 'processed' | 'unprocessed';
+export type LocalPurchaseOrderStatus = 'draft' | 'processed' | 'unprocessed';
 
 export type LocalPurchaseOrderStatusFilter = LocalPurchaseOrderStatus | 'all';
 
@@ -34,7 +35,10 @@ export type LocalPurchaseOrderListArgs = {
 
 export type LocalPurchaseOrderDetail = {
   id: string;
+  /** Empty on a draft. */
   lpoNumber: string;
+  /** Not submitted yet. Its lines are read from the sheet and it cannot be received. */
+  isDraft: boolean;
   supplierId: string;
   supplierName: string;
   orderDate: string;
@@ -93,6 +97,15 @@ export type LocalPurchaseOrderWrite = {
   }>;
   /** The A4 sheet. When sent, the server takes the lines, dates and VAT from it. */
   document?: LpoDocument;
+  /** Turns a draft into a real LPO. */
+  submit?: boolean;
+};
+
+export type LpoDraftGroup = {
+  supplierId: string;
+  /** Adds to this draft instead of making a new one. */
+  draftId?: string;
+  items: Array<{ materialId: string; quantityUomId?: string; quantity?: number; unitPrice?: number }>;
 };
 
 const listTag = { type: 'LocalPurchaseOrder' as const, id: 'LIST' };
@@ -127,6 +140,21 @@ export const localPurchaseOrdersApi = appApi.injectEndpoints({
       transformResponse: (response: { data: LocalPurchaseOrderDetail }) => response.data,
       providesTags: (result, error, arg) => [{ type: 'LocalPurchaseOrder', id: arg.id }, listTag],
     }),
+    getMaterialOrderStatus: builder.query<MaterialOrderStatus, void>({
+      query: () => '/stock/local-purchase-orders/order-status',
+      transformResponse: (response: { data: MaterialOrderStatus }) => response.data,
+      providesTags: [listTag],
+    }),
+    getLpoSupplierOptions: builder.query<Record<string, LpoSupplierOption[]>, string[]>({
+      query: (ids) => `/stock/local-purchase-orders/supplier-options?ids=${ids.map(encodeURIComponent).join(',')}`,
+      transformResponse: (response: { data: { options: Record<string, LpoSupplierOption[]> } }) => response.data.options,
+      providesTags: [listTag],
+    }),
+    createLpoDrafts: builder.mutation<{ ids: string[]; created: number; updated: number }, LpoDraftGroup[]>({
+      query: (groups) => ({ url: '/stock/local-purchase-orders/drafts', method: 'POST', body: { groups } }),
+      transformResponse: (response: { data: { ids: string[]; created: number; updated: number } }) => response.data,
+      invalidatesTags: (result) => [listTag, ...(result?.ids ?? []).map((id) => ({ type: 'LocalPurchaseOrder' as const, id }))],
+    }),
     createLocalPurchaseOrder: builder.mutation<LocalPurchaseOrderDetail, LocalPurchaseOrderWrite>({
       query: (body) => ({ url: '/stock/local-purchase-orders', method: 'POST', body }),
       transformResponse: (response: { data: LocalPurchaseOrderDetail }) => response.data,
@@ -156,6 +184,9 @@ export const {
   useGetOpenLocalPurchaseOrdersQuery,
   useGetNextLocalPurchaseOrderNumberQuery,
   useGetLocalPurchaseOrderQuery,
+  useGetMaterialOrderStatusQuery,
+  useGetLpoSupplierOptionsQuery,
+  useCreateLpoDraftsMutation,
   useCreateLocalPurchaseOrderMutation,
   useUpdateLocalPurchaseOrderMutation,
   useDeleteLocalPurchaseOrderMutation,

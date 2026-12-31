@@ -14,6 +14,7 @@ import Spinner from '@/components/ui/Spinner';
 import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
 import { ListTable, TuckedCells } from '@/components/ui/ListTable';
 import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
+import { useCanViewMaterialCost } from '@/lib/permissions/useCanViewMaterialCost';
 import { DEFAULT_LIST_PAGE_SIZE, LIST_PAGE_SIZE_OPTIONS } from '@/lib/pagination/serverList';
 import { cn } from '@/lib/utils';
 import { formatDate } from '@/lib/utils/formatters';
@@ -65,6 +66,7 @@ function snapshotBadgeVariant(status: string | undefined) {
 
 export default function StockJobBudgetPage() {
   const currencyCode = useCompanyCurrency();
+  const showCost = useCanViewMaterialCost();
   const router = useRouter();
   const { openMenu: openContextMenu } = useGlobalContextMenu();
   const { data: session } = useSession();
@@ -214,7 +216,7 @@ export default function StockJobBudgetPage() {
                     <th className="list-tuck-wide px-4 py-3 text-right font-medium">Stock Linked</th>
                     <th className="px-4 py-3 text-right font-medium">Progress</th>
                     <th className="px-4 py-3 font-medium">Current Snapshot</th>
-                    <th className="px-4 py-3 text-right font-medium">Snapshot Value</th>
+                    {showCost ? <th className="px-4 py-3 text-right font-medium">Snapshot Value</th> : null}
                     <th className="list-tuck-wide px-4 py-3 text-right font-medium">Est. Days</th>
                     <RowActionsHead />
                   </tr>
@@ -298,9 +300,11 @@ export default function StockJobBudgetPage() {
                             <span className="text-xs text-muted-foreground">No saved snapshot</span>
                           )}
                         </td>
-                        <td className="px-4 py-3 text-right tabular-nums font-medium text-foreground">
-                          {formatMoney(snapshot?.totalQuotedMaterialCost, currencyCode)}
-                        </td>
+                        {showCost ? (
+                          <td className="px-4 py-3 text-right tabular-nums font-medium text-foreground">
+                            {formatMoney(snapshot?.totalQuotedMaterialCost, currencyCode)}
+                          </td>
+                        ) : null}
                         <td className="list-tuck-wide px-4 py-3 text-right tabular-nums text-foreground">
                           {formatDays(snapshot?.totalEstimatedCompletionDays)}
                         </td>

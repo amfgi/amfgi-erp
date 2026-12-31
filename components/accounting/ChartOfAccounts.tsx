@@ -344,14 +344,6 @@ export default function ChartOfAccounts() {
     router.push(`/accounting/chart?id=${id}`);
   }
 
-  function backToList() {
-    setReport(null);
-    setEditorOpen(false);
-    setDeleteTarget(null);
-    setConfirmChildren(false);
-    router.push('/accounting/chart');
-  }
-
   function openNew() {
     setAccountForm(emptyAccount);
     setConfirmChildren(false);
@@ -464,8 +456,7 @@ export default function ChartOfAccounts() {
               {report ? <p className="text-sm text-muted-foreground">{reportLabels.minusNote}</p> : null}
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="outline" onClick={backToList}>Back to list view</Button>
-              <LedgerExportButton input={exportInput} from={reportFrom} to={reportTo} onFromChange={setReportFrom} onToChange={setReportTo} />
+              <LedgerExportButton input={exportInput} />
               <Button type="button" variant="outline" disabled={!opened} onClick={() => { if (opened) setDeleteTarget(opened); }}>Delete</Button>
               <Button type="button" disabled={!opened} onClick={() => { if (opened) openEdit(opened); }}>Edit</Button>
             </div>

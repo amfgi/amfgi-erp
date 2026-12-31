@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { costsFor } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import { recalculateAssemblyAncestorsTx, recalculateAssemblyUnitCostTx } from '@/lib/utils/materialAssembly';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
@@ -44,7 +45,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     orderBy: { createdAt: 'asc' },
   });
 
-  return successResponse({
+  return successResponse(costsFor(session.user, {
     outputQuantity: Number(material.assemblyOutputQuantity),
     overheadPercent: Number(material.assemblyOverheadPercent ?? 0),
     components: components.map((row) => ({
@@ -60,7 +61,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
       },
       lineCost: Number(row.quantity) * Number(row.componentMaterial.unitCost ?? 0),
     })),
-  });
+  }));
 }
 
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {

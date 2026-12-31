@@ -1,4 +1,6 @@
 import { auth } from '@/auth';
+import { costsFor } from '@/lib/permissions/materialCost';
+import { overallCostWeightedProgress } from '@/lib/job-costing/overallProgress';
 import { prisma } from '@/lib/db/prisma';
 import { resolveJobBudgetContext } from '@/lib/job-costing/budgetJobContext';
 import type { JobCostEngineResultPayload, PricingMode } from '@/lib/job-costing/types';
@@ -82,15 +84,16 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   });
   if (!row) return errorResponse('Cost version not found', 404);
 
-  return successResponse({
+  const result = row.result as JobCostEngineResultPayload;
+  return successResponse(costsFor(session.user, {
     snapshot: {
       ...serializeSnapshotMeta(row),
       pricingSnapshots: row.pricingSnapshots,
       customUnitCosts: row.customUnitCosts,
       jobItemIds: row.jobItemIds,
     },
-    result: row.result as JobCostEngineResultPayload,
-  });
+    result: { ...result, overallProgress: overallCostWeightedProgress(result.items ?? []) },
+  }));
 }
 
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string; snapshotId: string }> }) {
@@ -153,7 +156,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       },
     });
 
-    return successResponse({ snapshot: serializeSnapshotMeta(row) });
+    return successResponse(costsFor(session.user, { snapshot: serializeSnapshotMeta(row) }));
   }
 
   const row = await prisma.$transaction(async (tx) => {
@@ -194,9 +197,9 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     });
   });
 
-  return successResponse({
+  return successResponse(costsFor(session.user, {
     snapshot: serializeSnapshotMeta(row),
-  });
+  }));
 }
 
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string; snapshotId: string }> }) {

@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { canViewMaterialCost } from '@/lib/permissions/materialCost';
 import { canManageAccounting } from '@/lib/accounting/access';
 import { canViewCustomers } from '@/lib/auth/customerAccess';
 import { canViewCustomerPayments } from '@/lib/customers/customerHistoryRules';
@@ -29,7 +30,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     // The job page shows these values to everyone who may open it.
     canViewTotals: canViewMoney || canViewJobs,
     // The same people see the costing on the job page.
-    canViewCosts: canViewJobs,
+    canViewCosts: canViewJobs && canViewMaterialCost(user.permissions, user.isSuperAdmin),
     canViewMoney,
     canOpenInvoices: access.purchaseOrdersView,
   });

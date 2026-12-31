@@ -47,4 +47,23 @@ describe('material consumption workbook', () => {
     ]);
     expect(rows.some((row) => row[0] === 'Total cost' && row[4] === 250)).toBe(true);
   });
+
+  it('leaves the cost out for someone who may not see it', () => {
+    const workbook = buildMaterialConsumptionWorkbook(
+      {
+        from: '2026-07-01',
+        to: '2026-07-31',
+        dateRangeLabel: '2026-07-01 to 2026-07-31',
+        materialLabel: 'name',
+        rows: [{ materialId: 'mat-1', materialLabel: 'Cement', unit: 'bag', netQty: 10, unitCost: 21, netCost: 210 }],
+        totals: { materialCount: 1, qtyByUnit: [{ unit: 'bag', quantity: 10 }], netCost: 210 },
+      },
+      false,
+    );
+    const cells = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets.Consumption, { header: 1 }).flat();
+    expect(cells).toContain('Cement');
+    expect(cells).not.toContain(21);
+    expect(cells).not.toContain(210);
+    expect(cells.some((cell) => /cost/i.test(String(cell)))).toBe(false);
+  });
 });

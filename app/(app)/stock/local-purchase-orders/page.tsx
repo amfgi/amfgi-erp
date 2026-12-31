@@ -26,6 +26,7 @@ type LpoSort = 'newest' | 'oldest' | 'number';
 
 const STATUS_OPTIONS: Array<{ value: LocalPurchaseOrderStatusFilter; label: string }> = [
   { value: 'all', label: 'All' },
+  { value: 'draft', label: 'Draft' },
   { value: 'unprocessed', label: 'Unprocessed' },
   { value: 'processed', label: 'Processed' },
 ];
@@ -37,7 +38,7 @@ const SORT_OPTIONS: Array<{ value: LpoSort; label: string }> = [
 ];
 
 function readStatus(value: string | null): LocalPurchaseOrderStatusFilter {
-  return value === 'processed' || value === 'unprocessed' ? value : 'all';
+  return value === 'draft' || value === 'processed' || value === 'unprocessed' ? value : 'all';
 }
 
 function readSort(value: string | null): LpoSort {
@@ -67,6 +68,7 @@ function dateAndItems(order: LocalPurchaseOrderDetail) {
 }
 
 function LpoStatusBadge({ order }: { order: LocalPurchaseOrderDetail }) {
+  if (order.isDraft) return <Badge label="Draft" variant="blue" />;
   return order.status === 'processed'
     ? <Badge label="Processed" variant="green" />
     : <Badge label="Unprocessed" variant="yellow" />;
@@ -134,11 +136,19 @@ export default function LocalPurchaseOrdersPage() {
 
   const emptyText = deferredSearch.trim()
     ? 'No local purchase orders match your search.'
+    : statusFilter === 'draft'
+      ? 'No draft LPOs.'
     : statusFilter === 'processed'
       ? 'No processed local purchase orders.'
       : statusFilter === 'all'
         ? 'No local purchase orders yet.'
         : 'No unprocessed local purchase orders.';
+
+  /** A draft opens where it can be finished; a submitted LPO opens to read. */
+  const open = (order: LocalPurchaseOrderDetail) => {
+    if (order.isDraft && order.editable) router.push(`/stock/local-purchase-orders/form?edit=${encodeURIComponent(order.id)}`);
+    else setViewOrderId(order.id);
+  };
 
   const download = async (id: string) => {
     const order = orders.find((row) => row.id === id);
@@ -161,7 +171,7 @@ export default function LocalPurchaseOrdersPage() {
       <header className="flex items-start justify-between gap-4 border-b border-border pb-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Local purchase orders</h1>
-          <p className="mt-1 text-sm text-muted-foreground">Orders sent to suppliers. An LPO turns Processed once its goods receipt covers every line; a short delivery stays Unprocessed until the rest arrives.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Orders sent to suppliers. An LPO turns Processed once its goods receipt covers every line; a short delivery stays Unprocessed until the rest arrives. A Draft gets its number when you submit it.</p>
         </div>
         <Link href="/stock/local-purchase-orders/form" className="inline-flex h-8 shrink-0 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground">
           New LPO
@@ -227,10 +237,10 @@ export default function LocalPurchaseOrdersPage() {
               <li
                 key={order.id}
                 className="cursor-pointer rounded-lg border border-border bg-popover pb-1 pl-3.5 pr-1.5 pt-3 text-sm"
-                {...openOnDoubleClick(() => setViewOrderId(order.id))}
+                {...openOnDoubleClick(() => open(order))}
               >
                 <div className="flex items-start justify-between gap-3 pr-2">
-                  <span className="min-w-0 break-words font-semibold">{order.lpoNumber}</span>
+                  <span className="min-w-0 break-words font-semibold">{order.isDraft ? 'No number yet' : order.lpoNumber}</span>
                   <span className="shrink-0"><LpoStatusBadge order={order} /></span>
                 </div>
                 <div className="mt-1 flex items-start justify-between gap-3 pr-2">
@@ -269,10 +279,10 @@ export default function LocalPurchaseOrdersPage() {
                   <tr
                     key={order.id}
                     className="cursor-pointer border-t border-border hover:bg-muted/40"
-                    {...openOnDoubleClick(() => setViewOrderId(order.id))}
+                    {...openOnDoubleClick(() => open(order))}
                   >
                     <td className="px-3 py-2 font-medium">
-                      <span className="whitespace-nowrap">{order.lpoNumber}</span>{' '}
+                      <span className="whitespace-nowrap">{order.isDraft ? 'No number yet' : order.lpoNumber}</span>{' '}
                       {order.partReceived ? <span className="ml-1 hidden whitespace-nowrap text-xs font-normal text-amber-700 @3xl:inline">Part received</span> : null}
                     </td>
                     <td className="hidden whitespace-nowrap px-3 py-2 @3xl:table-cell">{order.orderDate.slice(0, 10)}</td>

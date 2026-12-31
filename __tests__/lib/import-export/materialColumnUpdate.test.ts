@@ -1,5 +1,6 @@
 import {
   classifyMaterialColumnSheet,
+  minimumProblemAfter,
   partitionColumnChanges,
   type CatalogMaterial,
   type ColumnLookups,
@@ -37,6 +38,8 @@ function material(overrides: Partial<CatalogMaterial> = {}): CatalogMaterial {
     externalItemName: null,
     ids: null,
     unitCost: 10,
+    salePrice: 20,
+    minSalePrice: 15,
     reorderLevel: 50,
     ...overrides,
   };
@@ -507,5 +510,63 @@ describe('partitionColumnChanges', () => {
 
     expect(result.writable).toEqual([]);
     expect(result.drifted).toEqual([]);
+  });
+});
+
+describe('Sale Price and Minimum Sale Price', () => {
+  const HEADER = ['Material ID', 'Sale Price', 'Minimum Sale Price'];
+  const row = (sale: number | string | null, min: number | string | null, saved: Partial<CatalogMaterial> = {}) =>
+    classifyMaterialColumnSheet([HEADER, ['mat-1', sale, min]], [material(saved)], lookups).rows[0];
+
+  it('updates only the price that differs', () => {
+    expect(row(25, 15)).toMatchObject({ status: 'update', changes: [{ field: 'salePrice', from: 20, to: 25 }] });
+    expect(row('20.00', 18.5)).toMatchObject({ status: 'update', changes: [{ field: 'minSalePrice', from: 15, to: 18.5 }] });
+    expect(row(25, 22, { salePrice: null, minSalePrice: null })?.changes).toMatchObject([
+      { field: 'salePrice', from: null, to: 25 },
+      { field: 'minSalePrice', from: null, to: 22 },
+    ]);
+  });
+
+  it('changes nothing for the same or a blank price', () => {
+    expect(row(20, 15)).toMatchObject({ status: 'unchanged', changes: [] });
+    expect(row(null, '  ')).toMatchObject({ status: 'unchanged', changes: [] });
+  });
+
+  it('skips a minimum above the sale price, also against the saved price', () => {
+    const reason = 'Minimum sale price cannot be more than the sale price';
+    expect(row(20, 21)).toMatchObject({ status: 'skipped', reason });
+    expect(row(null, 21)).toMatchObject({ status: 'skipped', reason });
+    expect(row(14, null)).toMatchObject({ status: 'skipped', reason });
+    expect(row(30, 25)?.status).toBe('update');
+    expect(row(null, 21, { stockType: 'Non-Stock' })?.status).toBe('update');
+  });
+
+  it('skips a price that is not a number', () => {
+    expect(row('abc', null)?.status).toBe('skipped');
+    expect(row(-1, null)?.status).toBe('skipped');
+  });
+
+  it('does not overwrite a price changed after the review', () => {
+    const change: MaterialColumnChange = { field: 'salePrice', label: 'Sale Price', from: 20, to: 25 };
+    expect(partitionColumnChanges(material({ salePrice: 22 }), [change])).toEqual({ writable: [], drifted: [change] });
+    expect(partitionColumnChanges(material(), [change]).writable).toEqual([change]);
+    expect(minimumProblemAfter(material({ minSalePrice: 24 }), [{ ...change, to: 23 }])).not.toBeNull();
+  });
+
+  it('gives a new material its prices', () => {
+    const add = (min: number) =>
+      classifyMaterialColumnSheet(
+        [['Item Name', 'Unit', 'Stock Type', 'Warehouse', 'Sale Price', 'Minimum Sale Price'], ['Nut', 'PCS', 'Raw Material', 'Main', 5, min]],
+        [],
+        lookups
+      ).rows[0];
+    expect(add(4)).toMatchObject({ status: 'new', newMaterial: { salePrice: 5, minSalePrice: 4 } });
+    expect(add(6)).toMatchObject({ status: 'skipped', newMaterial: null });
+  });
+
+  it('reads the largest file allowed', () => {
+    const saved = Array.from({ length: 5000 }, (_, index) => material({ id: `m${index}`, name: `Item ${index}` }));
+    const result = classifyMaterialColumnSheet([HEADER, ...saved.map((item) => [item.id, 30, 25])], saved, lookups);
+    expect(result.rows.filter((item) => item.status === 'update')).toHaveLength(5000);
   });
 });

@@ -1,4 +1,6 @@
 import { auth } from '@/auth';
+import type { AppSessionUser } from '@/lib/hr/requireCompanySession';
+import { costsFor } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import { parseListLimit, parseListOffset } from '@/lib/pagination/serverList';
 import {
@@ -71,9 +73,9 @@ export async function GET(req: Request) {
 
   try {
     if (!pastAsOf || !cutoff) {
-      return await liveInventory(companyId, { limitParam, offset, search, warehouseFilter });
+      return await liveInventory(session.user, companyId, { limitParam, offset, search, warehouseFilter });
     }
-    return await asOfInventory(companyId, cutoff, { limitParam, offset, search, warehouseFilter });
+    return await asOfInventory(session.user, companyId, cutoff, { limitParam, offset, search, warehouseFilter });
   } catch (e) {
     console.error('[inventory-by-warehouse]', e);
     return errorResponse('Failed to load inventory by warehouse', 500);
@@ -81,6 +83,7 @@ export async function GET(req: Request) {
 }
 
 async function liveInventory(
+  user: AppSessionUser,
   companyId: string,
   query: { limitParam: string | null; offset: number; search: string; warehouseFilter: string | null },
 ) {
@@ -174,10 +177,11 @@ async function liveInventory(
     })
     .filter((r) => r.companyTotal > 0 || r.splitTotal > 0);
 
-  return respond(company, warehouseColumns, filterRows(rows, query.search, query.warehouseFilter), query);
+  return respond(user, company, warehouseColumns, filterRows(rows, query.search, query.warehouseFilter), query);
 }
 
 async function asOfInventory(
+  user: AppSessionUser,
   companyId: string,
   cutoff: Date,
   query: { limitParam: string | null; offset: number; search: string; warehouseFilter: string | null },
@@ -366,7 +370,7 @@ async function asOfInventory(
     })
     .filter((row) => Object.values(row.qtyByWarehouseId).some((qty) => qty !== 0));
 
-  return respond(company, warehouseColumns, filterRows(rows, query.search, query.warehouseFilter, true), query);
+  return respond(user, company, warehouseColumns, filterRows(rows, query.search, query.warehouseFilter, true), query);
 }
 
 function filterRows(
@@ -387,6 +391,7 @@ function filterRows(
 }
 
 function respond(
+  user: AppSessionUser,
   company: { operationalSettings: unknown } | null,
   warehouseColumns: InventoryByWarehouseWarehouseCol[],
   filteredRows: InventoryByWarehouseRow[],
@@ -395,12 +400,12 @@ function respond(
   const currencyCode = readCompanyOperationalSettings(company?.operationalSettings).currencyCode;
   if (query.limitParam !== null) {
     const limit = parseListLimit(query.limitParam);
-    return successResponse({
+    return successResponse(costsFor(user, {
       currencyCode,
       warehouseColumns,
       items: filteredRows.slice(query.offset, query.offset + limit),
       total: filteredRows.length,
-    });
+    }));
   }
-  return successResponse({ currencyCode, warehouseColumns, rows: filteredRows });
+  return successResponse(costsFor(user, { currencyCode, warehouseColumns, rows: filteredRows }));
 }

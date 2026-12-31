@@ -5,15 +5,19 @@ import {
   familyCosts,
   familyTotalFils,
   jobTotal,
-  shareInvoice,
   type JobCost,
   type JobInvoiceShare,
   type JobTotalSource,
-  type JobValue,
 } from '@/lib/customers/customerJobMoney';
 import { customerInvoiceHref } from '@/lib/customers/customerHistoryRules';
-import { decimalToFils, invoiceListLabel, invoiceOpenBalance } from '@/lib/sales/invoicePosting';
-import { decimalToNumberOrZero } from '@/lib/utils/decimal';
+import {
+  INVOICE_SHARE_SELECT,
+  invoiceJobShares,
+  JOB_VALUE_SELECT,
+  jobValue,
+  LISTED_INVOICE_WHERE,
+} from '@/lib/customers/invoiceJobShares';
+import { invoiceListLabel } from '@/lib/sales/invoicePosting';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -73,30 +77,6 @@ export type CustomerJobsData = {
   /** Still to be received on the customer's invoices that are not on any of these jobs. */
   unlinkedDueFils: number;
 };
-
-const JOB_VALUE_SELECT = { id: true, lpoValue: true, jobWorkValue: true, lpoNumber: true } satisfies Prisma.JobSelect;
-
-/** The job on an invoice, with what is needed to bill it on its parent job. */
-const INVOICE_JOB_SELECT = {
-  ...JOB_VALUE_SELECT,
-  jobNumber: true,
-  customerId: true,
-  variations: { select: { ...JOB_VALUE_SELECT, customerId: true } },
-  parentJob: {
-    select: {
-      ...JOB_VALUE_SELECT,
-      jobNumber: true,
-      customerId: true,
-      variations: { select: { ...JOB_VALUE_SELECT, customerId: true } },
-    },
-  },
-} satisfies Prisma.JobSelect;
-
-function jobValue(job: { lpoValue: Prisma.Decimal | null; jobWorkValue: Prisma.Decimal | null; lpoNumber: string | null }): JobValue {
-  // A job value may be saved below zero, which decimalToFils refuses.
-  const fils = (value: Prisma.Decimal | null) => Math.round(decimalToNumberOrZero(value) * 100);
-  return { lpoFils: fils(job.lpoValue), workFils: fils(job.jobWorkValue), lpoNumber: job.lpoNumber };
-}
 
 /** Material issued less returned on each job, priced from the batches it came from, as in Job profitability. */
 async function loadIssuedCosts(db: Db, companyId: string, customerId: string) {
@@ -207,9 +187,7 @@ export async function loadCustomerJobs(
   const invoices = await db.salesInvoice.findMany({
     where: {
       companyId,
-      status: { not: 'VOID' },
-      // A proforma that has its invoice is left out: the invoice is listed instead.
-      proformaInvoices: { none: { status: { not: 'VOID' } } },
+      ...LISTED_INVOICE_WHERE,
       OR: [
         { customerId },
         { job: { customerId } },
@@ -217,23 +195,14 @@ export async function loadCustomerJobs(
       ],
     },
     select: {
+      ...INVOICE_SHARE_SELECT,
       id: true,
       customerId: true,
       invoiceNumber: true,
       proformaNumber: true,
-      status: true,
       kind: true,
       invoiceDate: true,
-      subtotal: true,
-      vatAmount: true,
-      receivableAccountId: true,
-      paymentJournalEntryId: true,
       paymentJournal: { select: { entryDate: true } },
-      job: { select: INVOICE_JOB_SELECT },
-      jobs: { orderBy: { sortOrder: 'asc' }, select: { job: { select: INVOICE_JOB_SELECT } } },
-      // Older invoices store the job on the purchase order only.
-      salesQuery: { select: { job: { select: INVOICE_JOB_SELECT } } },
-      receipts: { where: { voidedAt: null }, orderBy: { receiptDate: 'desc' }, select: { amount: true, receiptDate: true } },
     },
     orderBy: [{ invoiceDate: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }],
   });
@@ -242,26 +211,8 @@ export async function loadCustomerJobs(
   const listed: CustomerJobInvoice[] = [];
   let unlinkedDueFils = 0;
   for (const row of invoices) {
-    const netFils = decimalToFils(row.subtotal);
-    const totalFils = netFils + decimalToFils(row.vatAmount);
-    const receiptPaidFils = row.receipts.reduce((sum, receipt) => sum + decimalToFils(receipt.amount), 0);
-    const legacyPaid = Boolean(row.paymentJournalEntryId);
-    const counted = row.status === 'ISSUED' && Boolean(row.receivableAccountId);
-    const { paidFils, openFils } = counted ? invoiceOpenBalance({ totalFils, receiptPaidFils, legacyPaid }) : { paidFils: 0, openFils: 0 };
-    const single = row.job ?? row.salesQuery?.job;
-    const invoiceJobs = row.jobs.length > 0 ? row.jobs.map((item) => item.job) : single ? [single] : [];
-    // The bill is on the parent job, so an invoice made on a variation counts there, and only once.
-    const billed = new Map(invoiceJobs.map((job) => {
-      const root = job.parentJob && job.parentJob.customerId === job.customerId ? job.parentJob : job;
-      return [root.id, root] as const;
-    }));
-    const shares = shareInvoice(
-      { totalFils, netFils, paidFils, openFils },
-      [...billed.values()].map((job) => ({
-        id: job.id,
-        totalFils: familyTotalFils(jobValue(job), job.variations.filter((item) => item.customerId === job.customerId).map(jobValue)),
-      })),
-    ).filter((share) => jobIds.has(share.jobId));
+    const { totalFils, receiptPaidFils, legacyPaid, counted, openFils, invoiceJobs, billed, ...money } = invoiceJobShares(row);
+    const shares = money.shares.filter((share) => jobIds.has(share.jobId));
     if (row.customerId === customerId) unlinkedDueFils += openFils - shares.reduce((sum, share) => sum + share.openFils, 0);
     if (shares.length === 0) continue;
     const proforma = row.kind === 'PROFORMA' && row.status === 'DRAFT';

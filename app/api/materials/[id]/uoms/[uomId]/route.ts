@@ -21,7 +21,7 @@ export async function DELETE(_: Request, ctx: { params: Promise<{ id: string; uo
     select: { id: true, sellingUomId: true },
   });
   if (!mat) return errorResponse('Material not found', 404);
-  // The sale price is saved for this unit, so it cannot go before another one is chosen.
+  // The sale price and its minimum are saved for this unit, so it cannot go before another one is chosen.
   if (mat.sellingUomId === uomId) {
     return errorResponse('This is the selling unit. Choose another selling unit and save first.', 409);
   }

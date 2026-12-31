@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { costsFor } from '@/lib/permissions/materialCost';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { resolveJobBudgetContext } from '@/lib/job-costing/budgetJobContext';
@@ -80,7 +81,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     },
   });
 
-  return successResponse(rows.map(serializeSnapshotMeta));
+  return successResponse(costsFor(session.user, rows.map(serializeSnapshotMeta)));
 }
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -158,10 +159,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return created;
     });
 
-    return successResponse({
+    return successResponse(costsFor(session.user, {
       snapshot: serializeSnapshotMeta(row),
       result,
-    }, 201);
+    }), 201);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to save cost version';
     if (message === 'Job not found') return errorResponse(message, 404);

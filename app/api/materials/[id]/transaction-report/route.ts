@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { costsFor } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import {
   addRunningStock,
@@ -68,7 +69,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const { stockAfter, difference } = addRunningStock(allRows, decimalToNumberOrZero(material.currentStock));
     const rows = allRows.filter((row) => (!from?.trim() || row.sortDate >= from.trim()) && (!to?.trim() || row.sortDate <= to.trim()));
 
-    return successResponse({
+    return successResponse(costsFor(session.user, {
       material: {
         id: material.id,
         name: material.name,
@@ -80,7 +81,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       to: to?.trim() || null,
       stockDifference: difference,
       rows: rows.map((row) => ({ ...row, stockAfter: stockAfter.get(row.id) ?? null })),
-    });
+    }, ['value']));
   } catch (error) {
     console.error('[material-transaction-report]', error);
     return errorResponse(error instanceof Error ? error.message : 'Failed to build material report', 500);

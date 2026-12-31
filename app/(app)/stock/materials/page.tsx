@@ -3,14 +3,18 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import { Eye } from 'lucide-react';
-import * as XLSX from 'xlsx';
-import { useSingleFlight } from '@/hooks/useSingleFlight';
+import { Eye, Info, ShoppingCart } from 'lucide-react';
 import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
 import DataTable from '@/components/ui/DataTable';
+import MaterialExportModal from '@/components/materials/MaterialExportModal';
 import MaterialImportModal from '@/components/materials/MaterialImportModal';
 import MaterialQuickReportModal from '@/components/materials/MaterialQuickReportModal';
+import MaterialSupplyHistoryModal from '@/components/materials/MaterialSupplyHistoryModal';
+import AddToLpoModal from '@/components/stock/AddToLpoModal';
+import LpoDraftReviewModal from '@/components/stock/LpoDraftReviewModal';
+import MaterialOrderBadges from '@/components/stock/MaterialOrderBadges';
+import { priceForOrder, type OrderMaterial, type OrderPick } from '@/lib/stock/lpoOrderList';
 import toast from 'react-hot-toast';
 import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
 import type { Column } from '@/components/ui/DataTable';
@@ -18,17 +22,17 @@ import type { ContextMenuOption } from '@/components/ui/ContextMenu';
 import { useGlobalContextMenu } from '@/providers/ContextMenuProvider';
 import { DEFAULT_MATERIAL_LIST_SORT } from '@/lib/pagination/materialListSort';
 import { DEFAULT_LIST_PAGE_SIZE } from '@/lib/pagination/serverList';
+import { canViewMaterialCost } from '@/lib/permissions/materialCost';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import {
   useDeleteMaterialMutation,
   useDeactivateMaterialMutation,
   useGetMaterialsPageQuery,
-  useLazyGetMaterialsForExportQuery,
   useGetStockValuationQuery,
   MATERIAL_PAGE_SIZE_OPTIONS,
 } from '@/store/hooks';
 
-interface Material {
+interface Material extends Pick<OrderMaterial, 'salePrice' | 'materialUoms' | 'buyingUomId' | 'sellingUomId'> {
   id: string;
   name: string;
   description?: string;
@@ -46,6 +50,9 @@ interface Material {
   isActive: boolean;
   createdAt?: string | Date;
 }
+
+/** The most items one list to order can hold. The server reads the suppliers of this many at once. */
+const MAX_PICKS = 200;
 
 interface DeleteCheckTransaction {
   jobNumber: string;
@@ -123,7 +130,6 @@ export default function MaterialsPage() {
   const materials = pageData?.items ?? [];
   const totalMaterials = pageData?.total ?? 0;
 
-  const [fetchMaterialsForExport] = useLazyGetMaterialsForExportQuery();
   const { data: stockValuation } = useGetStockValuationQuery(undefined, {
     refetchOnMountOrArgChange: 30,
   });
@@ -140,10 +146,33 @@ export default function MaterialsPage() {
   const canDelete = isSA || perms.includes('material.delete');
   const canEdit = isSA || perms.includes('material.edit');
   const canCreate = isSA || perms.includes('material.create');
+  const showCost = canViewMaterialCost(perms, isSA);
+
+  const canOrder = lowStockOnly && (isSA || perms.includes('transaction.stock_in'));
+
+  // Ticked items stay ticked on other pages and searches, but not in another company.
+  const companyId = session?.user?.activeCompanyId ?? '';
+  const [orderList, setOrderList] = useState<{ companyId: string; picks: OrderPick[] }>({ companyId: '', picks: [] });
+  const picks = orderList.companyId === companyId ? orderList.picks : [];
+  const [addToLpo, setAddToLpo] = useState<OrderPick | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
+
+  const setPicks = (next: OrderPick[]) => {
+    if (next.length > MAX_PICKS) {
+      toast.error(`You can order up to ${MAX_PICKS} items at once.`);
+      return;
+    }
+    setOrderList({ companyId, picks: next });
+  };
+  const putPick = (pick: OrderPick) => {
+    const listed = picks.some((row) => row.material.id === pick.material.id);
+    setPicks(listed ? picks.map((row) => (row.material.id === pick.material.id ? pick : row)) : [...picks, pick]);
+  };
 
   const [importModal, setImportModal] = useState(false);
-  const materialExport = useSingleFlight();
+  const [exportOpen, setExportOpen] = useState(false);
   const [quickReportMaterial, setQuickReportMaterial] = useState<Material | null>(null);
+  const [infoMaterial, setInfoMaterial] = useState<Material | null>(null);
   const [selectedMaterialId, setSelectedMaterialId] = useState<string | null>(null);
   const [deleteModal, setDeleteModal] = useState<{
     open: boolean;
@@ -164,85 +193,6 @@ export default function MaterialsPage() {
   });
 
   const valuationCurrencyCode = stockValuation?.summary.currencyCode ?? 'AED';
-
-  const handleExport = async () => {
-    const exportMaterials = await fetchMaterialsForExport(
-      lowStockOnly ? { stock: 'low' } : undefined,
-    ).unwrap();
-    if (lowStockOnly) {
-      const res = await fetch('/api/reports/inventory-by-warehouse', { cache: 'no-store' });
-      const json = await res.json() as {
-        success?: boolean;
-        error?: string;
-        data?: {
-          warehouseColumns?: Array<{ id: string; name: string }>;
-          rows?: Array<{ materialId: string; qtyByWarehouseId: Record<string, number> }>;
-        };
-      };
-      if (!res.ok || !json?.data) {
-        toast.error(json?.error || 'Could not export low stock');
-        return;
-      }
-      const warehouses = json.data.warehouseColumns ?? [];
-      const qtyByMaterial = new Map(
-        (json.data.rows ?? []).map((row) => [row.materialId, row.qtyByWarehouseId]),
-      );
-      const exportData = exportMaterials.map((material) => {
-        const qtyMap = qtyByMaterial.get(material.id) ?? {};
-        const row: Record<string, string | number> = {
-          'Material ID': material.id,
-          'Item Name': material.name,
-          Description: material.description || '',
-          Unit: material.unit,
-          'Stock type': material.stockType,
-        };
-        let total = 0;
-        const usedNames = new Map<string, number>();
-        for (const warehouse of warehouses) {
-          const seen = usedNames.get(warehouse.name) ?? 0;
-          usedNames.set(warehouse.name, seen + 1);
-          const header = seen === 0 ? warehouse.name : `${warehouse.name} (${seen + 1})`;
-          const qty = Number(qtyMap[warehouse.id] ?? 0);
-          row[header] = qty;
-          total += qty;
-        }
-        row['Total Quantity'] = Number(total.toFixed(3));
-        row['Unit Cost'] = material.unitCost ?? '';
-        row['Reorder Level'] = material.reorderLevel ?? '';
-        return row;
-      });
-      const ws = XLSX.utils.json_to_sheet(exportData);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Low stock');
-      XLSX.writeFile(wb, `low-stock-${new Date().toISOString().split('T')[0]}.xlsx`);
-      toast.success('Low stock exported');
-      return;
-    }
-    const exportData = exportMaterials.map((material) => ({
-      'Material ID': material.id,
-      'Item Name': material.name,
-      Description: material.description || '',
-      Unit: material.unit,
-      'Stock Type': material.stockType,
-      Category: material.category || '',
-      'Category ID': material.categoryId || '',
-      Warehouse: material.warehouse || '',
-      'Warehouse ID': material.warehouseId || '',
-      'Allow Negative Consumption': material.allowNegativeConsumption,
-      'Assembly Use Dynamic Cost': material.assemblyUseDynamicCost ?? true,
-      'External Item Name': material.externalItemName || '',
-      IDs: material.ids || '',
-      'Unit Cost': material.unitCost ?? '',
-      'Reorder Level': material.reorderLevel ?? '',
-      'Opening Stock': material.currentStock,
-    }));
-
-    const ws = XLSX.utils.json_to_sheet(exportData);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Materials');
-    XLSX.writeFile(wb, `materials-${new Date().toISOString().split('T')[0]}.xlsx`);
-    toast.success('Materials exported successfully');
-  };
 
   const closeDeleteModal = () =>
     setDeleteModal({
@@ -491,7 +441,7 @@ export default function MaterialsPage() {
           );
         },
       },
-      {
+      ...(showCost ? [{
         key: 'unitCost',
         header: 'Unit Cost',
         sortable: true,
@@ -501,7 +451,7 @@ export default function MaterialsPage() {
             {formatMoney(material.unitCost, valuationCurrencyCode)}
           </div>
         ),
-      },
+      } satisfies Column<Material>] : []),
       {
         key: 'reorderLevel',
         header: 'Reorder Level',
@@ -544,21 +494,24 @@ export default function MaterialsPage() {
           const isLow =
             typeof material.reorderLevel === 'number' && material.currentStock <= material.reorderLevel;
           return (
-            <span
-              className={[
-                'inline-flex rounded-full border px-2.5 py-1 text-xs font-medium',
-                isLow
-                  ? 'border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200'
-                  : 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200',
-              ].join(' ')}
-            >
-              {isLow ? 'Low stock' : 'Healthy'}
+            <span className="inline-flex flex-wrap items-center gap-1.5">
+              <span
+                className={[
+                  'inline-flex rounded-full border px-2.5 py-1 text-xs font-medium',
+                  isLow
+                    ? 'border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200'
+                    : 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200',
+                ].join(' ')}
+              >
+                {isLow ? 'Low stock' : 'Healthy'}
+              </span>
+              {canOrder ? <MaterialOrderBadges materialId={material.id} unit={material.unit} /> : null}
             </span>
           );
         },
       },
     ],
-    [valuationCurrencyCode]
+    [canOrder, showCost, valuationCurrencyCode]
   );
 
   return (
@@ -594,8 +547,7 @@ export default function MaterialsPage() {
               type="button"
               variant="secondary"
               size="sm"
-              loading={materialExport.pending}
-              onClick={() => void materialExport.run(handleExport)}
+              onClick={() => setExportOpen(true)}
             >
               Export Excel
             </Button>
@@ -647,14 +599,97 @@ export default function MaterialsPage() {
             },
           }}
           onRowContextMenu={handleMaterialContextMenu}
+          selection={canOrder ? {
+            isSelected: (material) => picks.some((pick) => pick.material.id === material.id),
+            onChange: (rows, selected) => {
+              const ids = new Set(rows.map((row) => row.id));
+              const others = picks.filter((pick) => !ids.has(pick.material.id));
+              if (!selected) return setPicks(others);
+              const added = rows.filter((row) => !picks.some((pick) => pick.material.id === row.id));
+              setPicks([...picks, ...added.map((material) => ({ material }))]);
+            },
+            rowLabel: (material) => material.name,
+          } : undefined}
           selectedRowId={selectedMaterialId}
           onRowClick={(material) => setSelectedMaterialId(material.id)}
           onRowDoubleClick={(material) => router.push(`/stock/materials/${material.id}`)}
-          rowActions={(material) => [{ label: 'View', icon: Eye, href: `/stock/materials/${material.id}` }]}
+          rowActionsMenu={lowStockOnly}
+          rowActions={(material) => [
+            lowStockOnly && {
+              label: 'Info',
+              icon: Info,
+              onClick: () => {
+                setSelectedMaterialId(material.id);
+                setInfoMaterial(material);
+              },
+            },
+            canOrder && {
+              label: 'Add to LPO',
+              icon: ShoppingCart,
+              onClick: () => {
+                setSelectedMaterialId(material.id);
+                setAddToLpo(picks.find((pick) => pick.material.id === material.id) ?? { material });
+              },
+            },
+            { label: 'View', icon: Eye, href: `/stock/materials/${material.id}` },
+          ]}
         />
       </section>
 
+      {canOrder && picks.length > 0 ? (
+        <div className="sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-popover px-4 py-3 shadow-lg" role="region" aria-label="Items to order">
+          <p className="text-sm font-medium tabular-nums text-foreground">{picks.length} item{picks.length === 1 ? '' : 's'} selected</p>
+          <div className="flex gap-2">
+            <Button type="button" variant="ghost" size="sm" onClick={() => setPicks([])}>Clear</Button>
+            <Button type="button" size="sm" onClick={() => setReviewOpen(true)}>Create LPO drafts</Button>
+          </div>
+        </div>
+      ) : null}
+
       <MaterialImportModal isOpen={importModal} onClose={() => setImportModal(false)} />
+      {exportOpen ? <MaterialExportModal lowStockOnly={lowStockOnly} onClose={() => setExportOpen(false)} /> : null}
+
+      <MaterialSupplyHistoryModal
+        material={infoMaterial}
+        onClose={() => setInfoMaterial(null)}
+        onOrder={canOrder && infoMaterial ? (supply) => {
+          if (!supply.supplierId) return;
+          const listed = picks.find((pick) => pick.material.id === infoMaterial.id);
+          setInfoMaterial(null);
+          setAddToLpo({
+            ...(listed ?? { material: infoMaterial }),
+            supplier: { id: supply.supplierId, name: supply.supplierName },
+            price: priceForOrder(infoMaterial, supply.price, supply.unit),
+          });
+        } : undefined}
+      />
+
+      {addToLpo ? (
+        <AddToLpoModal
+          key={addToLpo.material.id}
+          pick={addToLpo}
+          listed={picks.some((pick) => pick.material.id === addToLpo.material.id)}
+          onClose={() => setAddToLpo(null)}
+          onAdd={(pick) => {
+            putPick(pick);
+            setAddToLpo(null);
+          }}
+        />
+      ) : null}
+
+      {canOrder && reviewOpen ? (
+        <LpoDraftReviewModal
+          picks={picks}
+          onChange={(changed) => setPicks(picks.map((pick) => changed.find((row) => row.material.id === pick.material.id) ?? pick))}
+          onRemove={(materialId) => setPicks(picks.filter((pick) => pick.material.id !== materialId))}
+          onClose={() => setReviewOpen(false)}
+          onCreated={() => {
+            setPicks([]);
+            setReviewOpen(false);
+            router.push('/stock/local-purchase-orders?status=draft');
+          }}
+        />
+      ) : null}
 
       <MaterialQuickReportModal
         material={quickReportMaterial}

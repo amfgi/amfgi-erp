@@ -64,13 +64,17 @@ export function openOnDoubleClick(open: (event: MouseEvent) => void) {
   };
 }
 
-/** Buttons at the right of a list row: one or two show as icons, three or more go in a three-dot menu, except a pinned one. */
-export function RowActions({ actions, className }: { actions: RowActionList; className?: string }) {
+/**
+ * Buttons at the right of a list row: one or two show as icons, three or more go in a three-dot menu, except a pinned one.
+ * With `alwaysMenu` even one or two go in the menu.
+ */
+export function RowActions({ actions, className, alwaysMenu = false }: { actions: RowActionList; className?: string; alwaysMenu?: boolean }) {
   const router = useRouter();
   const list = actions.filter((action): action is RowAction => Boolean(action));
   if (list.length === 0) return null;
-  const inMenu = list.length > 2 ? list.filter((action) => !action.pinned) : [];
-  const icons = list.length > 2 ? list.filter((action) => action.pinned) : list;
+  const useMenu = alwaysMenu || list.length > 2;
+  const inMenu = useMenu ? list.filter((action) => !action.pinned) : [];
+  const icons = useMenu ? list.filter((action) => action.pinned) : list;
 
   const run = (action: RowAction) => {
     if (action.onClick) action.onClick();
@@ -154,10 +158,13 @@ export function RowActionsHead({ className }: { className?: string }) {
  */
 export function RowActionsCell({
   actions = [],
+  alwaysMenu,
   className,
   children,
 }: {
   actions?: RowActionList;
+  /** Three-dot menu even for one or two actions. */
+  alwaysMenu?: boolean;
   className?: string;
   /** In place of `actions`, for a row whose buttons are a component of their own. */
   children?: ReactNode;
@@ -171,7 +178,7 @@ export function RowActionsCell({
         className,
       )}
     >
-      {children ?? <RowActions actions={actions} />}
+      {children ?? <RowActions actions={actions} alwaysMenu={alwaysMenu} />}
     </td>
   );
 }

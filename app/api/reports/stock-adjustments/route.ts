@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { costsFor } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import { isNonStock } from '@/lib/materials/nonStock';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
@@ -213,7 +214,7 @@ export async function GET() {
 
     const approvedRows = rows.filter((row) => row.status === 'APPROVED');
 
-    return successResponse({
+    return successResponse(costsFor(session.user, {
       summary: {
         total: rows.length,
         pending: rows.filter((row) => row.status === 'PENDING').length,
@@ -228,7 +229,7 @@ export async function GET() {
         appliedNetValue: approvedRows.reduce((sum, row) => sum + (row.appliedNetValue ?? 0), 0),
       },
       rows,
-    });
+    }, ['appliedIncreaseValue', 'appliedDecreaseValue', 'appliedNetValue']));
   } catch (error: unknown) {
     return errorResponse(
       error instanceof Error ? error.message : 'Failed to load stock adjustments report',

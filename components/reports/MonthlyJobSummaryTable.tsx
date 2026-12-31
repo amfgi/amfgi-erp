@@ -4,6 +4,7 @@ import Link from 'next/link';
 
 import { Badge } from '@/components/ui/shadcn/badge';
 import { Button } from '@/components/ui/shadcn/button';
+import { useCanViewMaterialCost } from '@/lib/permissions/useCanViewMaterialCost';
 import type { MonthlyJobSheet } from '@/lib/reports/monthlyJobSummary';
 
 type IncludeOptions = {
@@ -40,6 +41,7 @@ export default function MonthlyJobSummaryTable({
   onDownload: () => void;
   downloading: boolean;
 }) {
+  const showCost = useCanViewMaterialCost();
   if (sheets.length === 0) {
     return (
       <div className="rounded-lg border border-dashed border-border bg-muted/20 px-6 py-16 text-center text-sm text-muted-foreground">
@@ -87,9 +89,11 @@ export default function MonthlyJobSummaryTable({
                     Period net cost
                   </th>
                 ) : null}
-                <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  Total cost till now
-                </th>
+                {showCost ? (
+                  <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                    Total cost till now
+                  </th>
+                ) : null}
                 {include.production ? (
                   <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wide text-muted-foreground">
                     Production lines
@@ -138,9 +142,11 @@ export default function MonthlyJobSummaryTable({
                       {sheet.costing ? formatMoney(sheet.costing.periodNetMaterialCost) : '—'}
                     </td>
                   ) : null}
-                  <td className="px-4 py-3 text-right tabular-nums text-foreground">
-                    {formatMoney(sheet.totalNetMaterialCostTillNow)}
-                  </td>
+                  {showCost ? (
+                    <td className="px-4 py-3 text-right tabular-nums text-foreground">
+                      {formatMoney(sheet.totalNetMaterialCostTillNow)}
+                    </td>
+                  ) : null}
                   {include.production ? (
                     <td className="px-4 py-3 text-right tabular-nums text-foreground">{sheet.production.length}</td>
                   ) : null}

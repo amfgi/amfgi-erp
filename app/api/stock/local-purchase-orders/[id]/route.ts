@@ -24,6 +24,7 @@ function readWriteBody(body: unknown): LpoWriteInput {
     includeTax: record.includeTax === true,
     taxAmount: typeof record.taxAmount === 'number' ? record.taxAmount : null,
     document: record.document ?? undefined,
+    submit: record.submit === true,
     lines: lines.map((line) => {
       const row = line && typeof line === 'object' ? line as Record<string, unknown> : {};
       return {

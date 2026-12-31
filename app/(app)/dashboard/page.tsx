@@ -37,6 +37,7 @@ import {
   pickDashboardFigures,
   shortDay,
 } from '@/lib/dashboard/dashboardRules';
+import { canViewMaterialCost } from '@/lib/permissions/materialCost';
 import { formatAmount } from '@/lib/materials/materialProfile';
 import { P } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
@@ -199,10 +200,14 @@ function DashboardContent({
   const month = currentMonthYmd();
   const monthLabel = formatMonthLabel(month);
   const can = (permission: string) => isSuperAdmin || permissions.includes(permission);
-  const access = dashboardAccess(can, canManageAccounting({ isSuperAdmin, permissions }));
+  const access = dashboardAccess(
+    can,
+    canManageAccounting({ isSuperAdmin, permissions }),
+    canViewMaterialCost(permissions, isSuperAdmin),
+  );
 
   const stats = useGetStockDashboardStatsQuery(undefined, { skip: !access.batches });
-  const valuation = useGetStockValuationQuery(undefined, { skip: !access.stock });
+  const valuation = useGetStockValuationQuery(undefined, { skip: !access.valuation });
   const integrity = useGetStockIntegrityQuery(undefined, { skip: !access.integrity });
   const approvals = useGetStockExceptionApprovalsQuery(undefined, { skip: !access.corrections });
   const overview = useGetDashboardOverviewQuery(undefined, {

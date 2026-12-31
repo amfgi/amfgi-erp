@@ -1,7 +1,9 @@
 import { auth }              from '@/auth';
+import { canViewMaterialCost, costsFor } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
 import { createPackingUnits, packingUnitsProblem, saveTradeUnits } from '@/lib/materials/materialUnits';
+import { minimumAboveSalePrice } from '@/lib/materials/minimumPrice';
 import { serializeMaterialUoms } from '@/lib/utils/materialUom';
 import type { MaterialUomWithUnit } from '@/lib/utils/materialUom';
 import { decimalToNumber, decimalToNumberOrZero } from '@/lib/utils/decimal';
@@ -103,6 +105,7 @@ const MaterialSchema = z.object({
   ids:                 z.string().max(2000).optional(),
   unitCost:            z.number().finite().min(0).optional(),
   salePrice:           z.number().finite().min(0).optional(),
+  minSalePrice:        z.number().finite().min(0).optional(),
   reorderLevel:        z.number().finite().min(0).optional(),
   netWeight:           z.number().finite().min(0).optional(),
   grossWeight:         z.number().finite().min(0).optional(),
@@ -176,6 +179,7 @@ export async function GET(req: Request) {
 
   const { searchParams } = new URL(req.url);
   const limitParam = searchParams.get('limit');
+  const user = session.user;
 
   try {
     if (limitParam !== null) {
@@ -183,9 +187,11 @@ export async function GET(req: Request) {
       const offset = parseListOffset(searchParams.get('offset'));
       const search = searchParams.get('search')?.trim() ?? '';
       if (search && searchParams.get('searchBy') === 'product') {
-        return successResponse(await searchMaterialsByProduct(companyId, search, offset, limit));
+        return successResponse(costsFor(user, await searchMaterialsByProduct(companyId, search, offset, limit)));
       }
-      const sortBy = searchParams.get('sortBy');
+      const requestedSort = searchParams.get('sortBy');
+      // The order alone would tell which materials cost more.
+      const sortBy = requestedSort === 'unitCost' && !canViewMaterialCost(user.permissions, user.isSuperAdmin) ? null : requestedSort;
       const sortDir = searchParams.get('sortDir');
       const lowStockOnly = searchParams.get('stock') === 'low';
       let lowStockIds: string[] | undefined;
@@ -210,10 +216,10 @@ export async function GET(req: Request) {
       ]);
 
       const rows = materials.map(serializeMaterialListRow);
-      return successResponse({
+      return successResponse(costsFor(user, {
         items: search ? sortMaterialsBySearchRelevance(rows, search) : rows,
         total,
-      });
+      }));
     }
 
     const lowStockOnly = searchParams.get('stock') === 'low';
@@ -232,7 +238,7 @@ export async function GET(req: Request) {
       include: materialListInclude,
     });
 
-    return successResponse(materials.map(serializeMaterialListRow));
+    return successResponse(costsFor(user, materials.map(serializeMaterialListRow)));
   } catch {
     return errorResponse('Failed to fetch materials', 500);
   }
@@ -250,6 +256,13 @@ export async function POST(req: Request) {
   const body   = await req.json();
   const parsed = MaterialSchema.safeParse(body);
   if (!parsed.success) return errorResponse(parsed.error.issues[0]?.message ?? 'Validation error', 422);
+
+  const minimumProblem = minimumAboveSalePrice({
+    stockType: parsed.data.stockType,
+    salePrice: parsed.data.salePrice ?? null,
+    minSalePrice: parsed.data.minSalePrice ?? null,
+  });
+  if (minimumProblem) return errorResponse(minimumProblem, 422);
 
   // Check if an active material with this name already exists for this company.
   const existing = await prisma.material.findUnique({

@@ -4,6 +4,7 @@ import {
   MATERIAL_BULK_IMPORT_MAX_ROWS,
   runMaterialBulkImport,
 } from '@/lib/import-export/runMaterialBulkImport';
+import { minimumAboveSalePrice } from '@/lib/materials/minimumPrice';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
 import { z } from 'zod';
@@ -29,8 +30,20 @@ const MaterialRowSchema = z.object({
   currentStock: z.number().finite().min(0).optional(),
 });
 
+const NewMaterialRowSchema = MaterialRowSchema.extend({
+  salePrice: z.number().finite().min(0).optional(),
+  minSalePrice: z.number().finite().min(0).optional(),
+}).superRefine((row, ctx) => {
+  const problem = minimumAboveSalePrice({
+    stockType: row.stockType,
+    salePrice: row.salePrice ?? null,
+    minSalePrice: row.minSalePrice ?? null,
+  });
+  if (problem) ctx.addIssue({ code: 'custom', path: ['minSalePrice'], message: `${row.name}: ${problem}` });
+});
+
 const BulkSchema = z.object({
-  newRows: z.array(MaterialRowSchema),
+  newRows: z.array(NewMaterialRowSchema),
   updateRows: z.array(MaterialRowSchema),
 });
 

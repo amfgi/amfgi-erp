@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 
 import { auth } from '@/auth';
+import { canViewMaterialCost, costsFor } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import {
   buildMaterialConsumptionWorkbook,
@@ -18,6 +19,7 @@ export async function GET(req: Request) {
   }
   if (!session.user.activeCompanyId) return errorResponse('No active company selected', 400);
 
+  const seesCost = canViewMaterialCost(session.user.permissions, session.user.isSuperAdmin);
   const { searchParams } = new URL(req.url);
   const format = String(searchParams.get('format') ?? 'json').trim();
   const from = String(searchParams.get('from') ?? '').trim() || null;
@@ -49,7 +51,7 @@ export async function GET(req: Request) {
         return errorResponse('No material consumption found for the selected date range', 404);
       }
 
-      const workbook = buildMaterialConsumptionWorkbook(report);
+      const workbook = buildMaterialConsumptionWorkbook(report, seesCost);
       const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
       const filename = materialConsumptionFilename(report.from, report.to);
 
@@ -62,7 +64,7 @@ export async function GET(req: Request) {
       });
     }
 
-    return successResponse(report);
+    return successResponse(costsFor(session.user, report));
   } catch (error) {
     console.error('[material-consumption]', error);
     return errorResponse(error instanceof Error ? error.message : 'Failed to build material consumption report', 500);

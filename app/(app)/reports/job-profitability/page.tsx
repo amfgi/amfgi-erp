@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useSession } from 'next-auth/react';
 import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
+import { canViewMaterialCost } from '@/lib/permissions/materialCost';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
@@ -87,7 +88,7 @@ export default function JobProfitabilityPage() {
   const { data: session, status: sessionStatus } = useSession();
   const perms = (session?.user?.permissions ?? []) as string[];
   const isSA = session?.user?.isSuperAdmin ?? false;
-  const canView = isSA || perms.includes('report.view');
+  const canView = isSA || (perms.includes('report.view') && canViewMaterialCost(perms, isSA));
 
   const { data, isFetching, isLoading, isUninitialized, isError, refetch } = useGetJobProfitabilityQuery(undefined, {
     skip: !canView,

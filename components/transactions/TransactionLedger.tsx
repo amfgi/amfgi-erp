@@ -1,71 +1,112 @@
 'use client';
 
-import { StatusBadge }         from '@/components/ui/Badge';
-import { formatDate }          from '@/lib/utils/formatters';
-import Spinner                 from '@/components/ui/Spinner';
+import { useState } from 'react';
+
+import { jobNumberCell, jobTable, jobTableHead, jobTableRow } from '@/components/jobs/details/JobDetailsParts';
+import { StatusBadge } from '@/components/ui/Badge';
+import { ListTable } from '@/components/ui/ListTable';
+import { Button } from '@/components/ui/shadcn/button';
+import { Skeleton } from '@/components/ui/shadcn/skeleton';
+import { formatQuantity } from '@/lib/materials/materialProfile';
+import { cn } from '@/lib/utils';
+import { formatDate } from '@/lib/utils/formatters';
 import { useGetTransactionsByJobQuery } from '@/store/hooks';
 
-interface Transaction {
-  id:         string;
-  type:       'STOCK_IN' | 'STOCK_OUT' | 'RETURN' | 'TRANSFER_IN' | 'TRANSFER_OUT' | 'REVERSAL';
-  quantity:   number;
-  date:       Date | string;
-  notes?:     string;
-  materialId: string;
-  performedBy: string;
-  companyId: string;
-  jobId?: string;
-  totalCost: number;
-  averageCost: number;
-  batchesUsed?: any[];
-  createdAt?: string | Date;
-  updatedAt?: string | Date;
+const PAGE_SIZE = 100;
+/** Entries that take stock out. The others bring it back. */
+const OUT_TYPES = ['STOCK_OUT', 'TRANSFER_OUT'];
+
+type Scope = { jobId: string; jobIds?: string[] };
+
+function LedgerRows({ scope, offset, limit, short }: { scope: Scope; offset: number; limit: number; short: boolean }) {
+  const { data, isError } = useGetTransactionsByJobQuery({ ...scope, limit, offset }, { refetchOnMountOrArgChange: 30 });
+  if (!data) {
+    return (
+      <tr className={jobTableRow}>
+        <td colSpan={short ? 5 : 8}>
+          {isError ? <span className="text-muted-foreground">Could not load these transactions.</span> : <Skeleton className="h-5" />}
+        </td>
+      </tr>
+    );
+  }
+  return data.items.map((row) => {
+    const out = OUT_TYPES.includes(row.type);
+    return (
+      <tr key={row.id} className={jobTableRow}>
+        <td className="whitespace-nowrap">{formatDate(row.date)}</td>
+        <td><StatusBadge status={row.type} /></td>
+        <td className="font-medium text-foreground">{row.material?.name ?? '—'}</td>
+        <td className={jobNumberCell}>{out ? '−' : '+'}{formatQuantity(Math.abs(row.quantity))} {row.material?.unit}</td>
+        <td className="whitespace-nowrap text-muted-foreground">{row.job?.jobNumber ?? '—'}</td>
+        {short ? null : (
+          <>
+            <td>{row.warehouse?.name ?? '—'}</td>
+            <td className="text-muted-foreground">
+              <span className="line-clamp-2 break-words" title={row.notes}>{row.notes || '—'}</span>
+            </td>
+            <td className="text-muted-foreground">{row.performedByName ?? '—'}</td>
+          </>
+        )}
+      </tr>
+    );
+  });
 }
 
-export default function TransactionLedger({ jobId, jobIds }: { jobId: string; jobIds?: string[] }) {
-  const { data: txns = [], isLoading: loading } = useGetTransactionsByJobQuery({
-    jobId,
-    jobIds,
-    limit: 100,
-  });
+/** Stock movements of a job, newest first. With `recent` only that many, without the less used columns. */
+export default function TransactionLedger({ jobId, jobIds, recent }: Scope & { recent?: number }) {
+  const scope = { jobId, jobIds };
+  const scopeKey = jobIds?.join() ?? jobId;
+  const [shown, setShown] = useState({ scopeKey, pages: 1 });
+  const pages = shown.scopeKey === scopeKey ? shown.pages : 1;
+  const limit = recent ?? PAGE_SIZE;
+  const { data, error } = useGetTransactionsByJobQuery({ ...scope, limit, offset: 0 }, { refetchOnMountOrArgChange: 30 });
 
-  if (loading) return <Spinner />;
-  if (txns.length === 0) return (
-    <p className="text-center text-slate-500 py-8">No transactions recorded yet.</p>
-  );
+  if (error) {
+    return (
+      <p className="px-2.5 py-6 text-center text-sm text-muted-foreground">
+        {'status' in error && error.status === 403 ? 'You do not have permission to see stock transactions.' : 'Could not load the transactions.'}
+      </p>
+    );
+  }
+  if (!data) return <Skeleton className="m-2.5 h-24" />;
+  if (data.total === 0) return <p className="px-2.5 py-6 text-center text-sm text-muted-foreground">No transactions recorded yet.</p>;
 
+  const loaded = Math.min(data.total, pages * limit);
   return (
-    <div className="overflow-x-auto rounded-xl border border-slate-700">
-      <table className="w-full text-sm text-slate-300">
-        <thead>
-          <tr className="bg-slate-800 border-b border-slate-700">
-            <th className="px-4 py-3 text-left font-medium text-slate-400">Date</th>
-            <th className="px-4 py-3 text-left font-medium text-slate-400">Type</th>
-            <th className="px-4 py-3 text-left font-medium text-slate-400">Material</th>
-            <th className="px-4 py-3 text-right font-medium text-slate-400">Qty</th>
-            <th className="px-4 py-3 text-left font-medium text-slate-400">Notes</th>
-            <th className="px-4 py-3 text-left font-medium text-slate-400">By</th>
-          </tr>
-        </thead>
-        <tbody>
-          {txns.map((t) => {
-            return (
-              <tr key={t.id} className="border-b border-slate-700/50 hover:bg-slate-800/40">
-                <td className="px-4 py-3 text-slate-400">{formatDate(t.date)}</td>
-                <td className="px-4 py-3"><StatusBadge status={t.type} /></td>
-                <td className="px-4 py-3 font-medium text-white">—</td>
-                <td className="px-4 py-3 text-right font-mono">
-                  <span className={t.type === 'RETURN' ? 'text-blue-400' : t.type === 'STOCK_OUT' ? 'text-orange-400' : 'text-emerald-400'}>
-                    {t.type === 'STOCK_OUT' ? '-' : '+'}{t.quantity}
-                  </span>
-                </td>
-                <td className="px-4 py-3 text-slate-400">{t.notes ?? '—'}</td>
-                <td className="px-4 py-3 text-slate-400">{t.performedBy ?? '—'}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+    <>
+      <ListTable>
+        <table className={jobTable}>
+          <thead className={jobTableHead}>
+            <tr>
+              <th>Date</th>
+              <th>Type</th>
+              <th data-list-title="">Material</th>
+              <th className="text-right">Qty</th>
+              <th>Job</th>
+              {recent ? null : (
+                <>
+                  <th>Warehouse</th>
+                  <th>Notes</th>
+                  <th>By</th>
+                </>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {Array.from({ length: pages }, (_, page) => (
+              <LedgerRows key={`${scopeKey}-${page}`} scope={scope} offset={page * limit} limit={limit} short={Boolean(recent)} />
+            ))}
+          </tbody>
+        </table>
+      </ListTable>
+      {recent ? null : (
+        <div className={cn('flex flex-wrap items-center gap-3 px-2.5 pt-3 text-xs text-muted-foreground', loaded < data.total && 'justify-between')}>
+          <span>{loaded < data.total ? `Showing the last ${loaded} of ${data.total}` : `${data.total} transaction${data.total === 1 ? '' : 's'}`}</span>
+          {loaded < data.total ? (
+            <Button type="button" variant="secondary" size="sm" onClick={() => setShown({ scopeKey, pages: pages + 1 })}>Load more</Button>
+          ) : null}
+        </div>
+      )}
+    </>
   );
 }

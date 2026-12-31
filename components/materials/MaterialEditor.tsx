@@ -239,13 +239,16 @@ function MaterialForm({ material, initialRows }: { material: Material | null; in
   const packing = uoms.filter((row) => !row.isBase);
   const unitName = (unitId: string) => packing.find((row) => row.unitId === unitId)?.unitName ?? form.unit;
 
-  const setSellingUnit = (unitId: string) =>
+  const setSellingUnit = (unitId: string) => {
+    const unit = latest && unitName(unitId) === form.unit ? latest.unit : unitName(unitId);
     setForm((state) => ({
       ...state,
       sellingUnitId: unitId,
-      // The saved sale price is for one selling unit, so it is worked out again for the new one.
-      salePrice: latest ? priceAfterUnitChange(latest, state.salePrice, unitName(unitId) === form.unit ? latest.unit : unitName(unitId)) : state.salePrice,
+      // The saved sale prices are for one selling unit, so they are worked out again for the new one.
+      salePrice: latest ? priceAfterUnitChange(latest, state.salePrice, unit) : state.salePrice,
+      minSalePrice: latest ? priceAfterUnitChange({ ...latest, salePrice: latest.minSalePrice }, state.minSalePrice, unit) : state.minSalePrice,
     }));
+  };
   const packingUnitRemoved = (unitId: string) => {
     if (form.buyingUnitId === unitId) set('buyingUnitId', '');
     if (form.sellingUnitId === unitId) setSellingUnit('');
@@ -360,7 +363,7 @@ function MaterialForm({ material, initialRows }: { material: Material | null; in
     <Input aria-label={label} value={form[key]} onChange={(event) => set(key, event.target.value)} {...props} />
   );
   const numberInput = (
-    key: 'reorderLevel' | 'unitCost' | 'salePrice' | 'netWeight' | 'grossWeight' | 'openingStock' | 'assemblyOutputQuantity' | 'assemblyOverheadPercent',
+    key: 'reorderLevel' | 'unitCost' | 'salePrice' | 'minSalePrice' | 'netWeight' | 'grossWeight' | 'openingStock' | 'assemblyOutputQuantity' | 'assemblyOverheadPercent',
     label: string,
   ) => (
     <Input aria-label={label} type="number" min="0" step="any" value={form[key]} onChange={(event) => set(key, event.target.value)} />
@@ -499,7 +502,10 @@ function MaterialForm({ material, initialRows }: { material: Material | null; in
               <Field label={`Unit cost per ${unitLabel}`} hint={buyingCostHint}>{numberInput('unitCost', 'Unit cost')}</Field>
             )}
             {nonStock ? null : (
-              <Field label={`Sale price per ${unitName(form.sellingUnitId) || 'base unit'}, before VAT`} hint="Fills the unit price on proformas and invoices.">{numberInput('salePrice', 'Sale price')}</Field>
+              <>
+                <Field label={`Sale price per ${unitName(form.sellingUnitId) || 'base unit'}, before VAT`} hint="Fills the unit price on proformas and invoices.">{numberInput('salePrice', 'Sale price')}</Field>
+                <Field label={`Minimum sale price per ${unitName(form.sellingUnitId) || 'base unit'}, before VAT`} hint="Proformas and invoices cannot go below this. Empty means no limit.">{numberInput('minSalePrice', 'Minimum sale price')}</Field>
+              </>
             )}
           </Section>
 

@@ -1,3 +1,6 @@
+import type { PrismaClient } from '@prisma/client';
+
+import { canViewMaterialCost } from '@/lib/permissions/materialCost';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 
 type SessionLineInput = {
@@ -11,6 +14,34 @@ type SessionLineInput = {
   unitCost: number;
   sortOrder: number;
 };
+
+/**
+ * The lines to save, each with its unit cost. A user who cannot see cost sends none, so theirs comes from the
+ * saved count, or from the material on a new line.
+ */
+export async function countLinesWithCost<T extends { materialId: string; unitCost?: number | null }>(
+  db: Pick<PrismaClient, 'material'>,
+  user: { isSuperAdmin: boolean; permissions: string[] },
+  companyId: string,
+  lines: T[],
+  savedLines: Array<{ materialId: string; unitCost: unknown }> = [],
+): Promise<Array<T & { unitCost: number }>> {
+  const seesCost = canViewMaterialCost(user.permissions, user.isSuperAdmin);
+  if (seesCost && lines.every((line) => line.unitCost != null)) return lines as Array<T & { unitCost: number }>;
+
+  const materials = await db.material.findMany({
+    where: { companyId, id: { in: lines.map((line) => line.materialId) } },
+    select: { id: true, unitCost: true },
+  });
+  const costs = new Map([
+    ...materials.map((row) => [row.id, decimalToNumberOrZero(row.unitCost)] as const),
+    ...savedLines.map((row) => [row.materialId, decimalToNumberOrZero(row.unitCost)] as const),
+  ]);
+  return lines.map((line) => ({
+    ...line,
+    unitCost: seesCost && line.unitCost != null ? line.unitCost : costs.get(line.materialId) ?? 0,
+  }));
+}
 
 export function buildStockCountSessionSnapshot(args: {
   title: string;

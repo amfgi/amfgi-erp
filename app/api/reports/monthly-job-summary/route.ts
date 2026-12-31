@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 
 import { auth } from '@/auth';
+import { canViewMaterialCost, costsFor } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import {
   buildMonthlyJobSummaryWorkbook,
@@ -31,6 +32,7 @@ export async function GET(req: Request) {
   }
   if (!session.user.activeCompanyId) return errorResponse('No active company selected', 400);
 
+  const seesCost = canViewMaterialCost(session.user.permissions, session.user.isSuperAdmin);
   const { searchParams } = new URL(req.url);
   const format = String(searchParams.get('format') ?? 'json').trim();
   const from = String(searchParams.get('from') ?? '').trim() || null;
@@ -46,7 +48,7 @@ export async function GET(req: Request) {
   const include = {
     consumption: parseBooleanParam(searchParams.get('includeConsumption'), true),
     production: parseBooleanParam(searchParams.get('includeProduction'), true),
-    costing: parseBooleanParam(searchParams.get('includeCosting'), true),
+    costing: seesCost && parseBooleanParam(searchParams.get('includeCosting'), true),
     workHours: parseBooleanParam(searchParams.get('includeWorkHours'), true),
   };
 
@@ -80,7 +82,7 @@ export async function GET(req: Request) {
         return errorResponse('No job activity found for the selected date range and filters', 404);
       }
 
-      const workbook = buildMonthlyJobSummaryWorkbook(report);
+      const workbook = buildMonthlyJobSummaryWorkbook(report, seesCost);
       const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
       const filename = monthlyJobSummaryFilename(report.from, report.to);
 
@@ -93,7 +95,7 @@ export async function GET(req: Request) {
       });
     }
 
-    return successResponse(report);
+    return successResponse(costsFor(session.user, report, ['totalNetMaterialCostTillNow']));
   } catch (error) {
     console.error('[monthly-job-summary]', error);
     return errorResponse(error instanceof Error ? error.message : 'Failed to build job summary', 500);

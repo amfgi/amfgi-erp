@@ -223,6 +223,7 @@ export async function loadSupplierHistory(
       FROM "LocalPurchaseOrder" lpo
       WHERE lpo."companyId" = ${companyId}
         AND lpo."supplierId" = ${supplierId}
+        AND NOT lpo."isDraft"
         AND (${fromStart}::timestamptz IS NULL OR lpo."orderDate" >= ${fromStart})
         AND (${toEnd}::timestamptz IS NULL OR lpo."orderDate" <= ${toEnd})
         AND (${search}::text IS NULL OR lpo."lpoNumber" ILIKE '%' || ${search} || '%')

@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { costsFor } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import { parseListLimit, parseListOffset } from '@/lib/pagination/serverList';
 import { transferIdFromMeta, warehouseTransferRefs } from '@/lib/stock/warehouseTransferDocument';
@@ -177,10 +178,10 @@ export async function GET(req: Request) {
         }),
       ]);
 
-      return successResponse({
+      return successResponse(costsFor(session.user, {
         items: await serializeStockBatchRows(companyId, rows),
         total,
-      });
+      }));
     }
 
     const rows = await prisma.stockBatch.findMany({
@@ -189,7 +190,7 @@ export async function GET(req: Request) {
       orderBy: [{ receivedDate: 'desc' }, { createdAt: 'desc' }],
     });
 
-    return successResponse(await serializeStockBatchRows(companyId, rows));
+    return successResponse(costsFor(session.user, await serializeStockBatchRows(companyId, rows)));
   } catch (error: unknown) {
     return errorResponse(error instanceof Error ? error.message : 'Failed to load stock batches', 500);
   }

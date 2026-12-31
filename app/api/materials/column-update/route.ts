@@ -8,6 +8,7 @@ import {
   canonicalStockType,
   classifyMaterialColumnSheet,
   isDynamicAssembly,
+  minimumProblemAfter,
   namesMatch,
   partitionColumnChanges,
   type CatalogMaterial,
@@ -41,7 +42,7 @@ const boolChangeSchema = z.object({
 });
 
 const numberChangeSchema = z.object({
-  field: z.enum(['unitCost', 'reorderLevel']),
+  field: z.enum(['unitCost', 'salePrice', 'minSalePrice', 'reorderLevel']),
   label: z.string(),
   from: z.number().finite().nullable(),
   to: z.number().finite().min(0),
@@ -96,6 +97,8 @@ const materialSelect = {
   externalItemName: true,
   ids: true,
   unitCost: true,
+  salePrice: true,
+  minSalePrice: true,
   reorderLevel: true,
 } satisfies Prisma.MaterialSelect;
 
@@ -117,6 +120,8 @@ function toCatalog(row: MaterialRow): CatalogMaterial {
     externalItemName: row.externalItemName,
     ids: row.ids,
     unitCost: decimalToNumber(row.unitCost) ?? null,
+    salePrice: decimalToNumber(row.salePrice) ?? null,
+    minSalePrice: decimalToNumber(row.minSalePrice) ?? null,
     reorderLevel: decimalToNumber(row.reorderLevel) ?? null,
   };
 }
@@ -138,6 +143,8 @@ function invalidChange(change: MaterialColumnChange, lookups: ColumnLookups) {
     case 'unit':
       return lookups.units.some((unit) => unit.name === change.to) ? null : 'Unit not found';
     case 'unitCost':
+    case 'salePrice':
+    case 'minSalePrice':
     case 'reorderLevel':
       return change.to >= 0 ? null : `${change.label} must be a number zero or greater`;
     case 'category':
@@ -182,6 +189,12 @@ function patchFrom(changes: MaterialColumnChange[]): Prisma.MaterialUncheckedUpd
         break;
       case 'unitCost':
         data.unitCost = change.to;
+        break;
+      case 'salePrice':
+        data.salePrice = change.to;
+        break;
+      case 'minSalePrice':
+        data.minSalePrice = change.to;
         break;
       case 'reorderLevel':
         data.reorderLevel = change.to;
@@ -366,6 +379,11 @@ export async function POST(req: Request) {
             };
           }
         }
+        const minimumProblem = minimumProblemAfter(catalog, writable);
+        if (minimumProblem) {
+          return { status: 'skipped' as const, reason: minimumProblem, appliedFields: [] as string[] };
+        }
+
         const unitChange = writable.find((change) => change.field === 'unit');
         if (unitChange && unitChange.field === 'unit') {
           const unitRow = await tx.unit.findUnique({

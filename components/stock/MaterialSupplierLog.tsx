@@ -11,6 +11,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/shadcn/table';
+import { useCanViewMaterialCost } from '@/lib/permissions/useCanViewMaterialCost';
 import { formatDate } from '@/lib/utils/formatters';
 import { useGetMaterialSupplierLogQuery, type SupplierLogSupplier } from '@/store/hooks';
 
@@ -54,6 +55,8 @@ export function MaterialSupplierLog({
   const { data, isLoading, isError } = useGetMaterialSupplierLogQuery(materialId, {
     refetchOnMountOrArgChange: true,
   });
+  const showCost = useCanViewMaterialCost();
+  const columns = showCost ? 'sm:grid-cols-[minmax(0,1.4fr)_8rem_8rem_11rem]' : 'sm:grid-cols-[minmax(0,1.4fr)_8rem_8rem]';
   const [expanded, setExpanded] = useState(false);
   const [openKey, setOpenKey] = useState<string | null>(null);
 
@@ -75,27 +78,29 @@ export function MaterialSupplierLog({
         <p className="text-sm text-muted-foreground">No supplier receipts yet.</p>
       ) : (
         <div>
-          <div className="hidden pb-1 text-xs text-muted-foreground sm:grid sm:grid-cols-[minmax(0,1.4fr)_8rem_8rem_11rem] sm:gap-3">
+          <div className={`hidden pb-1 text-xs text-muted-foreground sm:grid ${columns} sm:gap-3`}>
             <span>Supplier</span>
             <span>Date</span>
             <span>Quantity</span>
-            <span>Price</span>
+            {showCost ? <span>Price</span> : null}
           </div>
           {visibleSuppliers.map(({ supplier, index }) => (
             <button
               key={supplierKey(supplier, index)}
               type="button"
               onClick={() => setOpenKey(supplierKey(supplier, index))}
-              className="grid w-full gap-1 border-t border-(--border-soft) py-2.5 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:grid-cols-[minmax(0,1.4fr)_8rem_8rem_11rem] sm:items-center sm:gap-3"
+              className={`grid w-full gap-1 border-t border-(--border-soft) py-2.5 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${columns} sm:items-center sm:gap-3`}
             >
               <span className="text-sm font-medium text-foreground">{supplier.supplierName}</span>
               <span className="text-xs text-muted-foreground sm:text-sm">{formatSupplyDate(supplier.lastSuppliedAt)}</span>
               <span className="text-sm text-foreground">
                 {formatSupplyQuantity(supplier.lastQuantity, supplier.lastUnit || unit)}
               </span>
-              <span className="text-sm text-foreground">
-                {formatSupplyPrice(currencyCode, supplier.lastPrice, supplier.lastUnit || unit)}
-              </span>
+              {showCost ? (
+                <span className="text-sm text-foreground">
+                  {formatSupplyPrice(currencyCode, supplier.lastPrice, supplier.lastUnit || unit)}
+                </span>
+              ) : null}
             </button>
           ))}
 
@@ -128,8 +133,8 @@ export function MaterialSupplierLog({
                     <TableHead>Warehouse</TableHead>
                     <TableHead>Date</TableHead>
                     <TableHead>Quantity</TableHead>
-                    <TableHead>Unit Price</TableHead>
-                    <TableHead>Total Price</TableHead>
+                    {showCost ? <TableHead>Unit Price</TableHead> : null}
+                    {showCost ? <TableHead>Total Price</TableHead> : null}
                     <TableHead>Receipt</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -143,12 +148,16 @@ export function MaterialSupplierLog({
                       <TableCell className="whitespace-nowrap tabular-nums">
                         {formatSupplyQuantity(supply.quantity, supply.unit || unit)}
                       </TableCell>
-                      <TableCell className="whitespace-nowrap tabular-nums">
-                        {formatSupplyPrice(currencyCode, supply.price, supply.unit || unit)}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap tabular-nums">
-                        {formatSupplyTotal(currencyCode, supply.totalCost)}
-                      </TableCell>
+                      {showCost ? (
+                        <>
+                          <TableCell className="whitespace-nowrap tabular-nums">
+                            {formatSupplyPrice(currencyCode, supply.price, supply.unit || unit)}
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap tabular-nums">
+                            {formatSupplyTotal(currencyCode, supply.totalCost)}
+                          </TableCell>
+                        </>
+                      ) : null}
                       <TableCell className="whitespace-nowrap">
                         <Link
                           href={`/stock/goods-receipt/receive?view=${encodeURIComponent(supply.receiptNumber)}`}

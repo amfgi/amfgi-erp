@@ -66,6 +66,8 @@ export interface Material {
   unitCost?: number;
   /** Per selling unit. */
   salePrice?: number | null;
+  /** Per selling unit. Proformas and invoices cannot go below it. Empty means no limit. */
+  minSalePrice?: number | null;
   netWeight?: number | null;
   grossWeight?: number | null;
   dimension?: string | null;

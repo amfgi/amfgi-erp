@@ -15,6 +15,8 @@ export type BatchStocklistExportInput = {
   /** Day of the download, YYYY-MM-DD */
   date: string;
   stock: BatchStocklist;
+  /** False leaves out the price and value columns and the totals, which are all values. */
+  showCost?: boolean;
 };
 
 /** One line of the file. A total line has no batch. */
@@ -24,14 +26,17 @@ export type BatchStocklistLine =
 
 const QTY_COL = 5;
 const VALUE_COL = 8;
+/** The price and value columns start here. */
+const COST_COL = 7;
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 const quantityText = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 3 });
 const priceText = (value: number) => value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 const moneyText = (value: number) => value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-function headersOf(currencyCode: string) {
-  return ['Warehouse', 'Item', 'Batch', 'Supplier', 'Received', 'In stock', 'Unit', `Price (${currencyCode})`, `Value (${currencyCode})`, `Avg. Value (${currencyCode})`];
+function headersOf(currencyCode: string, showCost: boolean) {
+  const headers = ['Warehouse', 'Item', 'Batch', 'Supplier', 'Received', 'In stock', 'Unit', `Price (${currencyCode})`, `Value (${currencyCode})`, `Avg. Value (${currencyCode})`];
+  return showCost ? headers : headers.slice(0, COST_COL);
 }
 
 function headingLines(input: BatchStocklistExportInput) {
@@ -42,8 +47,8 @@ function headingLines(input: BatchStocklistExportInput) {
   ];
 }
 
-export function batchStocklistLines(stock: BatchStocklist): BatchStocklistLine[] {
-  return [
+export function batchStocklistLines(stock: BatchStocklist, showCost = true): BatchStocklistLine[] {
+  const lines: BatchStocklistLine[] = [
     ...stock.warehouses.flatMap((warehouse): BatchStocklistLine[] => [
       ...warehouse.items.flatMap((item) =>
         item.rows.map((row, index): BatchStocklistLine => ({
@@ -65,11 +70,12 @@ export function batchStocklistLines(stock: BatchStocklist): BatchStocklistLine[]
     ]),
     { kind: 'total', label: 'Grand total', value: stock.value },
   ];
+  return showCost ? lines : lines.filter((line) => line.kind === 'batch');
 }
 
-function textCells(line: BatchStocklistLine): string[] {
+function textCells(line: BatchStocklistLine, showCost: boolean): string[] {
   if (line.kind === 'total') return [line.label, '', '', '', '', '', '', '', moneyText(line.value), ''];
-  return [
+  const stockCells = [
     line.warehouse,
     line.item,
     line.batch,
@@ -77,6 +83,10 @@ function textCells(line: BatchStocklistLine): string[] {
     line.received ? formatDate(line.received) : '',
     quantityText(line.quantity),
     line.unit,
+  ];
+  if (!showCost) return stockCells;
+  return [
+    ...stockCells,
     priceText(line.price),
     moneyText(line.value),
     line.average == null ? '' : priceText(line.average),
@@ -155,9 +165,10 @@ export async function buildBatchStocklistPdf(input: BatchStocklistExportInput): 
     pdf.addImage(canvas.toDataURL('image/png'), 'PNG', right ? x - drawnW : x, y - height * 0.72, drawnW, height);
   };
 
-  const headers = headersOf(input.currencyCode);
-  const lines = batchStocklistLines(input.stock);
-  const rows = lines.map(textCells);
+  const showCost = input.showCost ?? true;
+  const headers = headersOf(input.currencyCode, showCost);
+  const lines = batchStocklistLines(input.stock, showCost);
+  const rows = lines.map((line) => textCells(line, showCost));
   setFont(FONT_SIZE, true);
   const fixed = headers.map((header, col) =>
     col < 4 ? 0 : rows.reduce((width, row) => Math.max(width, widthOf(row[col], FONT_SIZE, true) + PAD * 2 + 0.5), pdf.getTextWidth(header) + PAD * 2 + 0.5),
@@ -255,10 +266,11 @@ export function buildBatchStocklistExcel(input: BatchStocklistExportInput): Blob
   const put = (r: number, c: number, value: string | number, style: object) => {
     sheet[XLSX.utils.encode_cell({ r, c })] = { t: typeof value === 'number' ? 'n' : 's', v: value, s: style };
   };
-  const headers = headersOf(input.currencyCode);
+  const showCost = input.showCost ?? true;
+  const headers = headersOf(input.currencyCode, showCost);
   const lastCol = headers.length - 1;
-  const lines = batchStocklistLines(input.stock);
-  const rows = lines.map(textCells);
+  const lines = batchStocklistLines(input.stock, showCost);
+  const rows = lines.map((line) => textCells(line, showCost));
   const align = (c: number) => (isRight(c) ? 'right' : 'left');
   const formats: Record<number, string> = { 4: 'dd-mm-yyyy', 5: '#,##0.###', 7: '#,##0.00##', 8: '#,##0.00', 9: '#,##0.00##' };
   const widths = headers.map((header, c) => Math.min(
@@ -299,7 +311,7 @@ export function buildBatchStocklistExcel(input: BatchStocklistExportInput): Blob
     } else {
       const values: Array<string | number> = [
         line.warehouse, line.item, line.batch, line.supplier, line.received ? excelDate(line.received) : '',
-        line.quantity, line.unit, line.price, line.value, line.average ?? '',
+        line.quantity, line.unit, ...(showCost ? [line.price, line.value, line.average ?? ''] : []),
       ];
       values.forEach((value, c) => put(r, c, value, {
         font: FONT,

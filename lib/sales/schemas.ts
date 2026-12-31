@@ -50,6 +50,7 @@ export const updateSalesSchema = z.object({
   purchaseOrderNotes: z.string().max(8000).optional().nullable(),
   poDate: z.string().optional().nullable(),
   poValue: z.number().finite().optional().nullable(),
+  customerLpoNumber: z.string().trim().max(100, 'Customer LPO No can have up to 100 characters').optional().nullable(),
   quotationDocument: z.unknown().optional(),
 });
 

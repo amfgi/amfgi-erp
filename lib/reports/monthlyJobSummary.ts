@@ -716,7 +716,7 @@ function excelConsumptionRows(rows: MonthlyJobConsumptionRow[]) {
   return rows.filter((row) => hasNonZeroNetQty(row.netQty));
 }
 
-function buildSheetRows(sheet: MonthlyJobSheet, include: MonthlyJobSummaryInclude, dateRangeLabel: string) {
+function buildSheetRows(sheet: MonthlyJobSheet, include: MonthlyJobSummaryInclude, dateRangeLabel: string, showCost: boolean) {
   const rows: Array<Array<string | number>> = [];
 
   rows.push(['Job Summary']);
@@ -739,7 +739,7 @@ function buildSheetRows(sheet: MonthlyJobSheet, include: MonthlyJobSummaryInclud
 
   if (include.consumption) {
     rows.push(['Consumption']);
-    rows.push(['Material', 'Unit', 'Net Qty', 'Unit Cost', 'Net Cost']);
+    rows.push(['Material', 'Unit', 'Net Qty', ...(showCost ? ['Unit Cost', 'Net Cost'] : [])]);
     const consumptionRows = excelConsumptionRows(sheet.consumption);
     if (consumptionRows.length === 0) {
       rows.push(['No consumption in this period']);
@@ -749,8 +749,7 @@ function buildSheetRows(sheet: MonthlyJobSheet, include: MonthlyJobSummaryInclud
           row.materialLabel,
           row.unit,
           qty(row.netQty),
-          row.unitCost == null ? '' : money(row.unitCost),
-          money(row.netCost),
+          ...(showCost ? [row.unitCost == null ? '' : money(row.unitCost), money(row.netCost)] : []),
         ]);
       }
     }
@@ -776,7 +775,7 @@ function buildSheetRows(sheet: MonthlyJobSheet, include: MonthlyJobSummaryInclud
     rows.push([]);
   }
 
-  if (include.costing && sheet.costing) {
+  if (showCost && include.costing && sheet.costing) {
     rows.push(['Costing Summary']);
     rows.push(['Metric', 'Value']);
     rows.push(['Job Work Value', money(sheet.costing.jobWorkValue)]);
@@ -871,12 +870,13 @@ const SUMMARY_SHEET_NAME = 'Summary';
 function buildSummaryIndexSheet(
   report: MonthlyJobSummaryReport,
   sheetNameByJobId: Map<string, string>,
+  showCost: boolean,
 ) {
-  const { include } = report;
+  const include = { ...report.include, costing: showCost && report.include.costing };
   const headerRow: Array<string> = ['Job #', 'Customer', 'Site', 'Parent Job', 'Activity in period'];
   if (include.consumption) headerRow.push('Materials');
   if (include.costing) headerRow.push('Period net cost');
-  headerRow.push('Total cost till now');
+  if (showCost) headerRow.push('Total cost till now');
   if (include.production) headerRow.push('Production lines');
   if (include.workHours) {
     headerRow.push('Period work hours');
@@ -902,7 +902,7 @@ function buildSummaryIndexSheet(
     ];
     if (include.consumption) row.push(excelConsumptionRows(sheet.consumption).length);
     if (include.costing) row.push(money(sheet.costing?.periodNetMaterialCost ?? 0));
-    row.push(money(sheet.totalNetMaterialCostTillNow));
+    if (showCost) row.push(money(sheet.totalNetMaterialCostTillNow));
     if (include.production) row.push(sheet.production.length);
     if (include.workHours) {
       row.push(sheet.workHoursTotal.workedHours);
@@ -934,7 +934,7 @@ function buildSummaryIndexSheet(
   return worksheet;
 }
 
-export function buildMonthlyJobSummaryWorkbook(report: MonthlyJobSummaryReport) {
+export function buildMonthlyJobSummaryWorkbook(report: MonthlyJobSummaryReport, showCost = true) {
   const workbook = XLSX.utils.book_new();
   const usedNames = new Set<string>([SUMMARY_SHEET_NAME]);
   const sheetNameByJobId = new Map<string, string>();
@@ -943,11 +943,11 @@ export function buildMonthlyJobSummaryWorkbook(report: MonthlyJobSummaryReport) 
     sheetNameByJobId.set(sheet.jobId, sanitizeSheetName(sheet.jobNumber, usedNames));
   }
 
-  const summaryWorksheet = buildSummaryIndexSheet(report, sheetNameByJobId);
+  const summaryWorksheet = buildSummaryIndexSheet(report, sheetNameByJobId, showCost);
   XLSX.utils.book_append_sheet(workbook, summaryWorksheet, SUMMARY_SHEET_NAME);
 
   for (const sheet of report.sheets) {
-    const rows = buildSheetRows(sheet, report.include, report.dateRangeLabel);
+    const rows = buildSheetRows(sheet, report.include, report.dateRangeLabel, showCost);
     const worksheet = XLSX.utils.aoa_to_sheet(rows);
     worksheet['!cols'] = [
       { wch: 28 },

@@ -13,6 +13,7 @@ import {
   serializeRequiredExpertises,
   syncJobRequiredExpertises,
 } from '@/lib/jobs/jobRequiredExpertises';
+import { cleanLpoNumber, followJobLpoNumber } from '@/lib/jobs/jobLpoNumber';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
 import { canViewJobDetailForHrPicker } from '@/lib/permissions/stockModuleAccess';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
@@ -122,7 +123,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   try {
     const before = await prisma.job.findUnique({
       where: { id },
-      select: { lpoValue: true },
+      select: { lpoValue: true, lpoNumber: true },
     });
     const updateData: Record<string, unknown> = {};
 
@@ -139,7 +140,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     if (parsed.data.endDate !== undefined) updateData.endDate = parsed.data.endDate ? new Date(`${parsed.data.endDate}T00:00:00Z`) : null;
     if (parsed.data.quotationNumber !== undefined) updateData.quotationNumber = parsed.data.quotationNumber;
     if (parsed.data.quotationDate !== undefined) updateData.quotationDate = parsed.data.quotationDate ? new Date(`${parsed.data.quotationDate}T00:00:00Z`) : null;
-    if (parsed.data.lpoNumber !== undefined) updateData.lpoNumber = parsed.data.lpoNumber;
+    if (parsed.data.lpoNumber !== undefined) updateData.lpoNumber = cleanLpoNumber(parsed.data.lpoNumber);
     if (parsed.data.lpoDate !== undefined) updateData.lpoDate = parsed.data.lpoDate ? new Date(`${parsed.data.lpoDate}T00:00:00Z`) : null;
     if (parsed.data.lpoValue !== undefined) updateData.lpoValue = decimalToNumber(parsed.data.lpoValue);
     if (parsed.data.projectName !== undefined) updateData.projectName = parsed.data.projectName;
@@ -215,6 +216,9 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
           },
         },
       });
+      if (parsed.data.lpoNumber !== undefined) {
+        await followJobLpoNumber(tx, { companyId, jobId: updated.id, previous: before?.lpoNumber ?? null, next: updated.lpoNumber });
+      }
       if (parsed.data.contactsJson !== undefined) {
         await syncJobContacts(tx, {
           companyId,

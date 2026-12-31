@@ -103,7 +103,7 @@ export async function getMaterialConsumptionReport(
   };
 }
 
-export function buildMaterialConsumptionWorkbook(report: MaterialConsumptionReport) {
+export function buildMaterialConsumptionWorkbook(report: MaterialConsumptionReport, showCost = true) {
   const workbook = XLSX.utils.book_new();
   const sheetRows: Array<Array<string | number>> = [
     ['Material consumption (material-wise)'],
@@ -113,7 +113,7 @@ export function buildMaterialConsumptionWorkbook(report: MaterialConsumptionRepo
       report.materialLabel === 'external' ? 'External name (fallback to material name)' : 'Material name',
     ],
     [],
-    ['Material', 'Unit', 'Net Qty', 'Unit Cost', 'Net Cost'],
+    ['Material', 'Unit', 'Net Qty', ...(showCost ? ['Unit Cost', 'Net Cost'] : [])],
   ];
 
   if (report.rows.length === 0) {
@@ -124,15 +124,14 @@ export function buildMaterialConsumptionWorkbook(report: MaterialConsumptionRepo
         row.materialLabel,
         row.unit,
         qty(row.netQty),
-        row.unitCost == null ? '' : money(row.unitCost),
-        money(row.netCost),
+        ...(showCost ? [row.unitCost == null ? '' : money(row.unitCost), money(row.netCost)] : []),
       ]);
     }
     sheetRows.push([]);
     for (const total of report.totals.qtyByUnit) {
-      sheetRows.push(['Total qty', total.unit, qty(total.quantity), '', '']);
+      sheetRows.push(['Total qty', total.unit, qty(total.quantity), ...(showCost ? ['', ''] : [])]);
     }
-    sheetRows.push(['Total cost', '', '', '', money(report.totals.netCost)]);
+    if (showCost) sheetRows.push(['Total cost', '', '', '', money(report.totals.netCost)]);
   }
 
   const sheet = XLSX.utils.aoa_to_sheet(sheetRows);

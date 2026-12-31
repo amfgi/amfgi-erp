@@ -14,6 +14,7 @@ import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 import { computeFactorToBase } from '@/lib/utils/materialUom';
 import { parseReceiptCancellationMetadata } from '@/lib/utils/receiptCancellation';
 import { parseReceiptLineMetadata } from '@/lib/utils/receiptLineMetadata';
+import { draftLines } from '@/lib/stock/lpoDraftSheet';
 import { linesFromLpoDocument, lpoSheetProblem, lpoTotals, readLpoDocument, type LpoDocument } from '@/lib/stock/lpoDocument';
 import { companyCurrency, documentCurrencyProblem } from '@/lib/money/companyCurrency';
 import { AED_DOCUMENT, documentDecimals, documentRate, isForeign, toBaseFils } from '@/lib/money/documentCurrency';
@@ -48,6 +49,8 @@ export type LpoWriteInput = {
   lines: LpoLineInput[];
   /** The A4 sheet. When sent, the lines, dates and VAT come from it and the sheet is kept as written. */
   document?: unknown;
+  /** Turns a draft into a real LPO. Without it a draft is saved as it is, finished or not. */
+  submit?: boolean;
 };
 
 /**
@@ -85,10 +88,10 @@ async function fromSheet(companyId: string, input: LpoWriteInput): Promise<{ inp
   };
 }
 
-export type LpoStatusFilter = 'unprocessed' | 'processed' | 'all';
+export type LpoStatusFilter = 'draft' | 'unprocessed' | 'processed' | 'all';
 
 export function readLpoStatusFilter(value: string | null | undefined): LpoStatusFilter {
-  return value === 'processed' || value === 'all' ? value : 'unprocessed';
+  return value === 'processed' || value === 'draft' || value === 'all' ? value : 'unprocessed';
 }
 
 type BatchSliceRow = {
@@ -190,7 +193,7 @@ async function loadSlices(companyId: string, lpoId?: string): Promise<BatchSlice
   `;
 }
 
-async function slicesInLpoUom(companyId: string, lpoId?: string) {
+export async function slicesInLpoUom(companyId: string, lpoId?: string) {
   const rows = await loadSlices(companyId, lpoId);
   const materialIds = [...new Set(rows.map((row) => row.materialId))];
   const uoms = materialIds.length
@@ -315,6 +318,58 @@ function foreignSubtotalFils(document: LpoDocument, rate: number, savedVatFils: 
     : toBaseFils(totals.subtotalFils, decimals, rate);
 }
 
+/** A draft has no lines of its own, so they are read from its sheet. A row without a quantity or rate shows zero. */
+function presentDraft(record: DetailRecord, vatHundredths: number) {
+  const document = readLpoDocument(record.document);
+  const rate = document && isForeign(document.currency) ? documentRate(document) : null;
+  const lines = draftLines(document).map((row, index) => {
+    const sheetCost = row.unitPrice ?? 0;
+    const quantity = row.quantity ?? 0;
+    return {
+      id: row.rowId,
+      lineNo: index + 1,
+      materialId: row.materialId,
+      materialName: row.materialName,
+      unit: row.unit,
+      quantity,
+      quantityUomId: row.quantityUomId || null,
+      unitCost: rate ? sheetCost / rate : sheetCost,
+      warehouseId: row.warehouseId,
+      warehouseName: '',
+      orderedQty: quantity,
+      receivedQty: 0,
+      billedQty: 0,
+      openQty: quantity,
+    };
+  });
+  const subtotal = lines.reduce((sum, line) => sum + line.quantity * line.unitCost, 0);
+  const tax = record.includeTax ? vatFils(epsilonToFils(subtotal), vatHundredths) / 100 : 0;
+  return {
+    id: record.id,
+    lpoNumber: '',
+    isDraft: true,
+    supplierId: record.supplierId,
+    supplierName: record.supplier.name,
+    orderDate: record.orderDate.toISOString(),
+    expectedDate: record.expectedDate?.toISOString() ?? null,
+    notes: record.notes,
+    supplier: record.supplier,
+    document,
+    includeTax: record.includeTax,
+    taxAmount: record.includeTax ? tax : null,
+    subtotal,
+    total: subtotal + tax,
+    lineCount: lines.length,
+    filled: false,
+    status: 'draft' as const,
+    partReceived: false,
+    editable: true,
+    hasReceipt: false,
+    company: lpoCompany(record.company),
+    lines,
+  };
+}
+
 function present(
   record: DetailRecord,
   slices: LpoReceivedSlice[],
@@ -322,6 +377,7 @@ function present(
   vatHundredths: number,
   excludeReceiptNumber?: string | null,
 ) {
+  if (record.isDraft) return presentDraft(record, vatHundredths);
   const summary = summarizeLpoLines(
     record.lines.map((line) => ({
       materialId: line.materialId,
@@ -352,7 +408,8 @@ function present(
   const receivedAgainstOrder = (slices ?? []).some((slice) => !slice.cancelled);
   return {
     id: record.id,
-    lpoNumber: record.lpoNumber,
+    lpoNumber: record.lpoNumber ?? '',
+    isDraft: false,
     supplierId: record.supplierId,
     supplierName: record.supplier.name,
     orderDate: record.orderDate.toISOString(),
@@ -414,6 +471,7 @@ export async function listOpenLocalPurchaseOrders(
   const records = await prisma.localPurchaseOrder.findMany({
     where: {
       companyId,
+      ...(status === 'all' ? {} : { isDraft: status === 'draft' }),
       ...(query
         ? {
             OR: [
@@ -441,7 +499,7 @@ export type LpoReceiveState = 'processed' | 'part_received' | 'unprocessed';
  */
 export async function lpoReceiveStatesForSupplier(companyId: string, supplierId: string) {
   const records = await prisma.localPurchaseOrder.findMany({
-    where: { companyId, supplierId },
+    where: { companyId, supplierId, isDraft: false },
     select: { id: true, lines: { select: { materialId: true, quantity: true } } },
   });
   const states = new Map<string, LpoReceiveState>();
@@ -516,10 +574,76 @@ export async function createLocalPurchaseOrder(companyId: string, rawInput: LpoW
   return loadDetail(companyId, created.id);
 }
 
+const DRAFT_GONE = 'This draft was already submitted or deleted. Open the LPO list again.';
+
+async function requireSupplier(companyId: string, supplierId: string) {
+  const supplier = await prisma.supplier.findFirst({ where: { id: supplierId, companyId }, select: { id: true } });
+  if (!supplier) throw new LpoError('Supplier is required');
+  return supplier;
+}
+
+/** Keeps the sheet of a draft as it is. What is missing on it is checked when it is submitted. */
+async function saveDraft(companyId: string, id: string, input: LpoWriteInput) {
+  const document = readLpoDocument(input.document);
+  if (!document) throw new LpoError('The LPO sheet could not be read');
+  const supplier = await requireSupplier(companyId, input.supplierId);
+  const saved = await prisma.localPurchaseOrder.updateMany({
+    where: { id, companyId, isDraft: true },
+    data: {
+      supplierId: supplier.id,
+      ...(document.date ? { orderDate: parseDay(document.date, 'Order date') } : {}),
+      expectedDate: document.expectedDate ? parseDay(document.expectedDate, 'Expected date') : null,
+      includeTax: document.includeVat,
+      document: document as unknown as Prisma.InputJsonValue,
+    },
+  });
+  if (saved.count === 0) throw new LpoError(DRAFT_GONE, 409);
+}
+
+/** The draft passes every check of a new LPO, gets its number and lines, and can be received from then on. */
+async function submitDraft(companyId: string, id: string, rawInput: LpoWriteInput) {
+  const { input, document, taxAmount: sheetTax } = await fromSheet(companyId, rawInput);
+  if (!document) throw new LpoError('The LPO sheet could not be read');
+  const lines = validateLines(input.lines);
+  const supplier = await requireSupplier(companyId, input.supplierId);
+  // A draft does not hold its materials, so one could have been deleted since.
+  const known = new Set((await prisma.material.findMany({
+    where: { companyId, id: { in: lines.map((line) => line.materialId) } },
+    select: { id: true },
+  })).map((material) => material.id));
+  const lost = document.rows.find((row) => row.materialId && !known.has(row.materialId));
+  if (lost) throw new LpoError(`${lost.materialName || 'A material'} no longer exists. Remove it from the sheet.`);
+  const lpoNumber = cleanText(input.lpoNumber) ?? (await assignNextLpoNumber(companyId));
+  await assertNumberFree(companyId, lpoNumber, id);
+  // Read before the transaction: the live server has one database connection, and the transaction holds it.
+  const taxAmount = sheetTax !== undefined ? sheetTax : await storedTaxAmount(companyId, Boolean(input.includeTax), lines);
+  await prisma.$transaction(async (tx) => {
+    const submitted = await tx.localPurchaseOrder.updateMany({
+      where: { id, companyId, isDraft: true },
+      data: {
+        isDraft: false,
+        lpoNumber,
+        supplierId: supplier.id,
+        orderDate: parseDay(input.orderDate, 'Order date'),
+        expectedDate: cleanText(input.expectedDate) ? parseDay(input.expectedDate as string, 'Expected date') : null,
+        includeTax: Boolean(input.includeTax),
+        taxAmount,
+        document: document as unknown as Prisma.InputJsonValue,
+      },
+    });
+    if (submitted.count === 0) throw new LpoError(DRAFT_GONE, 409);
+    await writeLines(tx, companyId, id, lines);
+  });
+}
+
 export async function updateLocalPurchaseOrder(companyId: string, id: string, rawInput: LpoWriteInput) {
   const current = await loadDetail(companyId, id);
   if (!current.editable) {
     throw new LpoError('This LPO has already been received and can no longer be edited', 409);
+  }
+  if (current.isDraft) {
+    await (rawInput.submit ? submitDraft(companyId, id, rawInput) : saveDraft(companyId, id, rawInput));
+    return loadDetail(companyId, id);
   }
   const { input, document, taxAmount: sheetTax } = await fromSheet(companyId, rawInput);
   const lines = validateLines(input.lines);

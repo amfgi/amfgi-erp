@@ -13,6 +13,7 @@ import {
   type DateRangePreset,
 } from '@/lib/reports/dateRangePresets';
 import { compareStockMovement, MATERIAL_TRANSACTION_REPORT_TYPE_OPTIONS } from '@/lib/materials/materialTransactionReport';
+import { useCanViewMaterialCost } from '@/lib/permissions/useCanViewMaterialCost';
 import { cn } from '@/lib/utils';
 import { useLazyGetMaterialTransactionReportQuery } from '@/store/hooks';
 
@@ -51,6 +52,7 @@ export default function MaterialQuickReportModal({
   onClose: () => void;
   currencyCode?: string;
 }) {
+  const showCost = useCanViewMaterialCost();
   const [trigger, { data, isFetching, isLoading, error }] = useLazyGetMaterialTransactionReportQuery();
 
   const initialRange = defaultThisMonthRange();
@@ -255,9 +257,11 @@ export default function MaterialQuickReportModal({
                         <th className="px-3 py-2.5 text-right text-xs font-medium uppercase tracking-wide text-muted-foreground">
                           Qty
                         </th>
-                        <th className="px-3 py-2.5 text-right text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                          Value
-                        </th>
+                        {showCost ? (
+                          <th className="px-3 py-2.5 text-right text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                            Value
+                          </th>
+                        ) : null}
                         <RowActionsHead />
                       </tr>
                     </thead>
@@ -285,9 +289,11 @@ export default function MaterialQuickReportModal({
                           <td className="px-3 py-2.5 text-right tabular-nums text-foreground">
                             {formatQty(row.quantity)} {row.unit}
                           </td>
-                          <td className="px-3 py-2.5 text-right tabular-nums text-foreground">
-                            {formatMoney(row.value, currencyCode)}
-                          </td>
+                          {showCost ? (
+                            <td className="px-3 py-2.5 text-right tabular-nums text-foreground">
+                              {formatMoney(row.value, currencyCode)}
+                            </td>
+                          ) : null}
                           <RowActionsCell
                             actions={[
                               href && { label: 'View', icon: Eye, onClick: () => openEntryLink(href) },

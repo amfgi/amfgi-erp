@@ -49,6 +49,14 @@ interface DataTableProps<T extends { id: string }> {
   onRowClick?: (row: T, e: React.MouseEvent) => void;
   /** Buttons at the right end of each row. */
   rowActions?: (row: T) => RowActionList;
+  /** Puts the row buttons in a three-dot menu even when there are only one or two. */
+  rowActionsMenu?: boolean;
+  /** Tick boxes in front of the rows. The page keeps what is ticked, so it can stay ticked on another page of the list. */
+  selection?: {
+    isSelected: (row: T) => boolean;
+    onChange: (rows: T[], selected: boolean) => void;
+    rowLabel: (row: T) => string;
+  };
   selectedRowId?: string | null;
   /** When set, rows are server-paginated; built-in search and client pagination are disabled. */
   serverPagination?: {
@@ -143,6 +151,8 @@ export default function DataTable<T extends { id: string }>({
   onRowDoubleClick,
   onRowClick,
   rowActions,
+  rowActionsMenu,
+  selection,
   selectedRowId,
   serverPagination,
   serverSort,
@@ -373,7 +383,8 @@ export default function DataTable<T extends { id: string }>({
     return sorted.slice(start, start + pageSize);
   }, [page, pageSize, serverPagination, sorted]);
 
-  const columnCount = visibleColumns.length + (rowActions ? 1 : 0);
+  const columnCount = visibleColumns.length + (rowActions ? 1 : 0) + (selection ? 1 : 0);
+  const allSelected = Boolean(selection && paged.length > 0 && paged.every(selection.isSelected));
 
   const serverTotalPages = serverPagination
     ? Math.max(1, Math.ceil(serverPagination.total / serverPagination.pageSize))
@@ -589,6 +600,18 @@ export default function DataTable<T extends { id: string }>({
         <table className="w-full text-sm text-slate-700 dark:text-slate-300">
           <thead>
             <tr className="border-b border-slate-200 bg-slate-50/90 dark:border-slate-700 dark:bg-slate-800/80">
+              {selection ? (
+                <th data-list-aside="" className="w-10 py-3 pl-4 pr-0 text-left">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all on this page"
+                    checked={allSelected}
+                    disabled={paged.length === 0}
+                    onChange={(event) => selection.onChange(paged, event.target.checked)}
+                    className="size-4 cursor-pointer align-middle accent-emerald-600"
+                  />
+                </th>
+              ) : null}
               {visibleColumns.map((col, index) => (
                 <th
                   key={col.key}
@@ -646,6 +669,17 @@ export default function DataTable<T extends { id: string }>({
                     {...(onRowDoubleClick && openOnDoubleClick((e) => onRowDoubleClick(row, e)))}
                     data-context-menu={onRowContextMenu ? 'true' : undefined}
                   >
+                    {selection ? (
+                      <td className="w-10 py-3 pl-4 pr-0" onClick={(event) => event.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${selection.rowLabel(row)}`}
+                          checked={selection.isSelected(row)}
+                          onChange={(event) => selection.onChange([row], event.target.checked)}
+                          className="size-4 cursor-pointer align-middle accent-emerald-600"
+                        />
+                      </td>
+                    ) : null}
                     {visibleColumns.map((col, index) => (
                       <td
                         key={col.key}
@@ -666,7 +700,7 @@ export default function DataTable<T extends { id: string }>({
                           : null}
                       </td>
                     ))}
-                    {rowActions ? <RowActionsCell actions={rowActions(row)} /> : null}
+                    {rowActions ? <RowActionsCell actions={rowActions(row)} alwaysMenu={rowActionsMenu} /> : null}
                   </tr>
                 );
               })

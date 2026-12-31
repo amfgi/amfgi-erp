@@ -1,115 +1,100 @@
 'use client';
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import { Eye } from 'lucide-react';
-import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
+import { BadgeCheck, BookOpen, Calculator, ChevronDown, Copy, ExternalLink, Pencil, SquarePen, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
 
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/shadcn/alert';
-import { Badge } from '@/components/ui/shadcn/badge';
+import JobDeleteModal from '@/components/jobs/JobDeleteModal';
+import JobPromoteModal from '@/components/jobs/JobPromoteModal';
+import JobQuickEditModal from '@/components/jobs/JobQuickEditModal';
+import JobVariationImportModal from '@/components/jobs/JobVariationImportModal';
+import ParentJobImportModal from '@/components/jobs/ParentJobImportModal';
+import JobListRow, { jobListColumns } from '@/components/jobs/list/JobListRow';
+import { materialCard } from '@/components/materials/materialStyles';
+import type { ContextMenuOption } from '@/components/ui/ContextMenu';
+import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
+import type { RowAction } from '@/components/ui/RowActions';
 import { Button } from '@/components/ui/shadcn/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/shadcn/dropdown-menu';
 import { Input } from '@/components/ui/shadcn/input';
 import { Select } from '@/components/ui/shadcn/select';
 import { Skeleton } from '@/components/ui/shadcn/skeleton';
-import { useGlobalContextMenu } from '@/providers/ContextMenuProvider';
-import type { ContextMenuOption } from '@/components/ui/ContextMenu';
-import JobVariationImportModal from '@/components/jobs/JobVariationImportModal';
-import JobQuickEditModal from '@/components/jobs/JobQuickEditModal';
-import JobPromoteModal from '@/components/jobs/JobPromoteModal';
-import JobDeleteModal from '@/components/jobs/JobDeleteModal';
-import ParentJobImportModal from '@/components/jobs/ParentJobImportModal';
 import { useSingleFlight } from '@/hooks/useSingleFlight';
 import { exportJobVariationsToXlsx } from '@/lib/import-export/exportJobVariations';
 import { exportParentJobsToXlsx } from '@/lib/import-export/exportParentJobs';
-import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
-import { openOnDoubleClick, RowActions } from '@/components/ui/RowActions';
-import { invalidateJobCaches } from '@/lib/jobs/jobCacheInvalidation';
-import { useJobLiveUpdate } from '@/lib/jobs/jobLiveUpdate';
 import {
   DEFAULT_CUSTOMER_JOBS_LIST_PREFS,
   readCustomerJobsListPrefs,
   writeCustomerJobsListPrefs,
-  type JobScopeFilter,
   type JobStatusFilter,
 } from '@/lib/jobs/customerJobsListPrefs';
+import { invalidateJobCaches } from '@/lib/jobs/jobCacheInvalidation';
+import { JOB_LIST_SORTS, parseJobListSort } from '@/lib/jobs/jobListSort';
+import { useJobLiveUpdate } from '@/lib/jobs/jobLiveUpdate';
+import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
+import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
+import { cn } from '@/lib/utils';
+import { useGlobalContextMenu } from '@/providers/ContextMenuProvider';
+import type { Job } from '@/store/api/endpoints/jobs';
 import {
   useAppDispatch,
-  useGetCustomersQuery,
   useGetJobsPageQuery,
   useLazyGetJobsForExportQuery,
   JOB_PAGE_SIZE_OPTIONS,
 } from '@/store/hooks';
-import { cn } from '@/lib/utils';
 
-interface Job {
-  id: string;
-  companyId: string;
-  externalJobId?: string;
-  source?: 'LOCAL' | 'EXTERNAL_API';
-  jobNumber: string;
-  customerId: string;
-  customerName?: string | null;
-  description?: string;
-  site?: string;
-  status: 'ACTIVE' | 'COMPLETED' | 'ON_HOLD' | 'CANCELLED';
-  startDate?: string | Date;
-  endDate?: string | Date;
-  parentJobId?: string | null;
-  parentJobNumber?: string | null;
-  isProvisional?: boolean;
-  createdBy: string;
-  createdAt?: string | Date;
-  updatedAt?: string | Date;
-}
+const STATUS_TABS: Array<{ id: JobStatusFilter; label: string }> = [
+  { id: 'ALL', label: 'All' },
+  { id: 'ACTIVE', label: 'Active' },
+  { id: 'COMPLETED', label: 'Completed' },
+  { id: 'ON_HOLD', label: 'On hold' },
+  { id: 'CANCELLED', label: 'Cancelled' },
+];
 
-interface Customer {
-  id: string;
-  name: string;
-}
+/** An action of the three-dot menu and the right-click menu. A new group starts after a line. */
+type JobMenuItem = RowAction & { group: number; onlyInRowMenu?: boolean };
+
+/** A second click within this time is a double click, so the variations stay open for it. */
+const DOUBLE_CLICK_MS = 250;
 
 function compactNumber(value: number) {
   return new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(value);
 }
 
-function formatDate(value?: string | Date) {
-  if (!value) return '—';
-  return formatCalendarDate(value) || '—';
-}
-
-function statusBadgeVariant(status: Job['status']): 'default' | 'secondary' | 'outline' | 'destructive' {
-  switch (status) {
-    case 'ACTIVE':
-      return 'default';
-    case 'COMPLETED':
-      return 'secondary';
-    case 'ON_HOLD':
-      return 'outline';
-    case 'CANCELLED':
-      return 'destructive';
-    default:
-      return 'outline';
-  }
+function plural(count: number, one: string) {
+  return `${compactNumber(count)} ${one}${count === 1 ? '' : 's'}`;
 }
 
 export default function CustomerJobsPage() {
   const router = useRouter();
   const dispatch = useAppDispatch();
+  const currencyCode = useCompanyCurrency();
   const { data: session, status } = useSession();
   const companyId = session?.user?.activeCompanyId;
   const [statusFilter, setStatusFilter] = useState<JobStatusFilter>(DEFAULT_CUSTOMER_JOBS_LIST_PREFS.statusFilter);
-  const [scopeFilter, setScopeFilter] = useState<JobScopeFilter>(DEFAULT_CUSTOMER_JOBS_LIST_PREFS.scopeFilter);
   const [searchQuery, setSearchQuery] = useState(DEFAULT_CUSTOMER_JOBS_LIST_PREFS.searchQuery);
+  const [sort, setSort] = useState(DEFAULT_CUSTOMER_JOBS_LIST_PREFS.sort);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_CUSTOMER_JOBS_LIST_PREFS.pageSize);
   const [listPrefsHydrated, setListPrefsHydrated] = useState(false);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  /** Parent jobs the user opened or closed. The others follow the filter. */
+  const [openByJobId, setOpenByJobId] = useState<Record<string, boolean>>({});
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const deferredSearch = useDeferredValue(searchQuery);
 
   const {
     data: jobsPage,
+    currentData: currentJobsPage,
     isFetching: jobsLoading,
     isLoading: jobsInitialLoading,
     isUninitialized: jobsUninitialized,
@@ -121,9 +106,11 @@ export default function CustomerJobsPage() {
       offset: (page - 1) * pageSize,
       search: deferredSearch,
       status: statusFilter,
-      scope: scopeFilter,
+      scope: 'PARENT_WITH_VARIATIONS',
+      sort,
     },
-    { refetchOnMountOrArgChange: 30 },
+    // The amount due changes on the invoice pages, so it is read again on every visit.
+    { refetchOnMountOrArgChange: true },
   );
 
   useJobLiveUpdate(
@@ -142,12 +129,12 @@ export default function CustomerJobsPage() {
   });
   const jobs = jobsPage?.items ?? [];
   const totalJobs = jobsPage?.total ?? 0;
-  const activeJobsTotal = jobsPage?.activeTotal ?? 0;
+  const statusCounts = jobsPage?.statusCounts;
+  const loadFailed = jobsError && !currentJobsPage;
+  const showMoney = jobs.some((job) => job.money);
+  const showDue = jobs.some((job) => job.money?.dueFils != null);
 
   const [fetchJobsForExport] = useLazyGetJobsForExportQuery();
-  const { data: customers = [] } = useGetCustomersQuery(undefined, {
-    refetchOnMountOrArgChange: 30,
-  });
   const { openMenu: openContextMenu } = useGlobalContextMenu();
 
   const isSA = session?.user?.isSuperAdmin ?? false;
@@ -178,13 +165,13 @@ export default function CustomerJobsPage() {
     if (stored) {
       if (stored.searchQuery !== undefined) setSearchQuery(stored.searchQuery);
       if (stored.statusFilter !== undefined) setStatusFilter(stored.statusFilter);
-      if (stored.scopeFilter !== undefined) setScopeFilter(stored.scopeFilter);
       if (stored.pageSize !== undefined) setPageSize(stored.pageSize);
+      if (stored.sort !== undefined) setSort(stored.sort);
     } else {
       setSearchQuery(DEFAULT_CUSTOMER_JOBS_LIST_PREFS.searchQuery);
       setStatusFilter(DEFAULT_CUSTOMER_JOBS_LIST_PREFS.statusFilter);
-      setScopeFilter(DEFAULT_CUSTOMER_JOBS_LIST_PREFS.scopeFilter);
       setPageSize(DEFAULT_CUSTOMER_JOBS_LIST_PREFS.pageSize);
+      setSort(DEFAULT_CUSTOMER_JOBS_LIST_PREFS.sort);
     }
     setPage(1);
     setListPrefsHydrated(true);
@@ -195,10 +182,10 @@ export default function CustomerJobsPage() {
     writeCustomerJobsListPrefs(companyId, {
       searchQuery,
       statusFilter,
-      scopeFilter,
       pageSize,
+      sort,
     });
-  }, [companyId, listPrefsHydrated, searchQuery, statusFilter, scopeFilter, pageSize]);
+  }, [companyId, listPrefsHydrated, searchQuery, statusFilter, pageSize, sort]);
 
   useEffect(() => {
     if (!session?.user?.activeCompanyId) return;
@@ -223,200 +210,161 @@ export default function CustomerJobsPage() {
   useEffect(() => {
     setPage(1);
     setSelectedJobId(null);
-  }, [deferredSearch, statusFilter, scopeFilter, pageSize]);
+  }, [deferredSearch, statusFilter, pageSize, sort]);
 
   useEffect(() => {
-    if (selectedJobId && !jobs.some((job) => job.id === selectedJobId)) {
+    setOpenByJobId({});
+  }, [deferredSearch, statusFilter]);
+
+  useEffect(() => () => clearTimeout(closeTimer.current), []);
+
+  useEffect(() => {
+    if (selectedJobId && !jobs.some((job) => job.id === selectedJobId || job.variations?.some((item) => item.id === selectedJobId))) {
       setSelectedJobId(null);
     }
   }, [jobs, selectedJobId]);
 
-  const customerNameById = useMemo(
-    () => new Map(customers.map((customer: Customer) => [customer.id, customer.name])),
-    [customers],
-  );
+  const hasVariations = (job: Job) => Boolean(job.variations?.length);
+  /** Open from the start when only a variation matches the search or status. */
+  const isOpen = (job: Job) => hasVariations(job) && (openByJobId[job.id] ?? job.matchesFilter === false);
+  const setOpen = (job: Job, open: boolean) => setOpenByJobId((current) => ({ ...current, [job.id]: open }));
 
-  const variationJobs = useMemo(() => jobs.filter((job) => Boolean(job.parentJobId)), [jobs]);
-  const displayJobs = jobs;
+  /** Opens at once, but closes a moment later: a double click opens the job instead. */
+  const toggleFromRow = (job: Job) => {
+    clearTimeout(closeTimer.current);
+    if (isOpen(job)) closeTimer.current = setTimeout(() => setOpen(job, false), DOUBLE_CLICK_MS);
+    else setOpen(job, true);
+  };
 
-  const totalVariationsOnPage = useMemo(() => variationJobs.length, [variationJobs]);
-  const apiJobsOnPage = useMemo(
-    () => jobs.filter((job) => !job.parentJobId && job.source === 'EXTERNAL_API').length,
-    [jobs],
-  );
+  const totalVariationsOnPage = jobs.reduce((sum, job) => sum + (job.variations?.length ?? 0), 0);
+  const apiJobsOnPage = jobs.filter((job) => job.source === 'EXTERNAL_API').length;
 
   const totalPages = Math.max(1, Math.ceil(totalJobs / pageSize));
+
+  // The last page can become empty, for example after its only job is deleted.
+  if (currentJobsPage && page > totalPages) setPage(totalPages);
+
   const pageStart = totalJobs === 0 ? 0 : (page - 1) * pageSize;
 
   const handleCreateJob = () => {
     router.push('/customers/jobs/form?mode=create');
   };
 
-  const handleEditJob = (job: Job) => {
-    router.push(`/customers/jobs/form?mode=edit&id=${job.id}`);
-  };
-
-  const handleCreateVariation = (job: Job) => {
-    router.push(`/customers/jobs/form?mode=variation&parentJobId=${job.id}&customerId=${job.customerId}`);
+  const jobMenu = (job: Job): JobMenuItem[] => {
+    const href = `/customers/jobs/${job.id}`;
+    const items: Array<JobMenuItem | false> = [
+      { group: 1, label: 'Open Job Ledger', icon: BookOpen, href },
+      // The right-click menu adds this one by itself.
+      { group: 1, label: 'Open in new tab', icon: ExternalLink, onlyInRowMenu: true, onClick: () => window.open(href, '_blank', 'noopener,noreferrer') },
+      Boolean(job.parentJobId) && { group: 1, label: 'Budget', icon: Calculator, href: `/stock/job-budget/${job.id}` },
+      canEdit && Boolean(job.isProvisional) && !job.parentJobId && {
+        group: 2,
+        label: 'Confirm provisional job',
+        icon: BadgeCheck,
+        onClick: () => setPromoteJob(job),
+      },
+      canEdit && { group: 2, label: 'Quick edit', icon: SquarePen, onClick: () => setQuickEditJob(job) },
+      canEdit && { group: 2, label: 'Edit Job', icon: Pencil, href: `/customers/jobs/form?mode=edit&id=${job.id}` },
+      canCreate && !job.parentJobId && {
+        group: 3,
+        label: 'Create Variation',
+        icon: Copy,
+        href: `/customers/jobs/form?mode=variation&parentJobId=${job.id}&customerId=${job.customerId}`,
+      },
+      canDelete && {
+        group: 4,
+        label: job.parentJobId ? 'Delete Variation' : 'Delete Job',
+        icon: Trash2,
+        tone: 'danger',
+        onClick: () => setDeleteJobTarget(job),
+      },
+    ];
+    return items.filter((item): item is JobMenuItem => Boolean(item));
   };
 
   const handleJobContextMenu = (job: Job, e: React.MouseEvent) => {
     e.preventDefault();
-    const options: ContextMenuOption[] = [
-      {
-        label: 'Open Job Ledger',
-        action: () => router.push(`/customers/jobs/${job.id}`),
-      },
-      ...(job.parentJobId
-        ? [
-            {
-              label: 'Budget',
-              action: () => router.push(`/stock/job-budget/${job.id}`),
-            } satisfies ContextMenuOption,
-          ]
-        : []),
-    ];
-
-    if (canEdit) {
-      options.push({ divider: true });
-      if (job.isProvisional && !job.parentJobId) {
-        options.push({
-          label: 'Confirm provisional job',
-          action: () => setPromoteJob(job),
-        });
-      }
-      options.push({
-        label: 'Quick edit',
-        action: () => setQuickEditJob(job),
-      });
-      options.push({
-        label: 'Edit Job',
-        action: () => handleEditJob(job),
-      });
+    const options: ContextMenuOption[] = [];
+    let group = 1;
+    for (const item of jobMenu(job)) {
+      if (item.onlyInRowMenu) continue;
+      if (item.group !== group) options.push({ divider: true });
+      group = item.group;
+      const { href } = item;
+      options.push({ label: item.label, danger: item.tone === 'danger', action: href ? () => router.push(href) : item.onClick });
     }
-
-    if (!job.parentJobId) {
-      options.push({ divider: true });
-      options.push({
-        label: 'Create Variation',
-        action: () => handleCreateVariation(job),
-      });
-    }
-
-    if (canDelete) {
-      options.push({ divider: true });
-      options.push({
-        label: job.parentJobId ? 'Delete Variation' : 'Delete Job',
-        danger: true,
-        action: () => setDeleteJobTarget(job),
-      });
-    }
-
-      openContextMenu(e.clientX, e.clientY, options, `/customers/jobs/${job.id}`);
+    openContextMenu(e.clientX, e.clientY, options, `/customers/jobs/${job.id}`);
   };
 
-  const statTiles = [
-    {
-      label: 'Matching filters',
-      value: jobsAwaiting ? '…' : compactNumber(totalJobs),
-      note: 'Total in directory (server count)',
-    },
-    {
-      label: 'Active',
-      value: jobsAwaiting ? '…' : compactNumber(activeJobsTotal),
-      note: 'Matching search & scope (server count)',
-    },
-    {
-      label: 'API parents on page',
-      value: jobsAwaiting ? '…' : compactNumber(apiJobsOnPage),
-      note: 'Synced from external API',
-    },
-    {
-      label: 'Variations on page',
-      value: jobsAwaiting ? '…' : compactNumber(totalVariationsOnPage),
-      note: 'Current page only',
-    },
-  ];
+  const exportParents = () =>
+    void parentExport.run(async () => {
+      const allJobs = await fetchJobsForExport().unwrap();
+      const count = exportParentJobsToXlsx(allJobs);
+      if (count === 0) {
+        toast.error('No parent jobs to export');
+        return;
+      }
+      toast.success(`Exported ${count} parent job(s)`);
+    });
+
+  const exportVariations = () =>
+    void variationExport.run(async () => {
+      const allJobs = await fetchJobsForExport().unwrap();
+      const count = exportJobVariationsToXlsx(allJobs);
+      if (count === 0) {
+        toast.error('No job variations to export');
+        return;
+      }
+      toast.success(`Exported ${count} variation(s)`);
+    });
+
+  const clearFilters = () => {
+    setSearchQuery('');
+    setStatusFilter('ALL');
+  };
+
+  const renderRow = (job: Job, parent?: Job) => {
+    const canExpand = hasVariations(job);
+    const open = isOpen(job);
+    return (
+      <JobListRow
+        key={job.id}
+        job={job}
+        parent={parent}
+        open={open}
+        selected={selectedJobId === job.id}
+        showMoney={showMoney}
+        currencyCode={currencyCode}
+        menu={jobMenu(job)}
+        onRowClick={(clicks) => {
+          setSelectedJobId(job.id);
+          if (!canExpand) return;
+          // The second click of a double click only stops the row from closing.
+          if (clicks > 1) clearTimeout(closeTimer.current);
+          else toggleFromRow(job);
+        }}
+        onToggle={() => {
+          clearTimeout(closeTimer.current);
+          setOpen(job, !open);
+        }}
+        onKeyToggle={() => {
+          setSelectedJobId(job.id);
+          if (canExpand) setOpen(job, !open);
+        }}
+        onContextMenu={(event) => handleJobContextMenu(job, event)}
+      />
+    );
+  };
+
+  const sourceNotice =
+    jobSourceMode === 'EXTERNAL_ONLY'
+      ? { title: 'External API parents.', text: 'Parent jobs come from the external API, so Add job is off. You can still add local variations to them.' }
+      : jobSourceMode === 'INTERNAL_ONLY'
+        ? { title: 'Internal-only jobs.', text: 'Job sync from the Project Management API is off. Use local parent jobs and variations only.' }
+        : null;
 
   return (
-    <div className="flex w-full min-w-0 flex-col gap-5">
-      <header className="flex w-full min-w-0 flex-col gap-4 border-b border-border pb-4 lg:flex-row lg:items-end lg:justify-between">
-        <div className="flex min-w-0 flex-col gap-1">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Customer jobs</p>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">Jobs</h1>
-          <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
-            Parent jobs, variations, and ledger entry points in one list. Right-click a row for actions.
-          </p>
-        </div>
-        <div className="flex shrink-0 flex-wrap gap-2">
-          <Button type="button" variant="outline" size="sm" data-nav-href="/customers" onClick={() => router.push('/customers')}>
-            Customers
-          </Button>
-          {canView ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              loading={parentExport.pending}
-              onClick={() =>
-                void parentExport.run(async () => {
-                  const allJobs = await fetchJobsForExport().unwrap();
-                  const count = exportParentJobsToXlsx(allJobs);
-                  if (count === 0) {
-                    toast.error('No parent jobs to export');
-                    return;
-                  }
-                  toast.success(`Exported ${count} parent job(s)`);
-                })
-              }
-            >
-              Export parents
-            </Button>
-          ) : null}
-          {canImport ? (
-            <Button type="button" variant="outline" size="sm" onClick={() => setImportModalOpen(true)}>
-              Import parents
-            </Button>
-          ) : null}
-          {canView ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              loading={variationExport.pending}
-              onClick={() =>
-                void variationExport.run(async () => {
-                  const allJobs = await fetchJobsForExport().unwrap();
-                  const count = exportJobVariationsToXlsx(allJobs);
-                  if (count === 0) {
-                    toast.error('No job variations to export');
-                    return;
-                  }
-                  toast.success(`Exported ${count} variation(s)`);
-                })
-              }
-            >
-              Export variations
-            </Button>
-          ) : null}
-          {canImport ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setVariationImportModalOpen(true)}
-            >
-              Import variations
-            </Button>
-          ) : null}
-          {canCreate && jobSourceMode !== 'EXTERNAL_ONLY' ? (
-            <Button type="button" size="sm" data-nav-href="/customers/jobs/form?mode=create" onClick={handleCreateJob}>
-              Add job
-            </Button>
-          ) : null}
-        </div>
-      </header>
-
+    <div className="flex w-full min-w-0 flex-col gap-4 pb-8">
       <ParentJobImportModal isOpen={importModalOpen} onClose={() => setImportModalOpen(false)} />
       <JobVariationImportModal
         isOpen={variationImportModalOpen}
@@ -435,227 +383,173 @@ export default function CustomerJobsPage() {
         canEdit={canEdit}
       />
 
-      <div className="grid w-full min-w-0 grid-cols-2 gap-3 lg:grid-cols-4">
-        {statTiles.map((item) => (
-          <div
-            key={item.label}
-            className="rounded-lg border border-border bg-card px-4 py-3 shadow-sm"
-          >
-            <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{item.label}</p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">{item.value}</p>
-            <p className="mt-1 text-xs leading-snug text-muted-foreground">{item.note}</p>
+      <header className={materialCard}>
+        <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-3 px-5 py-4 sm:px-6">
+          <div className="min-w-0">
+            <h1 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">Jobs</h1>
+            <p className="mt-0.5 text-sm text-muted-foreground">
+              {loadFailed ? 'Not loaded' : jobsAwaiting ? 'Loading jobs…' : plural(totalJobs, 'parent job')}
+              {loadFailed ? null : <span className="hidden md:inline"> · click to see variations, double-click to open</span>}
+            </p>
           </div>
-        ))}
-      </div>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-10" data-nav-href="/customers" onClick={() => router.push('/customers')}>
+              Customers
+            </Button>
+            {canView || canImport ? (
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-10" loading={parentExport.pending || variationExport.pending}>
+                    Import / Export
+                    <ChevronDown className="size-3.5" aria-hidden />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-56 pointer-coarse:[&_[role=menuitem]]:py-2.5">
+                  <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">Parent jobs</DropdownMenuLabel>
+                  {canView ? <DropdownMenuItem onSelect={exportParents}>Export parents to Excel</DropdownMenuItem> : null}
+                  {canImport ? <DropdownMenuItem onSelect={() => setImportModalOpen(true)}>Import parents</DropdownMenuItem> : null}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">Variations</DropdownMenuLabel>
+                  {canView ? <DropdownMenuItem onSelect={exportVariations}>Export variations to Excel</DropdownMenuItem> : null}
+                  {canImport ? <DropdownMenuItem onSelect={() => setVariationImportModalOpen(true)}>Import variations</DropdownMenuItem> : null}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
+            {canCreate && jobSourceMode !== 'EXTERNAL_ONLY' ? (
+              <Button type="button" size="sm" className="pointer-coarse:h-10" data-nav-href="/customers/jobs/form?mode=create" onClick={handleCreateJob}>
+                Add job
+              </Button>
+            ) : null}
+          </div>
+        </div>
 
-      {jobSourceMode === 'EXTERNAL_ONLY' ? (
-        <Alert>
-          <AlertTitle>External API parents</AlertTitle>
-          <AlertDescription>
-            Parent job creation is disabled for this company. Parents come from the external API; you can still add
-            local variations from those parents.
-          </AlertDescription>
-        </Alert>
-      ) : null}
-      {jobSourceMode === 'INTERNAL_ONLY' ? (
-        <Alert>
-          <AlertTitle>Internal-only jobs</AlertTitle>
-          <AlertDescription>
-            Inbound job sync from the Project Management API is disabled. Use local parent jobs and variations only.
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
-      <section className="flex w-full min-w-0 flex-col gap-4 rounded-lg border border-border bg-card p-4 shadow-sm sm:p-5">
-        <div className="grid w-full min-w-0 grid-cols-1 gap-4 border-b border-border pb-4 lg:grid-cols-[minmax(0,1fr)_11rem_11rem]">
-          <div className="flex min-w-0 flex-col gap-1.5">
-            <label htmlFor="job-search" className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Search
-            </label>
+        <div className="flex flex-col gap-x-6 border-t border-(--border-soft) px-5 sm:px-6 xl:flex-row xl:items-center xl:justify-between">
+          <div role="group" aria-label="Filter by status" className="flex min-w-0 gap-5 overflow-x-auto [scrollbar-width:none]">
+            {STATUS_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                aria-pressed={statusFilter === tab.id}
+                onClick={() => setStatusFilter(tab.id)}
+                className={cn(
+                  'shrink-0 whitespace-nowrap border-b-2 py-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+                  statusFilter === tab.id
+                    ? 'border-teal-700 text-foreground dark:border-teal-300/80'
+                    : 'border-transparent text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {tab.label}
+                {statusCounts && !loadFailed ? (
+                  <span className="ml-1.5 text-xs font-normal tabular-nums text-muted-foreground">{compactNumber(statusCounts[tab.id])}</span>
+                ) : null}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-col gap-2 pb-3 pt-2 sm:flex-row xl:w-[34rem] xl:py-1.5">
             <Input
-              id="job-search"
+              type="search"
+              aria-label="Search jobs"
+              className="min-w-0 pointer-coarse:h-11 sm:flex-1"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Job number, customer, site, description…"
+              placeholder="Job no, customer, site, project, LPO, quotation…"
             />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="job-scope" className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Scope
-            </label>
             <Select
-              id="job-scope"
-              value={scopeFilter}
-              onChange={(e) => setScopeFilter(e.target.value as JobScopeFilter)}
+              aria-label="Sort jobs"
+              className="w-40 shrink-0 pointer-coarse:h-11"
+              value={sort}
+              onChange={(e) => setSort(parseJobListSort(e.target.value))}
             >
-              <option value="ALL">All jobs & variations</option>
-              <option value="PARENT_ONLY">Parents only</option>
-              <option value="VARIATION_ONLY">Variations only</option>
-            </Select>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="job-status" className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Status
-            </label>
-            <Select
-              id="job-status"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as JobStatusFilter)}
-            >
-              <option value="ALL">All statuses</option>
-              <option value="ACTIVE">Active</option>
-              <option value="COMPLETED">Completed</option>
-              <option value="ON_HOLD">On hold</option>
-              <option value="CANCELLED">Cancelled</option>
-            </Select>
-          </div>
-        </div>
-
-        <div className="overflow-hidden rounded-md border border-border">
-          {jobsAwaiting ? (
-            <div className="flex flex-col divide-y divide-border">
-              {[1, 2, 3, 4].map((i) => (
-                <div key={i} className="flex items-center gap-4 px-4 py-3">
-                  <Skeleton className="h-8 w-24 shrink-0" />
-                  <div className="flex min-w-0 flex-1 flex-col gap-2">
-                    <Skeleton className="h-4 w-48 max-w-full" />
-                    <Skeleton className="h-3 w-full max-w-md" />
-                  </div>
-                  <Skeleton className="h-6 w-16 shrink-0 rounded-full" />
-                </div>
+              {JOB_LIST_SORTS.map((item) => (
+                <option key={item.id} value={item.id}>{item.label}</option>
               ))}
-            </div>
-          ) : displayJobs.length === 0 ? (
-            <div className="px-4 py-12 text-center text-sm text-muted-foreground">No jobs match the current filters.</div>
-          ) : (
-            <>
-              <div
-                className="hidden border-b border-border bg-muted/40 px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground xl:grid xl:grid-cols-[minmax(11rem,0.75fr)_minmax(0,1.25fr)_minmax(12rem,0.95fr)_9.5rem_3rem]"
-                aria-hidden
-              >
-                <span>Job</span>
-                <span>Customer & details</span>
-                <span>Site & schedule</span>
-                <span>Status</span>
-                <span className="sr-only">Actions</span>
-              </div>
-              <div className="divide-y divide-border">
-                {displayJobs.map((job) => {
-                  const isVariation = Boolean(job.parentJobId);
-                  const parentJobNumber = job.parentJobNumber ?? null;
-                  const variationCount = job.variationCount ?? 0;
-                  const customerName =
-                    job.customerName ?? customerNameById.get(job.customerId) ?? 'Unknown customer';
-
-                  const typeLabel = isVariation ? 'Variation' : job.source === 'EXTERNAL_API' ? 'API parent' : 'Parent';
-                  const lineageVariant = isVariation
-                    ? 'outline'
-                    : job.source === 'EXTERNAL_API'
-                      ? 'secondary'
-                      : 'default';
-
-                  return (
-                    <div
-                      key={job.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => setSelectedJobId(job.id)}
-                      {...openOnDoubleClick(() => router.push(`/customers/jobs/${job.id}`))}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') router.push(`/customers/jobs/${job.id}`);
-                        if (e.key === ' ') {
-                          e.preventDefault();
-                          setSelectedJobId(job.id);
-                        }
-                      }}
-                      onContextMenu={(e) => handleJobContextMenu(job, e)}
-                      className={cn(
-                        'relative grid cursor-pointer grid-cols-1 gap-3 px-4 py-3 transition-colors hover:bg-muted/50 xl:grid-cols-[minmax(11rem,0.75fr)_minmax(0,1.25fr)_minmax(12rem,0.95fr)_9.5rem_3rem] xl:items-center xl:gap-0',
-                        isVariation && !selectedJobId && 'bg-muted/15',
-                        selectedJobId === job.id &&
-                          'bg-primary/10 ring-1 ring-inset ring-primary/30 hover:bg-primary/15',
-                      )}
-                    >
-                      <div className="flex min-w-0 items-start gap-3 pr-10 xl:pr-0">
-                        <span
-                          className={cn(
-                            'mt-1 h-8 w-1 shrink-0 rounded-full',
-                            isVariation ? 'bg-primary' : 'bg-muted-foreground/40',
-                          )}
-                          aria-hidden
-                        />
-                        <div className="min-w-0">
-                          <p className="truncate font-medium text-foreground">{job.jobNumber}</p>
-                          <div className="mt-1 flex flex-wrap items-center gap-2">
-                            <Badge variant={lineageVariant} className="text-[10px] uppercase tracking-wide">
-                              {typeLabel}
-                            </Badge>
-                            {job.isProvisional && !job.parentJobId ? (
-                              <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-[10px] uppercase tracking-wide text-amber-800 dark:text-amber-200">
-                                Provisional
-                              </Badge>
-                            ) : null}
-                            {parentJobNumber ? (
-                              <span className="truncate text-xs text-muted-foreground">Parent {parentJobNumber}</span>
-                            ) : null}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="min-w-0 xl:border-l xl:border-border xl:pl-4">
-                        <p className="text-sm font-medium text-foreground">{customerName}</p>
-                        <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
-                          {job.description || 'No description'}
-                        </p>
-                        {parentJobNumber ? (
-                          <p className="mt-1 text-xs text-muted-foreground">Scope: {parentJobNumber}</p>
-                        ) : null}
-                      </div>
-
-                      <div className="min-w-0 xl:border-l xl:border-border xl:pl-4">
-                        <p className="text-sm text-foreground">{job.site || 'Site not set'}</p>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {isVariation
-                            ? 'Budget & dispatch on this variation'
-                            : variationCount > 0
-                              ? `${compactNumber(variationCount)} variation${variationCount === 1 ? '' : 's'}`
-                              : 'No variations'}
-                        </p>
-                        <p className="mt-1 text-xs text-muted-foreground">Start {formatDate(job.startDate)}</p>
-                      </div>
-
-                      <div className="flex items-center xl:border-l xl:border-border xl:pl-4">
-                        <Badge variant={statusBadgeVariant(job.status)} className="whitespace-nowrap text-[10px] uppercase tracking-wide">
-                          {job.status.replace('_', ' ')}
-                        </Badge>
-                      </div>
-
-                      <RowActions
-                        className="absolute right-2 top-2 xl:static"
-                        actions={[{ label: 'View', icon: Eye, href: `/customers/jobs/${job.id}` }]}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            </>
-          )}
+            </Select>
+          </div>
         </div>
+      </header>
 
-        <DirectoryListPagination
-          page={page}
-          pageSize={pageSize}
-          totalPages={totalPages}
-          total={totalJobs}
-          pageStart={pageStart}
-          pageEnd={pageStart + displayJobs.length}
-          pageSizeOptions={JOB_PAGE_SIZE_OPTIONS}
-          onPageChange={setPage}
-          onPageSizeChange={(size) => {
-            setPageSize(size);
-            setPage(1);
-          }}
-        />
+      {sourceNotice ? (
+        <p className="rounded-xl border border-(--border-soft) bg-card px-4 py-2.5 text-sm text-muted-foreground shadow-sm">
+          <span className="font-semibold text-foreground">{sourceNotice.title}</span> {sourceNotice.text}
+        </p>
+      ) : null}
+
+      <section className={cn(materialCard, '@container min-w-0 overflow-hidden')}>
+        {loadFailed ? (
+          <div className="px-5 py-12 text-center">
+            <h2 className="text-sm font-semibold text-foreground">Could not load the jobs</h2>
+            <p className="mb-4 mt-1 text-sm text-muted-foreground">Check the connection and try again.</p>
+            <Button type="button" variant="outline" size="sm" loading={jobsLoading} onClick={() => void refetchJobsPage()}>
+              Try again
+            </Button>
+          </div>
+        ) : jobsAwaiting ? (
+          <div aria-busy="true" aria-label="Loading jobs">
+            {[1, 2, 3, 4, 5, 6].map((i) => (
+              <div key={i} className="flex items-center gap-4 border-t border-(--border-soft) px-5 py-3 first:border-t-0">
+                <Skeleton className="h-8 w-28 shrink-0" />
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
+                  <Skeleton className="h-4 w-48 max-w-full" />
+                  <Skeleton className="h-3 w-full max-w-md" />
+                </div>
+                <Skeleton className="h-6 w-16 shrink-0 rounded-full" />
+              </div>
+            ))}
+          </div>
+        ) : jobs.length === 0 ? (
+          <div className="px-5 py-12 text-center">
+            {searchQuery || statusFilter !== 'ALL' ? (
+              <>
+                <h2 className="text-sm font-semibold text-foreground">No jobs match the current filters</h2>
+                <p className="mb-4 mt-1 text-sm text-muted-foreground">Try another word or status.</p>
+                <Button type="button" variant="outline" size="sm" onClick={clearFilters}>
+                  Clear search and status
+                </Button>
+              </>
+            ) : (
+              <h2 className="text-sm font-semibold text-foreground">No jobs yet</h2>
+            )}
+          </div>
+        ) : (
+          <>
+            <div role="treegrid" aria-label="Jobs">
+              <div
+                role="row"
+                className={cn('hidden px-3 py-2.5 text-xs font-medium text-muted-foreground', jobListColumns(showMoney))}
+              >
+                <span role="columnheader" className="pl-7.5 pointer-coarse:pl-10.5">Parent job</span>
+                <span role="columnheader">Customer and details</span>
+                <span role="columnheader">Site</span>
+                <span role="columnheader">Start and end</span>
+                <span role="columnheader">LPO, quotation</span>
+                {showMoney ? <span role="columnheader" className="text-right">{showDue ? 'Value, due' : 'Value'}</span> : null}
+                <span role="columnheader">Status</span>
+                <span role="columnheader"><span className="sr-only">Actions</span></span>
+              </div>
+              {jobs.flatMap((job) => [
+                renderRow(job),
+                ...(isOpen(job) ? (job.variations ?? []).map((variation) => renderRow(variation, job)) : []),
+              ])}
+            </div>
+            <DirectoryListPagination
+              inline
+              className="border-(--border-soft) bg-transparent sm:px-5"
+              note={`${plural(totalVariationsOnPage, 'variation')} and ${plural(apiJobsOnPage, 'API job')} on this page`}
+              page={page}
+              pageSize={pageSize}
+              totalPages={totalPages}
+              total={totalJobs}
+              pageStart={pageStart}
+              pageEnd={pageStart + jobs.length}
+              pageSizeOptions={JOB_PAGE_SIZE_OPTIONS}
+              onPageChange={setPage}
+              onPageSizeChange={(size) => {
+                setPageSize(size);
+                setPage(1);
+              }}
+            />
+          </>
+        )}
       </section>
     </div>
   );

@@ -101,6 +101,8 @@ export type SalesRecord = {
   poNumber: string | null;
   poDate: string | null;
   poValue: number | null;
+  /** The customer's own LPO number; the job's once there is one. */
+  customerLpoNumber: string | null;
   budgetDetails: string | null;
   purchaseOrderNotes: string | null;
   revisions: SalesRevisionMeta[];
@@ -218,7 +220,7 @@ const salesApi = appApi.injectEndpoints({
     updateSalesQuery: builder.mutation<SalesRecord, { id: string; body: Record<string, unknown> }>({
       query: ({ id, body }) => ({ url: `/sales/queries/${id}`, method: 'PATCH', body }),
       transformResponse: (response: { data: SalesRecord }) => response.data,
-      invalidatesTags: ['SalesQuery', 'Customer'],
+      invalidatesTags: ['SalesQuery', 'Customer', 'Job'],
     }),
     forwardSalesToQuotation: builder.mutation<SalesRecord, { id: string; assigneeId: string }>({
       query: ({ id, assigneeId }) => ({

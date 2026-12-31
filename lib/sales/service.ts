@@ -16,6 +16,7 @@ import {
 import { canSeeStage, hidesPurchaseOrders, type SalesAccess } from './access';
 import { findSalesUser, listSalesUsers } from './salesUsers';
 import { allocateJobNumber } from '@/lib/jobs/allocateJobNumber';
+import { cleanLpoNumber, followJobLpoNumber } from '@/lib/jobs/jobLpoNumber';
 import { assignNextDocumentNumber } from '@/lib/sales/nextDocumentSerial';
 import { latestIdsByType } from './quotationDocumentList';
 import { closureWorkDetail, writeSalesWorkLog } from './workLog';
@@ -70,7 +71,7 @@ const recordInclude = {
     select: { id: true, revision: true, quotationLabel: true, createdAt: true },
   },
   attachments: { orderBy: { createdAt: 'asc' as const } },
-  job: { select: { id: true, jobNumber: true } },
+  job: { select: { id: true, jobNumber: true, lpoNumber: true } },
   company: { select: { letterheadUrl: true, name: true, operationalSettings: true } },
 } satisfies Prisma.SalesQueryInclude;
 
@@ -159,6 +160,8 @@ export function presentSalesRecord(record: SalesRecord, currencyCode: string) {
     quotationNumber: formatQuotationNumber(record.quotationNumber, record.quotationRevision),
     currencyCode,
     options,
+    // The job may have got its number from an import or a sync, so its own is the one to show.
+    customerLpoNumber: record.job ? record.job.lpoNumber : record.customerLpoNumber,
     displayCustomerName: record.customer?.name || record.customerName,
   };
 }
@@ -215,6 +218,8 @@ export async function listSalesRecords(params: {
       { customerName: { contains: params.search, mode: 'insensitive' } },
       { projectLocation: { contains: params.search, mode: 'insensitive' } },
       { poNumber: { contains: params.search, mode: 'insensitive' } },
+      { customerLpoNumber: { contains: params.search, mode: 'insensitive' } },
+      { job: { jobNumber: { contains: params.search, mode: 'insensitive' } } },
       { customer: { name: { contains: params.search, mode: 'insensitive' } } },
     ];
   }
@@ -547,6 +552,7 @@ export async function updateSalesQuery(params: {
   purchaseOrderNotes?: string | null;
   poDate?: string | null;
   poValue?: number | null;
+  customerLpoNumber?: string | null;
   quotationDocument?: unknown;
 }) {
   const current = await loadRecord(params.companyId, params.id);
@@ -623,24 +629,36 @@ export async function updateSalesQuery(params: {
   } else {
     if (!params.access.purchaseOrdersManage) throw new SalesError('Forbidden', 403);
     if (params.poValue != null && params.poValue < 0) throw new SalesError('PO value cannot be negative');
-    await prisma.salesQuery.update({
-      where: { id: current.id },
-      data: {
-        ...(params.budgetDetails !== undefined ? { budgetDetails: params.budgetDetails?.trim() || null } : {}),
-        ...(params.purchaseOrderNotes !== undefined
-          ? { purchaseOrderNotes: params.purchaseOrderNotes?.trim() || null }
-          : {}),
-        ...(params.poDate !== undefined
-          ? { poDate: params.poDate ? new Date(`${params.poDate}T00:00:00Z`) : null }
-          : {}),
-        ...(params.poValue !== undefined ? { poValue: params.poValue == null ? null : money(params.poValue) } : {}),
-      },
-    });
-    await writeSalesWorkLog(prisma, {
-      companyId: params.companyId,
-      salesQueryId: current.id,
-      actorId: params.userId,
-      action: 'SAVED_PO',
+    const lpoNumber = params.customerLpoNumber === undefined ? undefined : cleanLpoNumber(params.customerLpoNumber);
+    await prisma.$transaction(async (tx) => {
+      await tx.salesQuery.update({
+        where: { id: current.id },
+        data: {
+          ...(params.budgetDetails !== undefined ? { budgetDetails: params.budgetDetails?.trim() || null } : {}),
+          ...(params.purchaseOrderNotes !== undefined
+            ? { purchaseOrderNotes: params.purchaseOrderNotes?.trim() || null }
+            : {}),
+          ...(params.poDate !== undefined
+            ? { poDate: params.poDate ? new Date(`${params.poDate}T00:00:00Z`) : null }
+            : {}),
+          ...(params.poValue !== undefined ? { poValue: params.poValue == null ? null : money(params.poValue) } : {}),
+          ...(lpoNumber !== undefined ? { customerLpoNumber: lpoNumber } : {}),
+        },
+      });
+      // Proformas and invoices read the LPO number from the job, so a job already made gets it too.
+      if (lpoNumber !== undefined && current.jobId) {
+        const job = await tx.job.findFirst({ where: { id: current.jobId, companyId: params.companyId }, select: { lpoNumber: true } });
+        if (job && job.lpoNumber !== lpoNumber) {
+          await tx.job.update({ where: { id: current.jobId }, data: { lpoNumber } });
+          await followJobLpoNumber(tx, { companyId: params.companyId, jobId: current.jobId, previous: job.lpoNumber, next: lpoNumber });
+        }
+      }
+      await writeSalesWorkLog(tx, {
+        companyId: params.companyId,
+        salesQueryId: current.id,
+        actorId: params.userId,
+        action: 'SAVED_PO',
+      });
     });
   }
 
@@ -1190,7 +1208,7 @@ export async function createJobFromSales(params: {
           quotationDate: current.quotationIssuedAt,
           salesPerson: salesPerson || null,
           contactPerson: copy.contactPerson,
-          lpoNumber: current.poNumber,
+          lpoNumber: current.customerLpoNumber,
           lpoDate: poDateValue,
           lpoValue: poAmount,
           status: 'ACTIVE',

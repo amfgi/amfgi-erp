@@ -900,7 +900,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
         blocks: [
           {
             type: 'paragraph',
-            text: 'Operations → Jobs shows paginated variations with filters for customer, status, and parent/variation scope. Quick actions support edit, promote provisional jobs, import parent or variation sheets, and export.',
+            text: 'Operations → Jobs shows one row for each parent job, with its site, dates, LPO and quotation, value, amount due, and status. The tabs at the top filter by status and show how many jobs each has. Search by job number, customer, site, project, LPO, or quotation, and sort by newest, job number, customer, or start date. A parent with variations has an arrow: click the row to show or hide them, and double-click a parent or a variation to open its details. A search that matches only a variation shows its parent with the variations open. The three-dot menu on a row (or a right-click) has quick edit, edit, confirm a provisional job, create a variation, the budget of a variation, and delete. Import / Export holds the parent and variation Excel sheets.',
           },
           {
             type: 'steps',

@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { canViewMaterialCost } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import { isNonStock } from '@/lib/materials/nonStock';
 import { warehouseStockValues } from '@/lib/stock/warehouseValue';
@@ -219,18 +220,40 @@ export async function GET() {
     const preferredMethod = 'FIFO' as const;
     const preferredStockValue = fifoStockValue;
 
+    const summary = {
+      preferredMethod,
+      currencyCode: operationalSettings.currencyCode,
+      warehouseMode: company?.warehouseMode ?? 'REQUIRED',
+      fallbackWarehouseName: company?.stockFallbackWarehouse?.name ?? null,
+      warehouseCount: warehouseBreakdown.length,
+    };
+
+    // The stock page reads its currency and warehouse settings here, so those are still sent. The lists are
+    // ranked by value, so they are left out whole.
+    if (!canViewMaterialCost(session.user.permissions, session.user.isSuperAdmin)) {
+      return successResponse({
+        summary: {
+          ...summary,
+          totalStockValue: null,
+          fifoStockValue: null,
+          movingAverageStockValue: null,
+          currentStockValue: null,
+          prevMonthConsumptionValue: null,
+        },
+        topMaterialsByValue: [],
+        topConsumedItems: [],
+        warehouseBreakdown: [],
+      });
+    }
+
     return successResponse({
       summary: {
+        ...summary,
         totalStockValue: preferredStockValue,
         fifoStockValue,
         movingAverageStockValue,
         currentStockValue,
-        preferredMethod,
-        currencyCode: operationalSettings.currencyCode,
         prevMonthConsumptionValue: prevMonthValue,
-        warehouseMode: company?.warehouseMode ?? 'REQUIRED',
-        fallbackWarehouseName: company?.stockFallbackWarehouse?.name ?? null,
-        warehouseCount: warehouseBreakdown.length,
       },
       topMaterialsByValue,
       topConsumedItems,

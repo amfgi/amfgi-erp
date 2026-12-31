@@ -21,6 +21,7 @@ import {
   canViewStockCountSession,
   canViewWarehouseTransfer,
 } from '@/lib/permissions/stockModuleAccess';
+import { useCanViewMaterialCost } from '@/lib/permissions/useCanViewMaterialCost';
 import { useGetStockIntegrityQuery, useGetStockValuationQuery } from '@/store/hooks';
 import { isAwaitingFirstResult } from '@/lib/query/isAwaitingFirstResult';
 import { useDeliveryNoteCreatesDispatch } from '@/hooks/useDeliveryNoteCreatesDispatch';
@@ -143,6 +144,7 @@ export default function StockPage() {
   const isSA = session?.user?.isSuperAdmin ?? false;
   const deliveryNoteCreatesDispatch = useDeliveryNoteCreatesDispatch();
 
+  const showCost = useCanViewMaterialCost();
   const canSeeMaterials = isSA || perms.includes('material.view');
   const canSeeReceipts = isSA || perms.includes('transaction.stock_in');
   const canSeeDispatch = isSA || perms.includes('transaction.stock_out');
@@ -346,7 +348,9 @@ export default function StockPage() {
                 {
                   href: '/stock/stock-batches',
                   title: 'Stock batches',
-                  description: 'Inspect FIFO layers, remaining balance, and receipt-by-receipt cost.',
+                  description: showCost
+                    ? 'Inspect FIFO layers, remaining balance, and receipt-by-receipt cost.'
+                    : 'Inspect FIFO layers and remaining balance.',
                   tone: 'sky',
                 },
                 {
@@ -359,7 +363,7 @@ export default function StockPage() {
                 {
                   href: '/stock/inventory-by-warehouse',
                   title: 'Itemwise stocklist',
-                  description: 'Download an item and warehouse stock list as Excel or PDF, with quantity and value.',
+                  description: 'Download an item and warehouse stock list as Excel or PDF, with quantity' + (showCost ? ' and value.' : '.'),
                   badge: 'Export',
                   tone: 'emerald',
                 },
@@ -485,22 +489,24 @@ export default function StockPage() {
       <WorkspaceHubHeader
         eyebrow="Stock workspace"
         title="Stock"
-        description="Materials, receipts, production, inventory, transfers, and review. Valuation figures update from live materials and batches."
+        description={`Materials, receipts, production, inventory, transfers, and review.${showCost ? ' Valuation figures update from live materials and batches.' : ''}`}
         trailing={
           valuationLoading || integrityLoading ? 'Refreshing…' : `${linkModuleCount} destinations`
         }
       />
 
-      <ValuationPanel
-        valuationLoading={valuationLoading}
-        warehouseCoverageLoading={warehouseCoverageLoading}
-        preferredMoney={preferredMoney}
-        preferredMethod={preferredMethod}
-        currentMoney={currentMoney}
-        warehouseBreakdown={warehouseBreakdown}
-        fallbackWarehouseName={fallbackWarehouseName}
-        currencyCode={currencyCode}
-      />
+      {showCost ? (
+        <ValuationPanel
+          valuationLoading={valuationLoading}
+          warehouseCoverageLoading={warehouseCoverageLoading}
+          preferredMoney={preferredMoney}
+          preferredMethod={preferredMethod}
+          currentMoney={currentMoney}
+          warehouseBreakdown={warehouseBreakdown}
+          fallbackWarehouseName={fallbackWarehouseName}
+          currencyCode={currencyCode}
+        />
+      ) : null}
 
       <WorkspaceHubQuickActions
         actions={quickActions}

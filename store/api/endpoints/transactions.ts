@@ -25,6 +25,9 @@ interface Transaction {
   totalCost: number;
   averageCost: number;
   performedBy: string;
+  performedByName?: string | null;
+  material?: { name: string; unit: string } | null;
+  job?: { jobNumber: string } | null;
   date: string | Date;
   notes?: string;
   createdAt?: string | Date;
@@ -342,11 +345,11 @@ interface ManualStockAdjustmentPolicySummary {
 export const transactionsApi = appApi.injectEndpoints({
   endpoints: (builder) => ({
     getTransactionsByJob: builder.query<
-      Transaction[],
-      { jobId: string; jobIds?: string[]; limit?: number }
+      { items: Transaction[]; total: number },
+      { jobId: string; jobIds?: string[]; limit?: number; offset?: number }
     >({
-      query: ({ jobId, jobIds, limit = 100 }) => {
-        const params = new URLSearchParams();
+      query: ({ jobId, jobIds, limit = 100, offset = 0 }) => {
+        const params = new URLSearchParams({ withTotal: '1', offset: String(offset) });
         if (jobIds && jobIds.length > 0) {
           jobIds.forEach((id) => params.append('jobIds', id));
         } else {
@@ -355,9 +358,10 @@ export const transactionsApi = appApi.injectEndpoints({
         params.set('limit', String(limit));
         return `/transactions?${params.toString()}`;
       },
-      transformResponse: (r: { data: Transaction[] }) => r.data,
+      transformResponse: (r: { data: { items: Transaction[]; total: number } }) => r.data,
       providesTags: (result, error, arg) => [
         { type: 'Transaction', id: arg.jobId },
+        { type: 'Transaction', id: 'LIST' },
       ],
     }),
 

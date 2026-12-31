@@ -1,6 +1,7 @@
 import { buildReceiptCancellationNotes } from '@/lib/utils/receiptCancellation';
 import {
   buildMaterialSupplierLog,
+  listMaterialSupplies,
   type SupplierLogBatchInput,
 } from '@/lib/stock/materialSupplierLog';
 
@@ -240,5 +241,38 @@ describe('buildMaterialSupplierLog', () => {
 
     expect(suppliers.map((supplier) => supplier.supplierName)).toEqual(['New Co', 'Old Co']);
     expect(suppliers[0].supplies[0].warehouseName).toBeNull();
+  });
+
+  it('lists the whole history of every supplier in one list, latest first', () => {
+    const rows = Array.from({ length: 8 }, (_, index) =>
+      batch({
+        id: `s-${index}`,
+        receiptNumber: `GR-${index}`,
+        supplierId: index % 2 ? 'sup-b' : 'sup-a',
+        supplierRefName: index % 2 ? 'Beta' : 'Alpha',
+        receivedDate: `2026-12-0${index + 1}T00:00:00.000Z`,
+        createdAt: `2026-12-0${index + 1}T08:00:00.000Z`,
+      })
+    );
+    rows.push(...Array.from({ length: 6 }, (_, index) =>
+      batch({
+        id: `old-${index}`,
+        receiptNumber: `OLD-${index}`,
+        supplierId: 'sup-a',
+        supplierRefName: 'Alpha',
+        receivedDate: `2026-11-0${index + 1}T00:00:00.000Z`,
+        createdAt: `2026-11-0${index + 1}T08:00:00.000Z`,
+      })
+    ));
+
+    const supplies = listMaterialSupplies(buildMaterialSupplierLog(rows, new Set(), Infinity));
+
+    expect(supplies).toHaveLength(14);
+    expect(supplies.slice(0, 3).map((supply) => [supply.receiptNumber, supply.supplierName])).toEqual([
+      ['GR-7', 'Beta'],
+      ['GR-6', 'Alpha'],
+      ['GR-5', 'Beta'],
+    ]);
+    expect(supplies.at(-1)?.receiptNumber).toBe('OLD-0');
   });
 });

@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { costsFor } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import { isNonStock } from '@/lib/materials/nonStock';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
@@ -125,6 +126,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   }
 
   const consumptionMap = new Map<string, MaterialConsumption>();
+  const costByJob = new Map<string, number>();
 
   for (const txn of transactions) {
     const materialId = txn.materialId;
@@ -148,6 +150,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const sign = txn.type === 'STOCK_OUT' ? 1 : -1;
     consumption.totalQuantity += sign * quantity;
     consumption.totalCost += sign * cost;
+    if (txn.jobId) costByJob.set(txn.jobId, (costByJob.get(txn.jobId) ?? 0) + sign * cost);
 
     const dayKey = dispatchCalendarKey(txn.deliveryNote?.date ?? txn.date);
     if (dayKey) {
@@ -170,7 +173,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   // Get all variations if parent job
   const relatedJobs = !job.parentJobId ? job.variations : [];
 
-  return successResponse({
+  return successResponse(costsFor(session.user, {
     job: {
       id: job.id,
       jobNumber: job.jobNumber,
@@ -185,5 +188,6 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     costingMethod,
     relatedJobs: relatedJobs.map((v) => ({ id: v.id, jobNumber: v.jobNumber, description: v.description })),
     jobsIncluded: jobsToAnalyze,
-  });
+    jobCosts: jobsToAnalyze.map((id) => ({ jobId: id, cost: costByJob.get(id) ?? 0 })),
+  }, ['cost']));
 }

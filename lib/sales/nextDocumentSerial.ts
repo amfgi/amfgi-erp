@@ -89,7 +89,7 @@ export async function highestIssuedLocalPurchaseOrderSerial(
     select: { lpoNumber: true },
   });
   return rows.reduce((max, row) => {
-    const serial = parseDocumentSerial(prefix, year, row.lpoNumber);
+    const serial = parseDocumentSerial(prefix, year, row.lpoNumber ?? '');
     return serial && serial > max ? serial : max;
   }, 0);
 }

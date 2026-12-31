@@ -18,6 +18,8 @@ export type MaterialHeaderKind =
   | 'externalItemName'
   | 'ids'
   | 'unitCost'
+  | 'salePrice'
+  | 'minSalePrice'
   | 'reorderLevel'
   | 'openingStock'
   | 'ignore';
@@ -39,6 +41,8 @@ export const MATERIAL_HEADER_KINDS: Record<string, MaterialHeaderKind> = {
   'external item name': 'externalItemName',
   ids: 'ids',
   'unit cost': 'unitCost',
+  'sale price': 'salePrice',
+  'minimum sale price': 'minSalePrice',
   'reorder level': 'reorderLevel',
   'opening stock': 'openingStock',
   'total quantity': 'ignore',
@@ -59,6 +63,8 @@ export const MATERIAL_HEADER_LABELS: Record<MaterialFieldKind, string> = {
   externalItemName: 'External Item Name',
   ids: 'IDs',
   unitCost: 'Unit Cost',
+  salePrice: 'Sale Price',
+  minSalePrice: 'Minimum Sale Price',
   reorderLevel: 'Reorder Level',
   openingStock: 'Opening Stock',
 };

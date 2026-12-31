@@ -14,7 +14,7 @@ export default function LpoRowActions({
   onView,
   onDownload,
 }: {
-  order: Pick<LocalPurchaseOrderDetail, 'id' | 'editable' | 'hasReceipt' | 'filled' | 'lpoNumber'>;
+  order: Pick<LocalPurchaseOrderDetail, 'id' | 'editable' | 'hasReceipt' | 'filled' | 'lpoNumber' | 'isDraft'>;
   onView: () => void;
   onDownload: (id: string) => void;
 }) {
@@ -35,19 +35,19 @@ export default function LpoRowActions({
     <>
       <RowActions
         actions={[
-          { label: 'View', icon: Eye, onClick: onView },
+          !order.isDraft && { label: 'View', icon: Eye, onClick: onView },
           order.editable && {
             label: 'Edit',
             icon: Pencil,
             pinned: true,
             href: `/stock/local-purchase-orders/form?edit=${order.id}`,
           },
-          !order.filled && {
+          !order.isDraft && !order.filled && {
             label: 'Goods receipt',
             icon: PackagePlus,
             href: `/stock/goods-receipt/receive?lpo=${order.id}`,
           },
-          { label: 'Download PDF', icon: Download, onClick: () => onDownload(order.id) },
+          !order.isDraft && { label: 'Download PDF', icon: Download, onClick: () => onDownload(order.id) },
           !order.hasReceipt && {
             label: 'Delete',
             icon: Trash2,
@@ -97,7 +97,7 @@ export function LpoDeleteConfirm({
         </>
       )}
     >
-      <p className="text-sm text-foreground">{lpoNumber} will be removed. This cannot be undone.</p>
+      <p className="text-sm text-foreground">{lpoNumber || 'This draft'} will be removed. This cannot be undone.</p>
     </Modal>
   );
 }

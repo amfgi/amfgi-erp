@@ -1,4 +1,5 @@
 import { auth } from '@/auth';
+import { costsFor } from '@/lib/permissions/materialCost';
 import { prisma } from '@/lib/db/prisma';
 import { batchStocklist } from '@/lib/stock/batchStocklist';
 import { transferIdFromMeta, warehouseTransferRefs } from '@/lib/stock/warehouseTransferDocument';
@@ -73,7 +74,7 @@ export async function GET(req: Request) {
     );
     const named = warehouses.map((row) => ({ id: row.id, name: row.isActive ? row.name : `${row.name} (inactive)` }));
 
-    return successResponse({
+    return successResponse(costsFor(session.user, {
       currencyCode: readCompanyOperationalSettings(company?.operationalSettings).currencyCode,
       ...batchStocklist({
         warehouses: named,
@@ -104,7 +105,7 @@ export async function GET(req: Request) {
           })),
         })),
       }),
-    });
+    }, ['value']));
   } catch (error) {
     console.error('[inventory-by-warehouse/batches]', error);
     return errorResponse('Failed to load stock by batch', 500);
