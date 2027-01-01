@@ -1,7 +1,8 @@
 import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
+import { jobMaterialSummary } from '@/lib/jobs/jobMaterialSummary';
+import { costsFor } from '@/lib/permissions/materialCost';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
-import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
@@ -46,46 +47,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
           unit: true,
         },
       },
+      batchesUsed: { select: { costAmount: true } },
     },
   });
 
-  const materialMap = new Map<string, {
-    materialId: string;
-    materialName: string;
-    unit: string;
-    dispatched: number;
-    returned: number;
-    netConsumed: number;
-    availableToReturn: number;
-  }>();
-
-  for (const txn of transactions) {
-    const key = txn.materialId;
-    const existing = materialMap.get(key) || {
-      materialId: txn.materialId,
-      materialName: txn.material.name,
-      unit: txn.material.unit,
-      dispatched: 0,
-      returned: 0,
-      netConsumed: 0,
-      availableToReturn: 0,
-    };
-
-    if (txn.type === 'STOCK_OUT') {
-      existing.dispatched += decimalToNumberOrZero(txn.quantity);
-    } else if (txn.type === 'RETURN') {
-      existing.returned += decimalToNumberOrZero(txn.quantity);
-    }
-
-    existing.netConsumed = existing.dispatched - existing.returned;
-    existing.availableToReturn = existing.dispatched - existing.returned;
-
-    materialMap.set(key, existing);
-  }
-
-  const result = Array.from(materialMap.values()).sort((a, b) =>
-    a.materialName.localeCompare(b.materialName)
-  );
-
-  return successResponse(result);
+  return successResponse(costsFor(session.user, jobMaterialSummary(transactions)));
 }

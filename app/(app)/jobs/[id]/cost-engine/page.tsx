@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
@@ -10,6 +10,7 @@ import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { useCanViewMaterialCost } from '@/lib/permissions/useCanViewMaterialCost';
+import { inDayRange, localDay, progressReport, quantityLogReport, type DayRange } from '@/lib/jobs/jobReports';
 import { overallCostWeightedProgress } from '@/lib/job-costing/overallProgress';
 import { cn } from '@/lib/utils';
 import { formatDate, formatDateTime } from '@/lib/utils/formatters';
@@ -17,7 +18,8 @@ import Modal from '@/components/ui/Modal';
 import { openOnDoubleClick, RowActions, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
 import { ListTable } from '@/components/ui/ListTable';
 import SearchSelect from '@/components/ui/SearchSelect';
-import { JobFact, jobNumberCell, jobTable, jobTableHead, jobTableRow } from '@/components/jobs/details/JobDetailsParts';
+import { JobDateRange, JobExportMenu, useJobReportHead } from '@/components/jobs/details/JobExport';
+import { JobFigure, jobNumberCell, jobTable, jobTableHead, jobTableRow } from '@/components/jobs/details/JobDetailsParts';
 import { materialCard, materialHeading } from '@/components/materials/materialStyles';
 import Spinner from '@/components/ui/Spinner';
 import { useBreadcrumbLabel } from '@/components/layout/BreadcrumbLabel';
@@ -291,58 +293,75 @@ const fieldInput =
 const numberInput =
   'h-full min-w-0 flex-1 bg-transparent px-3 text-sm text-foreground outline-none [appearance:textfield] disabled:opacity-60 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none';
 
+/** Budget lines (`children`) beside the job's own progress and dates, in one card. */
 function JobExecutionScheduleEditor({
   job,
   canEdit,
   hasAnyTrackedBudgetLine,
   saving,
   onPersist,
+  exportMenu,
+  children,
 }: {
   job: Job | undefined;
   canEdit: boolean;
   hasAnyTrackedBudgetLine: boolean;
   saving: boolean;
   onPersist: (form: ProgressForm) => Promise<void>;
+  exportMenu: ReactNode;
+  children: ReactNode;
 }) {
   const [form, setForm] = useState(() => jobToScheduleForm(job));
+  const facts = [
+    [
+      'Status',
+      `${progressStatusLabel(mapJobStatusToProgressStatus(job?.status, !!form.actualStartDate))}${job?.status ? ` · ${job.status.replace('_', ' ').toLowerCase()}` : ''}`,
+    ],
+    ['Planned start', formatDate(job?.startDate)],
+    ['Planned end', formatDate(job?.endDate)],
+  ];
 
   return (
-    <section className={cn(materialCard, 'p-5')}>
-      <h2 className={materialHeading}>Progress and schedule</h2>
-      {hasAnyTrackedBudgetLine ? (
-        <p className="mt-2 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
-          This job has trackable on one or more budget lines. Line-level % comes from dated entries; manual progress % is disabled while trackable exist.
-        </p>
-      ) : null}
-      <dl className="mt-1">
-        <JobFact
-          label="Status"
-          value={`${progressStatusLabel(mapJobStatusToProgressStatus(job?.status, !!form.actualStartDate))}${job?.status ? ` · ${job.status.replace('_', ' ').toLowerCase()}` : ''}`}
-        />
-        <JobFact label="Planned start" value={formatDate(job?.startDate)} />
-        <JobFact label="Planned end" value={formatDate(job?.endDate)} />
-      </dl>
-      <p className="text-xs text-muted-foreground">These come from the job. Edit the job to change them.</p>
-      <div className="mt-3 grid gap-3">
-        <label className={fieldLabel}>
-          Progress percent
-          <div className={cn(fieldInput, 'flex items-center p-0 focus-within:ring-2 focus-within:ring-ring')}>
-            <input
-              type="number"
-              inputMode="decimal"
-              value={form.progressPercent}
-              onChange={(event) => setForm((current) => ({ ...current, progressPercent: event.target.value }))}
-              onWheel={(event) => event.currentTarget.blur()}
-              onKeyDown={(event) => {
-                if (event.key === 'ArrowUp' || event.key === 'ArrowDown') event.preventDefault();
-              }}
-              disabled={!canEdit || hasAnyTrackedBudgetLine}
-              className={numberInput}
-            />
-            <span className="px-3 text-muted-foreground">%</span>
-          </div>
-        </label>
-        <div className="grid grid-cols-2 gap-3">
+    <section className={cn(materialCard, 'grid lg:grid-cols-2')}>
+      <div className="min-w-0 p-3.5">{children}</div>
+      <div className="min-w-0 border-t border-(--border-soft) p-3.5 lg:border-l lg:border-t-0 lg:px-6">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className={materialHeading}>Progress and schedule</h2>
+          {exportMenu}
+        </div>
+        <dl className="mt-1.5 flex flex-wrap gap-x-6 gap-y-1 text-sm">
+          {facts.map(([label, value]) => (
+            <div key={label} className="flex gap-1.5">
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className={value ? 'text-foreground' : 'text-muted-foreground'}>{value || 'Not set'}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-0.5 text-xs text-muted-foreground">These come from the job. Edit the job to change them.</p>
+        {hasAnyTrackedBudgetLine ? (
+          <p className="mt-2 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
+            This job has trackable on one or more budget lines. Line-level % comes from dated entries; manual progress % is disabled while trackable exist.
+          </p>
+        ) : null}
+        <div className="mt-3 grid grid-cols-2 items-end gap-3 sm:grid-cols-3">
+          <label className={cn(fieldLabel, 'col-span-2 sm:col-span-1')}>
+            Progress percent
+            <div className={cn(fieldInput, 'flex items-center p-0 focus-within:ring-2 focus-within:ring-ring')}>
+              <input
+                type="number"
+                inputMode="decimal"
+                value={form.progressPercent}
+                onChange={(event) => setForm((current) => ({ ...current, progressPercent: event.target.value }))}
+                onWheel={(event) => event.currentTarget.blur()}
+                onKeyDown={(event) => {
+                  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') event.preventDefault();
+                }}
+                disabled={!canEdit || hasAnyTrackedBudgetLine}
+                className={numberInput}
+              />
+              <span className="px-3 text-muted-foreground">%</span>
+            </div>
+          </label>
           <label className={fieldLabel}>
             Actual start
             <DateField
@@ -362,21 +381,24 @@ function JobExecutionScheduleEditor({
             />
           </label>
         </div>
-        <label className={fieldLabel}>
-          Note
-          <textarea
-            value={form.progressNote}
-            onChange={(event) => setForm((current) => ({ ...current, progressNote: event.target.value }))}
-            rows={3}
-            disabled={!canEdit}
-            className={cn(fieldInput, 'block h-auto py-2')}
-          />
-        </label>
-        {canEdit ? (
-          <Button type="button" size="sm" className="justify-self-end" onClick={() => void onPersist(form)} disabled={saving}>
-            {saving ? 'Saving…' : 'Save schedule'}
-          </Button>
-        ) : null}
+        <div className="mt-3 flex flex-wrap items-end gap-3">
+          <label className={cn(fieldLabel, 'flex-1 basis-48')}>
+            Note
+            {/* One line high, and grows with the text. */}
+            <textarea
+              value={form.progressNote}
+              onChange={(event) => setForm((current) => ({ ...current, progressNote: event.target.value }))}
+              rows={1}
+              disabled={!canEdit}
+              className={cn(fieldInput, 'block h-auto min-h-9 py-2 [field-sizing:content]')}
+            />
+          </label>
+          {canEdit ? (
+            <Button type="button" size="sm" className="h-9" onClick={() => void onPersist(form)} disabled={saving}>
+              {saving ? 'Saving…' : 'Save schedule'}
+            </Button>
+          ) : null}
+        </div>
       </div>
     </section>
   );
@@ -1510,6 +1532,15 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
     }
     return out;
   }, [jobItemsData?.items, displayResult?.items]);
+
+  const reportHead = useJobReportHead(job);
+  /** True until the costing result that the figures come from is there, or is known not to come. */
+  const resultPending = calculating || (canViewMaterialBudget && selectedItemIds.length > 0 && !displayResult && !errorMessage);
+  const [entryRange, setEntryRange] = useState<DayRange>({ from: '', to: '' });
+  const shownEntries = useMemo(
+    () => jobProgressEntries.filter((entry) => inDayRange(localDay(entry.entryDate), entryRange)),
+    [entryRange, jobProgressEntries],
+  );
 
   const entryFormTrackers = useMemo(() => {
     if (!entryFormJobItemId) return [];
@@ -2823,113 +2854,15 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
       ) : null}
 
       {activeTab === 'progress' ? (
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
-          <div className="flex min-w-0 flex-col gap-4">
-            {(displayResult?.items?.length ?? 0) === 0 ? (
-              <p className={cn(materialCard, 'p-6 text-center text-sm text-muted-foreground')}>
-                Run costing (or open a snapshot) to see progress after budget lines exist in the result.
+        <div className="flex min-w-0 flex-col gap-4">
+          {combinedProgressStats.linesAwaitingAttendance > 0 ? (
+            <div className="rounded-2xl bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-200/90">
+              <p className="font-semibold">Pace is waiting on attendance</p>
+              <p className="mt-0.5 text-xs">
+                On {combinedProgressStats.linesAwaitingAttendance} tracked line(s), quantity is logged but there are not enough attendance work days yet to pace the remainder.
               </p>
-            ) : (
-              <>
-                {combinedProgressStats.linesAwaitingAttendance > 0 ? (
-                  <div className="rounded-2xl bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-200/90">
-                    <p className="font-semibold">Pace is waiting on attendance</p>
-                    <p className="mt-0.5 text-xs">
-                      On {combinedProgressStats.linesAwaitingAttendance} tracked line(s), quantity is logged but there are not enough attendance work days yet to pace the remainder.
-                    </p>
-                  </div>
-                ) : null}
-                <section className={cn(materialCard, 'p-3.5')}>
-                  <h2 className={cn(materialHeading, 'px-2.5 pb-1')}>Budget lines ({formatQty(combinedProgressStats.lineCount)})</h2>
-                  <ListTable cards={false}>
-                    <table className={jobTable}>
-                      <thead className={jobTableHead}>
-                        <tr>
-                          <th>Line</th>
-                          <th className="text-right">Progress</th>
-                          <th>Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(displayResult?.items ?? []).map((row) => (
-                          <tr key={row.itemId} className={jobTableRow}>
-                            <td className="font-medium text-foreground">{row.itemName}</td>
-                            <td className={jobNumberCell}>{formatQty(row.progress?.percentComplete ?? 0)}%</td>
-                            <td>{progressStatusLabel(row.progress?.status)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </ListTable>
-                </section>
-                <section className={cn(materialCard, 'grid gap-x-10 gap-y-5 p-5 md:grid-cols-2')}>
-                  <div>
-                    <h2 className={materialHeading}>Money</h2>
-                    <dl className="mt-1">
-                      {showCost ? (
-                        <>
-                          <JobFact label="Internal material budget" value={formatMoney(combinedProgressStats.internalMaterialBudget, currencyCode)} />
-                          <JobFact label="Actual consumption" value={formatMoney(combinedProgressStats.totalActualMaterialCost, currencyCode)} />
-                          <JobFact
-                            label="Remaining internal budget"
-                            value={
-                              <span className={cn('font-semibold', combinedProgressStats.remainingInternalBudget < 0 && 'text-rose-700 dark:text-rose-300')}>
-                                {formatMoney(combinedProgressStats.remainingInternalBudget, currencyCode)}
-                              </span>
-                            }
-                          />
-                        </>
-                      ) : null}
-                      <JobFact
-                        label="LPO / contract value"
-                        value={combinedProgressStats.lpoValue !== null ? formatMoney(combinedProgressStats.lpoValue, currencyCode) : null}
-                      />
-                      {showCost && combinedProgressStats.lpoRemainingAfterConsumption !== null ? (
-                        <JobFact label="LPO less consumption" value={formatMoney(combinedProgressStats.lpoRemainingAfterConsumption, currencyCode)} />
-                      ) : null}
-                      {showCost && combinedProgressStats.internalBudgetVsLpoRemaining !== null ? (
-                        <JobFact
-                          label="Internal budget less that"
-                          value={
-                            <span
-                              className={cn(
-                                combinedProgressStats.internalBudgetVsLpoRemaining > 0 && 'text-amber-800 dark:text-amber-200/90',
-                                combinedProgressStats.internalBudgetVsLpoRemaining < 0 && 'text-emerald-800 dark:text-emerald-300',
-                              )}
-                            >
-                              {formatMoney(combinedProgressStats.internalBudgetVsLpoRemaining, currencyCode)}
-                            </span>
-                          }
-                        />
-                      ) : null}
-                    </dl>
-                    {showCost ? (
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {combinedProgressStats.lpoRemainingAfterConsumption === null ? 'Set the LPO value on the job to compare it with the consumption. ' : ''}
-                        Consumption is every issue and return on the job, budgeted or not.
-                      </p>
-                    ) : null}
-                  </div>
-                  <div>
-                    <h2 className={materialHeading}>Work</h2>
-                    <dl className="mt-1">
-                      <JobFact label="Weighted progress" value={<span className="font-semibold">{formatQty(combinedProgressStats.weightedPercent)}%</span>} />
-                      <JobFact label="Attendance work days" value={formatQty(combinedProgressStats.sumWorkedDays)} />
-                      <JobFact label="Worked hours" value={formatQty(combinedProgressStats.sumHours)} />
-                      <JobFact label="Workers" value={`${formatQty(combinedProgressStats.maxWorkers)}, average ${formatQty(combinedProgressStats.avgWorkersPerDay)} a day`} />
-                      <JobFact label="Tracked quantity" value={formatQty(combinedProgressStats.sumTrackedComplete)} />
-                      <JobFact label="Lines with tracking" value={formatQty(combinedProgressStats.linesWithTracking)} />
-                      <JobFact label="Lines awaiting pace" value={formatQty(combinedProgressStats.linesAwaitingAttendance)} />
-                    </dl>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {combinedProgressStats.hasJobWideAttendance ? '' : 'Recalculate cost to refresh job-wide attendance. '}
-                      Progress is weighted by the material budget of each line. Attendance is counted once for the whole job.
-                    </p>
-                  </div>
-                </section>
-              </>
-            )}
-          </div>
+            </div>
+          ) : null}
           <JobExecutionScheduleEditor
             key={executionFormSyncKey || 'job-schedule-pending'}
             job={job}
@@ -2937,7 +2870,126 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
             hasAnyTrackedBudgetLine={hasAnyTrackedBudgetLine}
             saving={updatingJob}
             onPersist={persistJobSchedule}
-          />
+            exportMenu={
+              <JobExportMenu
+                disabled={resultPending}
+                build={() => {
+                  const saved = jobToScheduleForm(job);
+                  return progressReport(reportHead, {
+                    status: progressStatusLabel(mapJobStatusToProgressStatus(job.status, !!saved.actualStartDate)),
+                    plannedStart: isoDateInput(job.startDate) || null,
+                    plannedEnd: isoDateInput(job.endDate) || null,
+                    progressPercent: Number(saved.progressPercent) || 0,
+                    actualStart: saved.actualStartDate || null,
+                    actualEnd: saved.actualEndDate || null,
+                    note: saved.progressNote || null,
+                    lines: (displayResult?.items ?? []).map((row) => ({
+                      name: row.itemName,
+                      percent: row.progress?.percentComplete ?? 0,
+                      status: progressStatusLabel(row.progress?.status),
+                    })),
+                    stats: combinedProgressStats,
+                  }, showCost);
+                }}
+              />
+            }
+          >
+            <h2 className={cn(materialHeading, 'px-2.5 pb-1')}>Budget lines ({formatQty(combinedProgressStats.lineCount)})</h2>
+            {combinedProgressStats.lineCount === 0 ? (
+              <p className="px-2.5 py-6 text-center text-sm text-muted-foreground">
+                Run costing (or open a snapshot) to see progress after budget lines exist in the result.
+              </p>
+            ) : (
+              <ListTable cards={false}>
+                <table className={jobTable}>
+                  <thead className={jobTableHead}>
+                    <tr>
+                      <th>Line</th>
+                      <th className="text-right">Progress</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(displayResult?.items ?? []).map((row) => (
+                      <tr key={row.itemId} className={jobTableRow}>
+                        <td className="font-medium text-foreground">{row.itemName}</td>
+                        <td className={jobNumberCell}>{formatQty(row.progress?.percentComplete ?? 0)}%</td>
+                        <td>{progressStatusLabel(row.progress?.status)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </ListTable>
+            )}
+          </JobExecutionScheduleEditor>
+
+          {combinedProgressStats.lineCount > 0 ? (
+            <section className={materialCard}>
+              <div className="px-3.5 py-4 sm:px-6">
+                <h2 className={materialHeading}>Money</h2>
+                <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-4 md:grid-cols-3 xl:grid-cols-6">
+                  {showCost ? (
+                    <>
+                      <JobFigure label="Internal material budget" value={formatMoney(combinedProgressStats.internalMaterialBudget, currencyCode)} />
+                      <JobFigure label="Actual consumption" value={formatMoney(combinedProgressStats.totalActualMaterialCost, currencyCode)} />
+                      <JobFigure
+                        label="Remaining internal budget"
+                        value={formatMoney(combinedProgressStats.remainingInternalBudget, currencyCode)}
+                        tone={combinedProgressStats.remainingInternalBudget < 0 ? 'text-rose-700 dark:text-rose-300' : undefined}
+                      />
+                    </>
+                  ) : null}
+                  <JobFigure
+                    label="LPO / contract value"
+                    value={combinedProgressStats.lpoValue !== null ? formatMoney(combinedProgressStats.lpoValue, currencyCode) : 'Not set'}
+                    tone={combinedProgressStats.lpoValue === null ? 'font-medium text-muted-foreground' : undefined}
+                  />
+                  {showCost && combinedProgressStats.lpoRemainingAfterConsumption !== null ? (
+                    <JobFigure label="LPO less consumption" value={formatMoney(combinedProgressStats.lpoRemainingAfterConsumption, currencyCode)} />
+                  ) : null}
+                  {showCost && combinedProgressStats.internalBudgetVsLpoRemaining !== null ? (
+                    <JobFigure
+                      label="Internal budget less that"
+                      value={formatMoney(combinedProgressStats.internalBudgetVsLpoRemaining, currencyCode)}
+                      tone={
+                        combinedProgressStats.internalBudgetVsLpoRemaining > 0
+                          ? 'text-amber-800 dark:text-amber-200/90'
+                          : combinedProgressStats.internalBudgetVsLpoRemaining < 0
+                            ? 'text-emerald-800 dark:text-emerald-300'
+                            : undefined
+                      }
+                    />
+                  ) : null}
+                </dl>
+                {showCost ? (
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    {combinedProgressStats.lpoRemainingAfterConsumption === null ? 'Set the LPO value on the job to compare it with the consumption. ' : ''}
+                    Consumption is every issue and return on the job, budgeted or not.
+                  </p>
+                ) : null}
+              </div>
+              <div className="border-t border-(--border-soft) px-3.5 py-4 sm:px-6">
+                <h2 className={materialHeading}>Work</h2>
+                <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-4 md:grid-cols-4 xl:grid-cols-7">
+                  <JobFigure label="Weighted progress" value={`${formatQty(combinedProgressStats.weightedPercent)}%`} />
+                  <JobFigure label="Attendance work days" value={formatQty(combinedProgressStats.sumWorkedDays)} />
+                  <JobFigure label="Worked hours" value={formatQty(combinedProgressStats.sumHours)} />
+                  <JobFigure
+                    label="Workers"
+                    value={formatQty(combinedProgressStats.maxWorkers)}
+                    hint={`Average ${formatQty(combinedProgressStats.avgWorkersPerDay)} a day`}
+                  />
+                  <JobFigure label="Tracked quantity" value={formatQty(combinedProgressStats.sumTrackedComplete)} />
+                  <JobFigure label="Lines with tracking" value={formatQty(combinedProgressStats.linesWithTracking)} />
+                  <JobFigure label="Lines awaiting pace" value={formatQty(combinedProgressStats.linesAwaitingAttendance)} />
+                </dl>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {combinedProgressStats.hasJobWideAttendance ? '' : 'Recalculate cost to refresh job-wide attendance. '}
+                  Progress is weighted by the material budget of each line. Attendance is counted once for the whole job.
+                </p>
+              </div>
+            </section>
+          ) : null}
         </div>
       ) : null}
 
@@ -2987,7 +3039,16 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
           </section>
 
           <section className={cn(materialCard, 'p-3.5')}>
-            <h2 className={cn(materialHeading, 'px-2.5 pb-1')}>All dated entries</h2>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-2.5 pb-1">
+              <h2 className={materialHeading}>All dated entries</h2>
+              <div className="flex flex-wrap items-center gap-3">
+                <JobDateRange value={entryRange} onChange={setEntryRange} />
+                <JobExportMenu
+                  disabled={resultPending || jobProgressEntriesLoading || (flatTrackableRows.length === 0 && jobProgressEntries.length === 0)}
+                  build={() => quantityLogReport(reportHead, flatTrackableRows, shownEntries, entryRange)}
+                />
+              </div>
+            </div>
             {canEdit ? (
               <div className="grid items-end gap-2.5 px-2.5 pb-3 pt-1 sm:grid-cols-2 lg:grid-cols-[1.3fr_1fr_9rem_9rem_1fr_auto]">
                 <label className={fieldLabel}>
@@ -3076,8 +3137,10 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
               <div className="flex items-center gap-2 px-2.5 py-6 text-sm text-muted-foreground">
                 <Spinner size="sm" /> Loading entries…
               </div>
-            ) : jobProgressEntries.length === 0 ? (
-              <p className="px-2.5 py-6 text-center text-sm text-muted-foreground">No quantity entries yet.</p>
+            ) : shownEntries.length === 0 ? (
+              <p className="px-2.5 py-6 text-center text-sm text-muted-foreground">
+                {jobProgressEntries.length === 0 ? 'No quantity entries yet.' : 'No quantity entries in these dates.'}
+              </p>
             ) : (
               <ListTable>
                 <table className={jobTable}>
@@ -3093,7 +3156,7 @@ export default function JobCostEnginePage({ embeddedTab, hiddenTabs }: JobCostEn
                     </tr>
                   </thead>
                   <tbody>
-                    {jobProgressEntries.map((entry) => (
+                    {shownEntries.map((entry) => (
                       <tr key={entry.id} className={cn(jobTableRow, 'bg-card')}>
                         <td className="whitespace-nowrap">{formatDate(entry.entryDate)}</td>
                         <td className="font-medium text-foreground">{entry.jobItemName}</td>

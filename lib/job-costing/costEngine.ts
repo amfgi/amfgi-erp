@@ -14,7 +14,7 @@ import type {
   PricingMode,
 } from '@/lib/job-costing/types';
 import { parseWorkforceProfile } from '@/lib/hr/workforceProfile';
-import { workedMinutesFromPunches } from '@/lib/hr/attendanceDuration';
+import { workedOnJobsWhere, workedTime, workedTimeSelect } from '@/lib/hr/jobAttendance';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -55,15 +55,6 @@ function getTransactionCost(txn: {
     ? txn.batchesUsed.reduce((sum, row) => sum + decimalToNumberOrZero(row.costAmount), 0)
     : decimalToNumberOrZero(txn.totalCost);
   return { quantity: direction * decimalToNumberOrZero(txn.quantity), cost: direction * cost };
-}
-
-function attendanceWorkedMinutesFromPunches(row: {
-  checkInAt: Date | null;
-  checkOutAt: Date | null;
-  breakStartAt: Date | null;
-  breakEndAt: Date | null;
-}) {
-  return workedMinutesFromPunches(row);
 }
 
 function resolveCurrentUnitCostFromLogs(
@@ -216,36 +207,11 @@ export async function calculateJobCostEngine(params: {
     ])
   );
 
-  const attendanceEmployeeIds = Array.from(new Set([...assignedEmployeeIds, ...rosterEmployeeIds]));
-
-  const attendanceWhere =
-    attendanceEmployeeIds.length > 0
-      ? {
-          companyId,
-          employeeId: { in: attendanceEmployeeIds },
-          workDate: { lte: postingDate },
-          OR: [
-            {
-              workAssignment: {
-                is: {
-                  companyId,
-                  jobId: { in: ctx.consumptionJobIds },
-                },
-              },
-            },
-            { workAssignmentId: null },
-          ],
-        }
-      : {
-          companyId,
-          workDate: { lte: postingDate },
-          workAssignment: {
-            is: {
-              companyId,
-              jobId: { in: ctx.consumptionJobIds },
-            },
-          },
-        };
+  /** Only attendance on these jobs. A day without a job is nobody's work here. */
+  const attendanceWhere = {
+    ...workedOnJobsWhere(companyId, ctx.consumptionJobIds),
+    workDate: { lte: postingDate },
+  };
 
   const employeeIdsForProfiles = Array.from(new Set([...assignedEmployeeIds, ...rosterEmployeeIds]));
 
@@ -295,10 +261,7 @@ export async function calculateJobCostEngine(params: {
       select: {
         employeeId: true,
         workDate: true,
-        checkInAt: true,
-        checkOutAt: true,
-        breakStartAt: true,
-        breakEndAt: true,
+        ...workedTimeSelect,
       },
     }),
   ]);
@@ -358,17 +321,16 @@ export async function calculateJobCostEngine(params: {
   const attendanceByEmployee = new Map<string, Array<{ employeeId: string; workDate: Date; workedMinutes: number }>>();
   const mergedAttendanceByDay = new Map<string, { employeeId: string; workDate: Date; workedMinutes: number }>();
   for (const row of attendanceEntries) {
-    const workedMinutes = attendanceWorkedMinutesFromPunches(row);
+    const workedMinutes = workedTime(row).minutes;
     if (workedMinutes <= 0) continue;
     const dayKey = `${row.employeeId}|${row.workDate.toISOString().slice(0, 10)}`;
     const existing = mergedAttendanceByDay.get(dayKey);
-    if (!existing || workedMinutes > existing.workedMinutes) {
-      mergedAttendanceByDay.set(dayKey, {
-        employeeId: row.employeeId,
-        workDate: row.workDate,
-        workedMinutes,
-      });
-    }
+    // Two rows on a day are two jobs of this family.
+    mergedAttendanceByDay.set(dayKey, {
+      employeeId: row.employeeId,
+      workDate: row.workDate,
+      workedMinutes: workedMinutes + (existing?.workedMinutes ?? 0),
+    });
   }
   for (const row of mergedAttendanceByDay.values()) {
     const bucket = attendanceByEmployee.get(row.employeeId) ?? [];

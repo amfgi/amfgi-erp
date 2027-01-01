@@ -144,7 +144,7 @@ export function WarehouseTransferSheet({ transfer }: { transfer: WarehouseTransf
             style={{ width: '210mm', height: '297mm', fontFamily: 'Calibri, Candara, Arial, sans-serif' }}
           >
             {/* eslint-disable-next-line @next/next/no-img-element -- the pad must be a plain image for the PDF capture */}
-            <img src={pad} alt="" className="pointer-events-none absolute inset-0 h-full w-full object-fill" />
+            {pad ? <img src={pad} alt="" className="pointer-events-none absolute inset-0 h-full w-full object-fill" /> : null}
             <div className="relative z-[1] h-full px-[14mm] pb-[26mm] pt-[40mm]">
               <div data-quotation-frame className="flex flex-col overflow-hidden" style={{ height: `${PAGE_INNER_MM}mm` }}>
                 {page.some((slice) => slice.id === 'header') ? (

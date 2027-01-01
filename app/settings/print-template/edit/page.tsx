@@ -13,8 +13,10 @@ import {
 } from '@/lib/utils/printTemplateSession';
 import {
   readCompanyDocumentTemplates,
+  setDefaultDocumentTemplate,
   writeCompanyDocumentTemplates,
 } from '@/lib/utils/companyPrintTemplates';
+import { withPrintLetterhead } from '@/lib/utils/companyLetterhead';
 
 function PrintTemplateEditInner() {
   const { data: session, status } = useSession();
@@ -44,7 +46,7 @@ function PrintTemplateEditInner() {
       const res = await fetch(`/api/companies/${session.user.activeCompanyId}`);
       if (!res.ok) throw new Error('Failed to load company');
       const json = await res.json();
-      const company = json.data ?? json;
+      const company = withPrintLetterhead(json.data ?? json);
       setCompanyData(company);
       let list: DocumentTemplate[] = readCompanyDocumentTemplates(company.printTemplates);
       if (list.length === 0 && company.printTemplate) {
@@ -143,6 +145,10 @@ function PrintTemplateEditInner() {
         newTemplates = templates.map((t, i) => (i === editorIndex ? normalizedUpdated : t));
       } else {
         newTemplates = [...templates, normalizedUpdated];
+      }
+      if (normalizedUpdated.isDefault) {
+        const savedIndex = wasEditingExistingSlot ? editorIndex : newTemplates.length - 1;
+        newTemplates = setDefaultDocumentTemplate(newTemplates, savedIndex, true);
       }
 
       const res = await fetch(`/api/companies/${session.user.activeCompanyId}`, {

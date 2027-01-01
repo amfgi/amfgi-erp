@@ -18,6 +18,22 @@ export function prefersPrintWindow(): boolean {
   );
 }
 
+/** The letterhead comes from Google Drive, so printing waits for it. Gives up after `timeoutMs`. */
+export async function waitForPrintImages(timeoutMs = 15000): Promise<void> {
+  const images = Array.from(document.querySelectorAll<HTMLImageElement>('.document-renderer-root img'));
+  const loaded = images
+    .filter((img) => !img.complete)
+    .map(
+      (img) =>
+        new Promise<void>((resolve) => {
+          img.addEventListener('load', () => resolve(), { once: true });
+          img.addEventListener('error', () => resolve(), { once: true });
+        })
+    );
+  if (loaded.length === 0) return;
+  await Promise.race([Promise.all(loaded), new Promise((resolve) => setTimeout(resolve, timeoutMs))]);
+}
+
 export function buildDeliveryNotePrintUrl(
   params: DeliveryNotePrintParams,
   options?: { embed?: boolean }

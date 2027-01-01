@@ -101,6 +101,7 @@ export {
   useGetJobByIdQuery,
   useGetJobQuotationDocumentsQuery,
   useGetJobMaterialsQuery,
+  useGetJobWorkmanshipQuery,
   useGetJobItemsQuery,
   useAddJobItemMutation,
   useAddJobTrackingItemMutation,
@@ -265,6 +266,7 @@ export {
 
 export {
   useGetTransactionsByJobQuery,
+  useLazyGetTransactionsByJobQuery,
   useAddTransactionMutation,
   useAddBatchTransactionMutation,
   useDeleteTransactionMutation,

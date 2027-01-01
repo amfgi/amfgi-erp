@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Eye, HandCoins } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 
+import { JobExportMenu, useJobReportHead } from '@/components/jobs/details/JobExport';
 import { JobFigure, jobNumberCell, jobTable, jobTableHead, jobTableRow } from '@/components/jobs/details/JobDetailsParts';
 import { materialCard, materialHeading, materialLink } from '@/components/materials/materialStyles';
 import InvoiceDocumentModal from '@/components/sales/InvoiceDocumentModal';
@@ -12,6 +13,7 @@ import { ListTable } from '@/components/ui/ListTable';
 import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
 import { Skeleton } from '@/components/ui/shadcn/skeleton';
 import { sumJobMoney, type JobInvoiceShare, type JobTotalSource } from '@/lib/customers/customerJobMoney';
+import { paymentsReport } from '@/lib/jobs/jobReports';
 import { formatAmount } from '@/lib/materials/materialProfile';
 import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { cn } from '@/lib/utils';
@@ -42,6 +44,7 @@ const STATUS_VARIANT: Record<string, BadgeVariant> = { Paid: 'green', 'Part paid
 function ParentPayments({ job, canReceive }: { job: Job; canReceive: boolean }) {
   const router = useRouter();
   const currencyCode = useCompanyCurrency();
+  const head = useJobReportHead(job);
   const [data, setData] = useState<CustomerJobsData | null>(null);
   const [receiveId, setReceiveId] = useState<string | null>(null);
   /** Goes up after a payment, to load the figures again. */
@@ -83,7 +86,21 @@ function ParentPayments({ job, canReceive }: { job: Job; canReceive: boolean }) 
   return (
     <section className={cn(materialCard, 'p-3.5')}>
       <div className="px-2.5 pb-3 pt-1">
-        <h2 className={materialHeading}>Invoices and payments</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className={materialHeading}>Invoices and payments</h2>
+          <JobExportMenu build={() => paymentsReport(head, {
+            totalFils: total,
+            sums,
+            invoices: invoices.map(({ share, ...invoice }) => ({
+              ...invoice,
+              variations: invoice.variationNumbers.join(', '),
+              sharedWith: invoice.jobNumbers.filter((number) => number !== job.jobNumber).join(', '),
+              totalFils: share.totalFils,
+              paidFils: share.paidFils,
+              openFils: share.openFils,
+            })),
+          })} />
+        </div>
         <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-3 lg:grid-cols-5">
           <JobFigure
             label="Job total"

@@ -29,12 +29,14 @@ import {
   collectSaveValidationIssues,
   combineAttendancePunchTimesToIso,
   DAY_SHEET_FIELD_CLASS,
+  draftJobLink,
   draftsEqual,
   employeeDisplayName,
   formatHourValue,
   formatWorkDateLabel,
   hasBlockingSaveIssues,
   hourIndicatorDotClass,
+  ownJobOfAttendanceRow,
   sanitizeAbsentDraft,
   TOOLBAR_TAG_CLASS,
   type AttendanceAssignmentRow,
@@ -394,6 +396,7 @@ export default function HrEmployeeAttendancePage() {
 
     const assignmentMap = new Map<string, AttendanceAssignmentRow>();
     const nextDrafts: AttendanceGridDraftRow[] = [];
+    const ownJobs: ScheduleJobRow[] = [];
 
     if (attendanceRes.ok && attendanceJson?.success && Array.isArray(attendanceJson.data?.items)) {
       for (const row of attendanceJson.data.items as Array<Record<string, unknown>>) {
@@ -402,10 +405,15 @@ export default function HrEmployeeAttendancePage() {
           const assignment = assignmentFromAttendanceWorkAssignment(workAssignment);
           assignmentMap.set(assignment.id, assignment);
         }
+        const ownJob = ownJobOfAttendanceRow(row);
+        if (ownJob) ownJobs.push(ownJob);
         nextDrafts.push(buildDraftFromExistingAttendanceRow(loadedEmployee, row, loadedLeaveTypes));
       }
     }
 
+    if (ownJobs.length > 0) {
+      setJobsById((prev) => new Map([...prev, ...ownJobs.map((job) => [job.id, job] as const)]));
+    }
     setAssignments([...assignmentMap.values()]);
     setSchedulesByDate(new Map());
     runWithoutHistory(() => {
@@ -645,7 +653,13 @@ export default function HrEmployeeAttendancePage() {
         return;
       }
       const next = buildDraftForNewEmployeeDate(employee, draft.workDate ?? '', leaveTypes, assignment);
-      patchDraftRow(rowKey, { ...next, workDate: draft.workDate, entryId: draft.entryId, source: draft.source });
+      patchDraftRow(rowKey, {
+        ...next,
+        externalJobId: null,
+        workDate: draft.workDate,
+        entryId: draft.entryId,
+        source: draft.source,
+      });
     },
     [assignments, employee, leaveTypes, patchDraftRow]
   );
@@ -669,7 +683,10 @@ export default function HrEmployeeAttendancePage() {
         });
         return;
       }
-      const matchingAssignment = assignments.find((assignment) => assignment.jobId === jobId);
+      // Only a team of this day. The same job on another day has its own team and shift.
+      const matchingAssignment = schedulesByDate
+        .get(draft.workDate)
+        ?.find((assignment) => assignment.jobId === jobId);
       if (matchingAssignment) {
         onAssignmentChange(rowKey, matchingAssignment.id);
         return;
@@ -693,7 +710,7 @@ export default function HrEmployeeAttendancePage() {
         });
       })();
     },
-    [assignments, employee, jobsById, leaveTypes, mergeJobs, onAssignmentChange, patchDraftRow]
+    [employee, jobsById, leaveTypes, mergeJobs, onAssignmentChange, patchDraftRow, schedulesByDate]
   );
 
   const insertDateRow = () => {
@@ -765,14 +782,7 @@ export default function HrEmployeeAttendancePage() {
             const isAbsent = draft.status === 'ABSENT';
             return {
               employeeId: employee.id,
-              workAssignmentId: (() => {
-                if (draft.workAssignmentId) return draft.workAssignmentId;
-                if (draft.externalJobId) {
-                  const match = assignments.find((assignment) => assignment.jobId === draft.externalJobId);
-                  return match?.id ?? null;
-                }
-                return null;
-              })(),
+              ...draftJobLink(draft, schedulesByDate.get(workDate) ?? []),
               status: draft.status,
               leaveTypeId: isAbsent ? defaultUnpaidLeaveTypeId(leaveTypes) : null,
               remarks: draft.remarks?.trim() || null,

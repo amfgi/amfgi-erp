@@ -57,6 +57,19 @@ const attendanceEntryInclude = {
       },
     },
   },
+  job: {
+    select: {
+      id: true,
+      jobNumber: true,
+      site: true,
+      projectName: true,
+      projectDetails: true,
+      description: true,
+      customer: {
+        select: { name: true },
+      },
+    },
+  },
 } satisfies Prisma.AttendanceEntryInclude;
 
 type AttendanceEntryRow = Prisma.AttendanceEntryGetPayload<{ include: typeof attendanceEntryInclude }>;
@@ -204,6 +217,7 @@ export async function GET(req: Request) {
               { employee: { preferredName: { contains: search, mode: 'insensitive' } } },
               { employee: { employeeCode: { contains: search, mode: 'insensitive' } } },
               { workAssignment: { jobNumberSnapshot: { contains: search, mode: 'insensitive' } } },
+              { workAssignmentId: null, job: { jobNumber: { contains: search, mode: 'insensitive' } } },
             ],
           }
         : where;

@@ -5,7 +5,7 @@ import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { useVatRate } from '@/lib/accounting/useVatRate';
 import { formatVatPercent } from '@/lib/accounting/vatRate';
 import toast from 'react-hot-toast';
-import { GripHorizontal, Pencil, Trash2, X } from 'lucide-react';
+import { ArrowLeftRight, GripHorizontal, Pencil, Trash2, X } from 'lucide-react';
 
 import {
   PictureChrome,
@@ -1440,7 +1440,7 @@ export function QuotationSheet({
         <div className="quotation-pages flex w-full max-w-full flex-col gap-8 overflow-x-auto py-2">
           {pages.map((page, pageIndex) => (
             <article key={pageIndex} className="quotation-page quotation-pad relative mx-auto shrink-0 overflow-hidden shadow" style={{ width: '210mm', height: '297mm', maxHeight: '297mm', overflow: 'hidden', fontFamily: 'Calibri, Candara, Arial, sans-serif' }}>
-              <img src={pad} alt="" className="pointer-events-none absolute inset-0 h-full w-full object-fill" />
+              {pad ? <img src={pad} alt="" className="pointer-events-none absolute inset-0 h-full w-full object-fill" /> : null}
               <div className="relative z-[1] h-full" style={{ padding: `${LETTERHEAD_CLEAR_MM.top}mm ${LETTERHEAD_CLEAR_MM.side}mm ${LETTERHEAD_CLEAR_MM.bottom}mm` }}>
                 <div data-quotation-frame className="overflow-hidden" style={{ height: `${PAGE_INNER_MM}mm` }}>
                 {page.some((slice) => slice.id === 'header') ? (
@@ -2150,7 +2150,18 @@ function BlockView({
     return (
       <div>
         <RichText value={block.name} readOnly={readOnly} className="italic" onChange={(name) => onChange({ ...block, name })} />
-        <div className="mt-1 grid grid-cols-[1fr_38%] items-start gap-x-6">
+        <div className="relative mt-1 grid grid-cols-[1fr_38%] items-start gap-x-6">
+          {readOnly ? null : (
+            <button
+              type="button"
+              aria-label="Swap left and right names"
+              title="Swap left and right"
+              className="quotation-edit-only absolute right-[38%] top-0 z-20 inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-[#64748b] hover:bg-[#e8eef5] hover:text-[#111111]"
+              onClick={() => onChange({ ...block, left: block.right, right: block.left }, true)}
+            >
+              <ArrowLeftRight className="size-3.5" />
+            </button>
+          )}
           <div className="space-y-0.5">
             {line('left', 'name', 'font-semibold')}
             {line('left', 'phone', '')}

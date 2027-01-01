@@ -119,7 +119,7 @@ export default function LpoDraftReviewModal({ picks, onChange, onRemove, onClose
     const due = orderStatus?.onOrder[material.id];
     return (
       <li key={material.id} className="space-y-2 px-3 py-3">
-        <div className="grid gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_18rem_auto] sm:items-end">
+        <div className="grid gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_26rem_auto] sm:items-end">
           <div className="min-w-0 pr-9 sm:self-center sm:pr-0">
             <p className="break-words text-sm font-medium text-foreground">{material.name}</p>
             <p className="text-xs text-muted-foreground">
@@ -143,8 +143,7 @@ export default function LpoDraftReviewModal({ picks, onChange, onRemove, onClose
           <LpoOrderFields
             line={line}
             currency={currency}
-            onQuantity={(quantity) => change(material.id, { quantity })}
-            onPrice={(price) => change(material.id, { price })}
+            onChange={(next) => change(material.id, next)}
           />
           <Button
             type="button"
@@ -171,7 +170,7 @@ export default function LpoDraftReviewModal({ picks, onChange, onRemove, onClose
         if (!creating) onClose();
       }}
       title="Create LPO drafts"
-      description="Each box is one LPO draft for one supplier. Check the supplier, quantity and price, then create."
+      description="Each box is one LPO draft for one supplier. Check the supplier, quantity, unit and price, then create."
       size="xl"
       actions={(
         <>

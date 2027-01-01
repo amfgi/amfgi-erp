@@ -302,7 +302,7 @@ export async function POST(req: Request) {
   }
   const packed = new Set(packingUnits.map((row) => row.unitId));
   if ([parsed.data.buyingUnitId, parsed.data.sellingUnitId].some((unitId) => unitId && !packed.has(unitId))) {
-    return errorResponse('The buying or selling unit is not one of this material\'s units', 422);
+    return errorResponse('The order or selling unit is not one of this material\'s units', 422);
   }
 
   let material;

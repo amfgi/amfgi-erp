@@ -11,6 +11,7 @@ import {
   resolveDisplayedOvertimeMinutes,
   workedMinutesFromPunches,
 } from '@/lib/hr/attendanceDuration';
+import { attendanceJob } from '@/lib/hr/jobAttendance';
 import { attendanceReportStatusLabel } from '@/lib/hr/attendanceReportFormatting';
 import type { AttendanceReportBuilderRow } from '@/lib/hr/attendanceReportBuilder';
 
@@ -172,6 +173,7 @@ async function findMonthlyAttendanceRows(companyId: string, start: Date, end: Da
         earlyLeaveMinutes: true,
         employee: { select: attendanceReportEmployeeSelect },
         workAssignment: { select: attendanceReportWorkAssignmentSelect },
+        job: { select: attendanceReportWorkAssignmentSelect.job.select },
       },
     });
   } catch (error) {
@@ -198,6 +200,7 @@ async function findMonthlyAttendanceRows(companyId: string, start: Date, end: Da
         earlyLeaveMinutes: true,
         employee: { select: attendanceReportEmployeeSelect },
         workAssignment: { select: attendanceReportWorkAssignmentSelect },
+        job: { select: attendanceReportWorkAssignmentSelect.job.select },
       },
     });
 
@@ -257,6 +260,12 @@ export async function getMonthlyAttendanceReports(companyId: string, month: stri
         } | null;
       } | null;
     } | null;
+    job: {
+      jobNumber: string;
+      site: string | null;
+      projectName: string | null;
+      customer: { name: string } | null;
+    } | null;
   }>;
 
   const typeSettings = readEmployeeTypeSettingsFromCompanyData(company);
@@ -281,10 +290,12 @@ export async function getMonthlyAttendanceReports(companyId: string, month: stri
       basicHours,
       storedOvertimeMinutes: row.overtimeMinutes,
     });
-    const resolvedLocation = locationLabel(employeeType, row.workAssignment);
-    const siteName = row.workAssignment?.siteNameSnapshot || row.workAssignment?.job?.site || '';
-    const clientName = row.workAssignment?.clientNameSnapshot || row.workAssignment?.job?.customer?.name || '';
-    const jobNumber = row.workAssignment?.jobNumberSnapshot || row.workAssignment?.job?.jobNumber || '';
+    const job = attendanceJob(row);
+    const resolvedLocation =
+      (row.workAssignment ? '' : job?.site) || locationLabel(employeeType, row.workAssignment);
+    const siteName = row.workAssignment?.siteNameSnapshot || job?.site || '';
+    const clientName = row.workAssignment?.clientNameSnapshot || job?.customer?.name || '';
+    const jobNumber = row.workAssignment?.jobNumberSnapshot || job?.jobNumber || '';
 
     const reportRow: AttendanceReportRow = {
       workDate: isoDay(row.workDate),
@@ -317,9 +328,9 @@ export async function getMonthlyAttendanceReports(companyId: string, month: stri
       assignmentSiteName: siteName,
       assignmentClientName: clientName,
       assignmentProjectDetails: row.workAssignment?.projectDetailsSnapshot || '',
-      jobSiteName: row.workAssignment?.job?.site || '',
-      jobProjectName: row.workAssignment?.job?.projectName || '',
-      customerName: row.workAssignment?.job?.customer?.name || clientName,
+      jobSiteName: job?.site || '',
+      jobProjectName: job?.projectName || '',
+      customerName: job?.customer?.name || clientName,
     };
 
     const current = grouped.get(row.employeeId) ?? {

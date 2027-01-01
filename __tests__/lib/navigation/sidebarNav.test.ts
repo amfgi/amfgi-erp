@@ -77,7 +77,6 @@ describe('sidebar menu', () => {
     expect(labels(visibleGroup('hr', ['hr.leave.view']))).toEqual(['Leave Management']);
     expect(labels(visibleGroup('hr', ['hr.employee.view']))).toEqual(['Employees']);
     expect(labels(visibleGroup('operations', ['stock.production_log.view']))).toEqual([
-      'Job Tracking',
       'Production Tracker',
     ]);
   });

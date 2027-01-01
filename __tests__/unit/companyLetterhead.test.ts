@@ -1,4 +1,4 @@
-import { DEFAULT_PAD_URL, padImageUrl } from '@/lib/sales/quotationDocument';
+import { padImageUrl } from '@/lib/sales/quotationDocument';
 import {
   checkLetterheadSize,
   companyLetterheadSrc,
@@ -27,12 +27,12 @@ describe('company letterhead', () => {
     expect(readCompanyLetterhead({ letterhead: { ...letterhead, mimeType: 'text/html' } })).toBeNull();
   });
 
-  it('shows the uploaded pad on the sheet and the default pad when there is none', () => {
+  it('shows the uploaded pad on the sheet and a plain page when there is none', () => {
     const src = companyLetterheadSrc('company-1', { letterhead });
     expect(src).toBe('/api/companies/company-1/letterhead?v=drive-file-1');
     expect(padImageUrl(src)).toBe(src);
-    expect(padImageUrl(companyLetterheadSrc('company-1', {}))).toBe(DEFAULT_PAD_URL);
-    expect(padImageUrl('https://lh3.googleusercontent.com/u/0/d/abc')).toBe(DEFAULT_PAD_URL);
+    expect(padImageUrl(companyLetterheadSrc('company-1', {}))).toBeNull();
+    expect(padImageUrl('https://lh3.googleusercontent.com/u/0/d/abc')).toBeNull();
   });
 
   it('accepts only A4 portrait pages', () => {

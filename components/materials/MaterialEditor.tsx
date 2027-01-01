@@ -482,8 +482,8 @@ function MaterialForm({ material, initialRows }: { material: Material | null; in
                 disabled={packingSaved}
               />
             )}
-            <Field label="Buying unit" hint="LPOs and goods receipts start with this unit.">
-              {unitSelect('Buying unit', form.buyingUnitId, (unitId) => set('buyingUnitId', unitId))}
+            <Field label="Order unit" hint="LPOs and goods receipts start with this unit.">
+              {unitSelect('Order unit', form.buyingUnitId, (unitId) => set('buyingUnitId', unitId))}
             </Field>
             <Field label="Selling unit" hint="Proformas and invoices start with this unit.">
               {unitSelect('Selling unit', form.sellingUnitId, setSellingUnit)}

@@ -5,6 +5,7 @@ import { parseReportDateBounds } from '@/lib/reports/dateRangePresets';
 import { resolveJobBudgetContext } from '@/lib/job-costing/budgetJobContext';
 import { parseTrackableItems } from '@/lib/job-costing/progressTracking';
 import { workedMinutesFromPunches } from '@/lib/hr/attendanceDuration';
+import { onJobsWhere } from '@/lib/hr/jobAttendance';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
 
 export type MaterialLabelMode = 'name' | 'external';
@@ -333,9 +334,8 @@ async function loadJobAttendance(
   const dateFilter = buildDateFilter(start, end);
   return db.attendanceEntry.findMany({
     where: {
-      companyId,
+      ...onJobsWhere(companyId, consumptionJobIds),
       ...(dateFilter ? { workDate: dateFilter } : {}),
-      workAssignment: { jobId: { in: consumptionJobIds } },
     },
     select: {
       workDate: true,
@@ -390,7 +390,7 @@ export async function discoverJobsInRange(
     });
   };
 
-  const [txnJobs, assignmentJobs] = await Promise.all([
+  const [txnJobs, assignmentJobs, attendanceJobs] = await Promise.all([
     db.transaction.findMany({
       where: {
         companyId,
@@ -412,12 +412,23 @@ export async function discoverJobsInRange(
       select: { jobId: true },
       distinct: ['jobId'],
     }),
+    // Worked on without being in the schedule of the day.
+    db.attendanceEntry.findMany({
+      where: {
+        companyId,
+        workAssignmentId: null,
+        jobId: { not: null },
+        ...(dateFilter ? { workDate: dateFilter } : {}),
+      },
+      select: { jobId: true },
+      distinct: ['jobId'],
+    }),
   ]);
 
   for (const row of txnJobs) {
     if (row.jobId) mark(row.jobId, { hasStockTransactions: true });
   }
-  for (const row of assignmentJobs) {
+  for (const row of [...assignmentJobs, ...attendanceJobs]) {
     if (row.jobId) mark(row.jobId, { hasWorkAssignment: true });
   }
 

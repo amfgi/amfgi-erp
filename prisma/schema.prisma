@@ -992,6 +992,7 @@ model Job {
   jobCostingSnapshots    JobCostingSnapshot[]
   requiredExpertiseLinks JobRequiredExpertise[]
   workAssignments        WorkAssignment[]
+  attendanceEntries      AttendanceEntry[]
   quantityLogAdhocJobs     QuantityLogAdhocJob[]
   dispatchEntryRevisions   DispatchEntryRevision[]
   deliveryNotes            DeliveryNote[]
@@ -2749,6 +2750,8 @@ model AttendanceEntry {
   employeeId         String
   workDate           DateTime                 @db.Date
   workAssignmentId   String?
+  /// Job worked on when no team of the schedule covers it. Always null when workAssignmentId is set.
+  jobId              String?
   checkInAt          DateTime?
   checkOutAt         DateTime?
   breakStartAt       DateTime?
@@ -2773,12 +2776,14 @@ model AttendanceEntry {
   company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
   employee       Employee        @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Cascade)
   workAssignment WorkAssignment? @relation(fields: [companyId, workAssignmentId], references: [companyId, id], onDelete: Restrict)
+  job            Job?            @relation(fields: [companyId, jobId], references: [companyId, id], onDelete: Restrict)
   leaveRequest   LeaveRequest?   @relation(fields: [leaveRequestId], references: [id], onDelete: SetNull)
   leaveTypeRef   LeaveType?      @relation(fields: [companyId, leaveTypeId], references: [companyId, id], onDelete: Restrict)
 
   @@index([companyId, workDate])
   @@index([companyId, employeeId, workDate])
   @@index([companyId, workAssignmentId])
+  @@index([companyId, jobId])
   @@index([companyId, leaveTypeId])
   @@index([workflowStatus])
   @@index([leaveRequestId])

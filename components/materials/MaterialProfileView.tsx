@@ -12,7 +12,7 @@ import MaterialBatchStock from '@/components/materials/MaterialBatchStock';
 import MaterialChangeLog from '@/components/materials/MaterialChangeLog';
 import MaterialDeleteModal from '@/components/materials/MaterialDeleteModal';
 import MaterialFiles from '@/components/materials/MaterialFiles';
-import MaterialMovement, { MovementSkeleton, MovementTable, StockDifferenceNote, movementRows } from '@/components/materials/MaterialMovement';
+import MaterialMovement from '@/components/materials/MaterialMovement';
 import MaterialPriceHistory from '@/components/materials/MaterialPriceHistory';
 import { materialCard, materialHeading, materialLink } from '@/components/materials/materialStyles';
 import { MaterialSupplierLog } from '@/components/stock/MaterialSupplierLog';
@@ -45,7 +45,6 @@ import {
   useGetMaterialAssemblyQuery,
   useGetMaterialByIdQuery,
   useGetMaterialLedgerChoicesQuery,
-  useGetMaterialTransactionReportQuery,
   useGetPriceLogsQuery,
   useGetStockValuationQuery,
   useUpdateMaterialMutation,
@@ -53,7 +52,6 @@ import {
 } from '@/store/hooks';
 
 const MATERIALS_URL = '/stock/materials';
-const RECENT_ROWS = 5;
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
@@ -205,29 +203,29 @@ function Overview({
   currencyCode,
   canEdit,
   editHref,
-  onOpenMovement,
 }: {
   material: Material;
   currencyCode: string;
   canEdit: boolean;
   editHref: string;
-  onOpenMovement: () => void;
 }) {
-  const { data: report, isError } = useGetMaterialTransactionReportQuery({ materialId: material.id }, { refetchOnMountOrArgChange: 30 });
   const warehouses = warehousesWithStock(material);
   const uoms = material.materialUoms ?? [];
   const packing = uoms.filter((row) => !row.isBase);
   const missing = missingMaterialFields(material);
-  const rows = movementRows(report?.rows);
   const total = warehouses.reduce((sum, row) => sum + Math.max(row.currentStock, 0), 0);
   const hasDetails = Boolean(
     material.externalItemName || material.ids || material.description || material.dimension ||
       material.netWeight != null || material.grossWeight != null || material.allowNegativeConsumption,
   );
 
+  // Without stock there is nothing for the wide column, so the facts take the full width.
+  const hasMain =
+    Boolean(material.batchStock?.rows.length || material.batchStock?.unbatched) || warehouses.length > 1 || material.stockType === 'Stock Assembly';
+
   return (
-    <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
-      <div className="flex min-w-0 flex-col gap-5">
+    <div className={cn('grid items-start gap-5', hasMain && 'lg:grid-cols-[minmax(0,1fr)_20rem]')}>
+      <div className={cn('flex min-w-0 flex-col gap-5', !hasMain && 'hidden')}>
         <MaterialBatchStock material={material} currencyCode={currencyCode} />
 
         {warehouses.length > 1 ? (
@@ -255,31 +253,6 @@ function Overview({
           </section>
         ) : null}
 
-        <section className={cn(materialCard, 'p-5 sm:p-6')}>
-          <div className="flex items-center justify-between gap-3">
-            <h2 className={materialHeading}>Recent movement</h2>
-            {rows.length > RECENT_ROWS ? (
-              <button type="button" className={materialLink} data-nav-href={profileHref(material.id, 'movement')} onClick={onOpenMovement}>
-                View all {rows.length}
-              </button>
-            ) : null}
-          </div>
-          <div className="mt-1">
-            {isError ? (
-              <p className="py-2 text-sm text-muted-foreground">Could not load stock movement.</p>
-            ) : !report ? (
-              <MovementSkeleton />
-            ) : rows.length === 0 ? (
-              <p className="py-2 text-sm text-muted-foreground">No stock movement yet. Receipts and dispatches show up here.</p>
-            ) : (
-              <>
-                <MovementTable rows={rows.slice(0, RECENT_ROWS)} />
-                <StockDifferenceNote difference={report.stockDifference} unit={material.unit} />
-              </>
-            )}
-          </div>
-        </section>
-
         {material.stockType === 'Stock Assembly' ? <AssemblyCard material={material} currencyCode={currencyCode} /> : null}
       </div>
 
@@ -299,7 +272,7 @@ function Overview({
                   />
                 );
               })}
-              <Fact label="Bought in" value={tradeUom(material, 'buying')?.unitName ?? material.unit} />
+              <Fact label="Order unit" value={tradeUom(material, 'buying')?.unitName ?? material.unit} />
               <Fact label="Sold in" value={tradeUom(material, 'selling')?.unitName ?? material.unit} />
             </dl>
           </section>
@@ -506,7 +479,7 @@ export default function MaterialProfileView({ materialId }: { materialId: string
       </div>
 
       {tab === 'overview' ? (
-        <Overview material={material} currencyCode={currencyCode} canEdit={canEdit} editHref={editHref} onOpenMovement={() => openTab('movement')} />
+        <Overview material={material} currencyCode={currencyCode} canEdit={canEdit} editHref={editHref} />
       ) : null}
       {tab === 'movement' ? <MaterialMovement materialId={materialId} /> : null}
       {tab === 'suppliers' ? (

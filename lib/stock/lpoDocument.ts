@@ -8,7 +8,7 @@
 import { FALLBACK_CURRENCY, findCurrency } from '@/lib/money/currencies';
 import { cleanDocumentCurrency, documentCode, documentDecimals, isForeign, priceInDocument, type DocumentCurrency } from '@/lib/money/documentCurrency';
 import { vatFils } from '@/lib/accounting/vatRate';
-import { DEFAULT_TRN, looseHtml, plainText, sanitizeRichText, type RichText } from '@/lib/sales/quotationDocument';
+import { looseHtml, plainText, sanitizeRichText, type RichText } from '@/lib/sales/quotationDocument';
 import { filsInWords, filsText, readNumber, richLines } from '@/lib/sales/proformaDocument';
 
 export { filsText, richLines };
@@ -212,7 +212,7 @@ export function emptyLpoDocument(input?: {
     supplier: { name: '', address: '', contact: '', trn: '' },
     shipTo: companyShipTo(input?.company),
     warehouseId: input?.warehouseId ?? '',
-    companyTrn: input?.company?.trn ?? DEFAULT_TRN,
+    companyTrn: input?.company?.trn ?? '',
     terms: [
       { id: newId(), label: 'Payment Terms', value: 'Due on receipt' },
       { id: newId(), label: 'Delivery', value: '' },

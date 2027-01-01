@@ -21,6 +21,7 @@ import { useGlobalContextMenu } from '@/providers/ContextMenuProvider';
 import { NEW_PRINT_TEMPLATE_SESSION_KEY } from '@/lib/utils/printTemplateSession';
 import {
   readCompanyDocumentTemplates,
+  setDefaultDocumentTemplate,
   writeCompanyDocumentTemplates,
 } from '@/lib/utils/companyPrintTemplates';
 import { createWorkScheduleTemplateDraft } from '@/lib/utils/documentDefaults';
@@ -160,11 +161,8 @@ export function PrintFormatSettingsPanel() {
   };
 
   const handleSetDefault = async (index: number) => {
-    const itemType = templates[index].itemType;
-    const newTemplates = templates.map((t, i) => ({
-      ...t,
-      isDefault: t.itemType === itemType && i === index,
-    }));
+    const makeDefault = !templates[index].isDefault;
+    const newTemplates = setDefaultDocumentTemplate(templates, index, makeDefault);
 
     if (!session?.user?.activeCompanyId) return;
     setTplSaving(true);
@@ -180,7 +178,7 @@ export function PrintFormatSettingsPanel() {
       if (res.ok) {
         setTemplates(newTemplates);
         setCompanyPrintTemplatesRaw(writeCompanyDocumentTemplates(companyPrintTemplatesRaw, newTemplates));
-        toast.success('Default template set');
+        toast.success(makeDefault ? 'Default template set' : 'Default removed');
       } else {
         toast.error('Failed to set default');
       }

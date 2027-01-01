@@ -10,7 +10,7 @@ import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { orderLine, orderLineProblem, type OrderPick } from '@/lib/stock/lpoOrderList';
 import { useGetLpoSupplierOptionsQuery } from '@/store/hooks';
 
-/** Supplier, quantity and price for one low stock item, before it joins the list to order. */
+/** Supplier, quantity, unit and price for one low stock item, before it joins the list to order. */
 export default function AddToLpoModal({ pick: initial, listed, onClose, onAdd }: {
   pick: OrderPick;
   /** It is on the list already, so this changes it. */
@@ -79,8 +79,7 @@ export default function AddToLpoModal({ pick: initial, listed, onClose, onAdd }:
           <LpoOrderFields
             line={line}
             currency={currency}
-            onQuantity={(quantity) => setPick((current) => ({ ...current, quantity }))}
-            onPrice={(price) => setPick((current) => ({ ...current, price }))}
+            onChange={(next) => setPick((current) => ({ ...current, ...next }))}
           />
           {problem ? <p className="text-sm text-destructive">{problem}</p> : null}
         </div>

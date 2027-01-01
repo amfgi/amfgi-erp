@@ -57,7 +57,7 @@ export function addItemsToSheet(document: LpoDocument, items: LpoDraftItem[]): {
     const existing = next.rows.find((row) => row.materialId === item.materialId);
     if (existing) {
       if (existing.quantityUomId !== item.quantityUomId && existing.unit !== item.unit) {
-        return { problem: `${item.name} is already on this draft in ${existing.unit}. Change its quantity on the draft.` };
+        return { problem: `${item.name} is already on this draft in ${existing.unit}. Choose ${existing.unit} here, or change it on the draft.` };
       }
       const total = (readNumber(existing.quantity) ?? 0) + (item.quantity ?? 0);
       const quantity = total > 0 ? String(Number(total.toFixed(3))) : '';

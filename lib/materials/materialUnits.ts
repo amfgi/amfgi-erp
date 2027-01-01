@@ -92,7 +92,7 @@ export async function saveTradeUnits(
   const uomId = (unitId: string | null | undefined) => {
     if (!unitId) return unitId === undefined ? undefined : null;
     const row = uoms.find((entry) => entry.unitId === unitId);
-    if (!row) throw new Error('The buying or selling unit is not one of this material\'s units');
+    if (!row) throw new Error('The order or selling unit is not one of this material\'s units');
     return row.isBase ? null : row.id;
   };
   await tx.material.update({

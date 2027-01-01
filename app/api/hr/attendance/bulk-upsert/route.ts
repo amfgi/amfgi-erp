@@ -12,12 +12,15 @@ import {
 } from '@/lib/hr/attendanceBasicHours';
 import { ensureLeaveTypesReady } from '@/lib/hr/seedLeaveTypes';
 import { workedMinutesFromPunches } from '@/lib/hr/attendanceDuration';
+import { ownJobIdToSave } from '@/lib/hr/jobAttendance';
 import { dubaiWallTimeToUtc, parseTimeCell } from '@/lib/hr/dubaiShift';
 import { z } from 'zod';
 
 const RowSchema = z.object({
   employeeId: z.string().min(1),
   workAssignmentId: z.string().optional().nullable(),
+  /** Job that is not in the schedule of the day. Left out, the stored one stays. */
+  jobId: z.string().optional().nullable(),
   status: z.enum(['PRESENT', 'ABSENT']),
   leaveTypeId: z.string().optional().nullable(),
   remarks: z.string().max(2000).optional().nullable(),
@@ -72,7 +75,9 @@ export async function POST(req: Request) {
     ...new Set(parsed.data.rows.map((r) => r.workAssignmentId).filter((x): x is string => Boolean(x))),
   ];
 
-  const [company, employees, assignments, existing, leaveTypes] = await Promise.all([
+  const jobIds = [...new Set(parsed.data.rows.map((r) => r.jobId).filter((x): x is string => Boolean(x)))];
+
+  const [company, employees, assignments, existing, leaveTypes, jobsFound] = await Promise.all([
     prisma.company.findUnique({ where: { id: companyId }, select: { hrEmployeeTypeSettings: true, printTemplates: true } }),
     prisma.employee.findMany({
       where: { companyId, id: { in: employeeIds } },
@@ -95,13 +100,16 @@ export async function POST(req: Request) {
         workflowStatus: true,
         basicHours: true,
         source: true,
+        jobId: true,
       },
     }),
     prisma.leaveType.findMany({
       where: { companyId, isActive: true },
       select: { id: true, code: true, rules: true },
     }),
+    jobIds.length ? prisma.job.count({ where: { companyId, id: { in: jobIds } } }) : Promise.resolve(0),
   ]);
+  if (jobsFound !== jobIds.length) return errorResponse('A selected job was not found in this company', 422);
   const typeSettings = readEmployeeTypeSettingsFromCompanyData(company);
 
   const empById = new Map(employees.map((e) => [e.id, e]));
@@ -173,6 +181,12 @@ export async function POST(req: Request) {
       employeeId: row.employeeId,
       workDate,
       workAssignmentId: row.workAssignmentId || null,
+      jobId: ownJobIdToSave({
+        status: resolvedStatus,
+        workAssignmentId: row.workAssignmentId,
+        requestedJobId: row.jobId,
+        storedJobId: existingRow?.jobId,
+      }),
       checkInAt,
       checkOutAt,
       breakStartAt: breakInAt,

@@ -12,11 +12,13 @@ import {
 } from '@/lib/utils/printTemplateSession';
 import { createWorkScheduleTemplateDraft } from '@/lib/utils/documentDefaults';
 import { readCompanyDocumentTemplates } from '@/lib/utils/companyPrintTemplates';
+import { waitForPrintImages } from '@/lib/print/printEnvironment';
+import { withPrintLetterhead } from '@/lib/utils/companyLetterhead';
 
 type PrintState =
   | { status: 'loading' }
   | { status: 'missing' }
-  | { status: 'ready'; payload: WorkSchedulePrintPayload; template: DocumentTemplate };
+  | { status: 'ready'; payload: WorkSchedulePrintPayload; template: DocumentTemplate; letterheadUrl: string };
 
 export default function WorkSchedulePrintPage() {
   const searchParams = useSearchParams();
@@ -28,12 +30,15 @@ export default function WorkSchedulePrintPage() {
       ? 'A4 landscape'
       : 'A4 portrait';
 
-  const resolveTemplateForCompany = async (companyId: string, workDate: string): Promise<DocumentTemplate | null> => {
+  const resolvePrintFormat = async (
+    companyId: string,
+    workDate: string,
+  ): Promise<{ template: DocumentTemplate; letterheadUrl: string } | null> => {
     try {
       const companyRes = await fetch(`/api/companies/${companyId}`, { cache: 'no-store' });
       if (!companyRes.ok) return null;
       const companyJson = await companyRes.json();
-      const company = companyJson.data ?? companyJson;
+      const company = withPrintLetterhead(companyJson.data ?? companyJson);
       const templates = (() => {
         const parsed = readCompanyDocumentTemplates(company?.printTemplates);
         if (parsed.length > 0) return parsed;
@@ -42,11 +47,11 @@ export default function WorkSchedulePrintPage() {
         }
         return [];
       })();
-      return (
-        templates.find((template) => template.itemType === 'work-schedule' && template.isDefault) ??
-        templates.find((template) => template.itemType === 'work-schedule') ??
-        createWorkScheduleTemplateDraft(`template-${Date.now()}`, `Work Schedule PDF - ${workDate}`)
-      );
+      const template =
+        templates.find((item) => item.itemType === 'work-schedule' && item.isDefault) ??
+        templates.find((item) => item.itemType === 'work-schedule') ??
+        createWorkScheduleTemplateDraft(`template-${Date.now()}`, `Work Schedule PDF - ${workDate}`);
+      return { template, letterheadUrl: company.letterheadUrl };
     } catch {
       return null;
     }
@@ -64,11 +69,11 @@ export default function WorkSchedulePrintPage() {
             broadcastChannel.onmessage = async (event: MessageEvent<{ type?: string; payload?: WorkSchedulePrintPayload }>) => {
               if (event.data?.type !== 'work-schedule-print-payload' || !event.data.payload) return;
               if (requestedJobId && event.data.payload.printJobId !== requestedJobId) return;
-              const template = await resolveTemplateForCompany(
+              const format = await resolvePrintFormat(
                 event.data.payload.companyId,
                 event.data.payload.workDate,
               );
-              if (!template) {
+              if (!format) {
                 setState({ status: 'missing' });
                 broadcastChannel?.close();
                 return;
@@ -76,7 +81,7 @@ export default function WorkSchedulePrintPage() {
               setState({
                 status: 'ready',
                 payload: event.data.payload,
-                template,
+                ...format,
               });
               broadcastChannel?.close();
             };
@@ -97,11 +102,11 @@ export default function WorkSchedulePrintPage() {
             broadcastChannel.onmessage = async (event: MessageEvent<{ type?: string; payload?: WorkSchedulePrintPayload }>) => {
               if (event.data?.type !== 'work-schedule-print-payload' || !event.data.payload) return;
               if (requestedJobId && event.data.payload.printJobId !== requestedJobId) return;
-              const template = await resolveTemplateForCompany(
+              const format = await resolvePrintFormat(
                 event.data.payload.companyId,
                 event.data.payload.workDate,
               );
-              if (!template) {
+              if (!format) {
                 setState({ status: 'missing' });
                 broadcastChannel?.close();
                 return;
@@ -109,7 +114,7 @@ export default function WorkSchedulePrintPage() {
               setState({
                 status: 'ready',
                 payload: event.data.payload,
-                template,
+                ...format,
               });
               broadcastChannel?.close();
             };
@@ -118,11 +123,11 @@ export default function WorkSchedulePrintPage() {
           }
           return;
         }
-        const template = await resolveTemplateForCompany(
+        const format = await resolvePrintFormat(
           String(payload.companyId),
           String(payload.workDate),
         );
-        if (!template) {
+        if (!format) {
           setState({ status: 'missing' });
           return;
         }
@@ -135,7 +140,7 @@ export default function WorkSchedulePrintPage() {
             workDate: String(payload.workDate),
             savedAt: String(payload.savedAt ?? new Date().toISOString()),
           },
-          template,
+          ...format,
         });
       } catch {
         setState({ status: 'missing' });
@@ -153,10 +158,15 @@ export default function WorkSchedulePrintPage() {
     if (state.status !== 'ready') return;
     const title = `Work Schedule - ${state.payload.workDate}`;
     document.title = title;
-    const timer = window.setTimeout(() => {
-      window.print();
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      await waitForPrintImages();
+      if (!cancelled) window.print();
     }, 350);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [state]);
 
   const helperText = useMemo(
@@ -257,7 +267,10 @@ export default function WorkSchedulePrintPage() {
       <div className="mx-auto flex max-w-6xl justify-center px-4 py-6 print:px-0 print:py-0">
         <DocumentRenderer
           template={state.template}
-          data={state.payload.previewData}
+          data={{
+            ...state.payload.previewData,
+            company: { ...state.payload.previewData.company, letterheadUrl: state.letterheadUrl },
+          }}
           mode="print"
         />
       </div>

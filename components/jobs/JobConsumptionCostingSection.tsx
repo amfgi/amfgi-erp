@@ -3,7 +3,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import toast from 'react-hot-toast';
-import * as XLSX from 'xlsx-js-style';
 
 import {
   jobNumberCell,
@@ -14,18 +13,20 @@ import {
   signedPercent,
   varianceTone,
 } from '@/components/jobs/details/JobDetailsParts';
+import { JobExportMenu, useJobReportHead } from '@/components/jobs/details/JobExport';
 import type { JobCosting } from '@/components/jobs/details/useJobCosting';
 import { materialCard, materialHeading } from '@/components/materials/materialStyles';
 import { ListTable } from '@/components/ui/ListTable';
 import { Button } from '@/components/ui/shadcn/button';
 import { Skeleton } from '@/components/ui/shadcn/skeleton';
-import { useSingleFlight } from '@/hooks/useSingleFlight';
 import { COSTING_METHODS, shortDay, variancePercent } from '@/lib/jobs/jobCosting';
+import { budgetReport } from '@/lib/jobs/jobReports';
 import { formatQuantity } from '@/lib/materials/materialProfile';
 import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { useCanViewMaterialCost } from '@/lib/permissions/useCanViewMaterialCost';
 import { cn } from '@/lib/utils';
 import { formatDate, formatDateTime } from '@/lib/utils/formatters';
+import type { Job } from '@/store/api/endpoints/jobs';
 
 /** Room the other columns need, and one day column, in px. Days that do not fit open under the row. */
 const TABLE_WIDTH = { withBudget: 790, withoutBudget: 480 };
@@ -55,11 +56,6 @@ function dateColumnHeading(key: string) {
 function actualQtyTone(actual: number, budget: number, showBudget: boolean) {
   if (!showBudget || Math.abs(actual - budget) < 0.0005) return '';
   return varianceTone(actual > budget ? 1 : -1);
-}
-
-function actualQtyExcelColor(actual: number, budget: number, showBudget: boolean) {
-  if (!showBudget || Math.abs(actual - budget) < 0.0005) return '334155';
-  return actual < budget ? '047857' : 'E11D48';
 }
 
 /** The report as it is printed: every day in a column of its own. Only its markup is used, so it has no screen styles. */
@@ -171,15 +167,18 @@ function DayList({ days, unit, withYear }: { days: Array<[string, number]>; unit
   );
 }
 
-export default function JobConsumptionCostingSection({ costing, scopeNote }: {
+export default function JobConsumptionCostingSection({ job, costing, scopeNote, jobsNote }: {
+  job: Job;
   costing: JobCosting;
-  /** Which jobs are counted, for the printed report. */
+  /** Which jobs are counted, for the printed report and the export. */
   scopeNote: string | null;
+  /** The numbers of the counted jobs, when there is more than one. */
+  jobsNote: string | null;
 }) {
   const currencyCode = useCompanyCurrency();
   const showCost = useCanViewMaterialCost();
   const showCostVariance = showCost && costing.hasBudget;
-  const excelExport = useSingleFlight();
+  const reportHead = useJobReportHead(job);
   const { method, setMethod, loading, data, rows, totals, dateKeys, unitTotals: quantityTotals, hasBudget: showBudgetColumns, budgetProblem } = costing;
   const tableRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -196,7 +195,6 @@ export default function JobConsumptionCostingSection({ costing, scopeNote }: {
     return () => observer.disconnect();
   }, []);
 
-  const shownDateKeys = dateKeys.length > 0 ? dateKeys : [''];
   const withYear = new Set(dateKeys.map((key) => key.slice(0, 4))).size > 1;
   const tableWidth = showBudgetColumns ? TABLE_WIDTH.withBudget : TABLE_WIDTH.withoutBudget;
   const daysFit = width >= tableWidth + dateKeys.length * (withYear ? DAY_WIDTH.withYear : DAY_WIDTH.short);
@@ -226,119 +224,6 @@ export default function JobConsumptionCostingSection({ costing, scopeNote }: {
     ) : (
       name
     );
-
-  const handleExportExcel = () => {
-    if (!data) return;
-    const headers = [
-      'Material',
-      'Unit',
-      ...shownDateKeys.map(dateColumnHeading),
-      'Actual Qty',
-      ...(showBudgetColumns ? ['Budget Qty', 'Qty Variance'] : []),
-      ...(showCostVariance ? ['Budget Cost'] : []),
-      ...(showCost ? ['Actual Cost'] : []),
-      ...(showCostVariance ? ['Cost Variance'] : []),
-    ];
-    const actualQtyIndex = 2 + shownDateKeys.length;
-    const body = rows.map((row) => {
-      const qtyVar = row.actualQty - row.budgetQty;
-      const costVar = row.actualCost - row.budgetCost;
-      return [
-        row.materialName,
-        row.unit,
-        ...shownDateKeys.map((key) => (key ? (row.dispatchByDate[key]?.qty ?? '') : '')),
-        row.actualQty,
-        ...(showBudgetColumns ? [row.budgetQty, qtyVar] : []),
-        ...(showCostVariance ? [row.budgetCost] : []),
-        ...(showCost ? [row.actualCost] : []),
-        ...(showCostVariance ? [costVar] : []),
-      ];
-    });
-    const blankLead = Array<string>(1 + shownDateKeys.length + (showBudgetColumns ? 3 : 1)).fill('');
-    const totalsRow: Array<string | number> = [
-      'Totals',
-      ...blankLead,
-      ...(showBudgetColumns ? [totals.totalBudget] : []),
-      totals.totalActual,
-      ...(showBudgetColumns ? [totals.totalVariance] : []),
-    ];
-    const valueTail = Array<string>(headers.length - shownDateKeys.length - 3).fill('');
-    const totalQtyRows = quantityTotals.map((total): Array<string | number> => [
-      'Total qty',
-      total.unit,
-      ...shownDateKeys.map((key) => total.byDate[key] ?? 0),
-      total.totalQty,
-      ...valueTail,
-    ]);
-    const sheetRows: Array<Array<string | number>> = [
-      ['Budget vs Consumption Report'],
-      ['Job Number', data.job.jobNumber, 'Customer', data.job.customer ?? '', 'Method', method],
-      ['Description', data.job.description ?? '', 'Generated', formatDateTime(new Date())],
-      [],
-      headers,
-      ...body,
-      ...(showCost ? [totalsRow] : []),
-      ...totalQtyRows,
-    ];
-    const sheet = XLSX.utils.aoa_to_sheet(sheetRows);
-    const lastCol = Math.max(headers.length - 1, 5);
-    sheet['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: lastCol } }];
-    sheet['!cols'] = headers.map((header, index) => ({
-      wch: index === 0 ? 28 : index < 2 + shownDateKeys.length ? 16 : Math.max(12, header.length + 1),
-    }));
-    const headerRow = 4;
-    const border = {
-      top: { style: 'thin', color: { rgb: 'CBD5E1' } },
-      bottom: { style: 'thin', color: { rgb: 'CBD5E1' } },
-      left: { style: 'thin', color: { rgb: 'CBD5E1' } },
-      right: { style: 'thin', color: { rgb: 'CBD5E1' } },
-    };
-    for (let col = 0; col < headers.length; col += 1) {
-      const headerCell = sheet[XLSX.utils.encode_cell({ r: headerRow, c: col })];
-      if (headerCell) {
-        headerCell.s = {
-          font: { name: 'Calibri', bold: true, sz: 10, color: { rgb: '0F172A' } },
-          fill: { patternType: 'solid', fgColor: { rgb: 'F1F5F9' } },
-          alignment: { horizontal: col < 2 ? 'left' : 'right', vertical: 'center' },
-          border,
-        };
-      }
-    }
-    rows.forEach((row, index) => {
-      const cell = sheet[XLSX.utils.encode_cell({ r: headerRow + 1 + index, c: actualQtyIndex })];
-      if (!cell) return;
-      cell.s = {
-        font: { name: 'Calibri', color: { rgb: actualQtyExcelColor(row.actualQty, row.budgetQty, showBudgetColumns) } },
-        alignment: { horizontal: 'right' },
-        border,
-      };
-    });
-    const paintFooter = (rowIndex: number, fill: string) => {
-      for (let col = 0; col < headers.length; col += 1) {
-        const address = XLSX.utils.encode_cell({ r: rowIndex, c: col });
-        if (!sheet[address]) sheet[address] = { t: 's', v: '' };
-        sheet[address].s = {
-          font: { name: 'Calibri', bold: true, sz: 10, color: { rgb: '0F172A' } },
-          fill: { patternType: 'solid', fgColor: { rgb: fill } },
-          border,
-        };
-      }
-    };
-    const totalsExcelRow = headerRow + 1 + rows.length;
-    if (showCost) paintFooter(totalsExcelRow, 'ECFDF5');
-    quantityTotals.forEach((_, index) => paintFooter(totalsExcelRow + (showCost ? 1 : 0) + index, 'F0F9FF'));
-    const book = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(book, sheet, 'Budget vs consumption');
-    const raw = XLSX.write(book, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
-    const blob = new Blob([raw], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `budget-vs-consumption-${data.job.jobNumber}.xlsx`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-    toast.success('Report exported to Excel');
-  };
 
   const handlePrint = () => {
     const printContent = document.getElementById('job-consumption-print-content');
@@ -420,16 +305,7 @@ export default function JobConsumptionCostingSection({ costing, scopeNote }: {
           <Button variant="secondary" size="sm" type="button" onClick={handlePrint} disabled={loading || !data}>
             Print
           </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            type="button"
-            onClick={() => void excelExport.run(handleExportExcel)}
-            loading={excelExport.pending}
-            disabled={loading || !data}
-          >
-            Export Excel
-          </Button>
+          <JobExportMenu build={(kind) => budgetReport({ ...reportHead, scope: [jobsNote, scopeNote].filter(Boolean).join('. ') }, costing, showCost, kind)} disabled={loading || !data} />
         </div>
       </div>
 

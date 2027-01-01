@@ -1,5 +1,7 @@
 import type { JobRecordSource, JobStatus, PrismaClient } from '@prisma/client';
 
+import { onJobsWhere } from '@/lib/hr/jobAttendance';
+
 export type JobDeleteLinkCategory =
   | 'variations'
   | 'transactions'
@@ -112,9 +114,7 @@ export async function checkJobDeleteEligibility(
     prisma.deliveryNote.count({ where: { companyId, jobId } }),
     prisma.deliveryNote.count({ where: { companyId, referenceJobId: jobId } }),
     prisma.workAssignment.count({ where: { companyId, jobId } }),
-    prisma.attendanceEntry.count({
-      where: { companyId, workAssignment: { jobId } },
-    }),
+    prisma.attendanceEntry.count({ where: onJobsWhere(companyId, [jobId]) }),
     prisma.quantityLogAdhocJob.count({ where: { companyId, jobId } }),
     prisma.jobCostingSnapshot.count({ where: { companyId, jobId } }),
     prisma.jobItemProgressEntry.count({

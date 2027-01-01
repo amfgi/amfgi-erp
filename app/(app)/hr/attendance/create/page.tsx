@@ -30,7 +30,9 @@ import {
 import { useJobLiveUpdate } from '@/lib/jobs/jobLiveUpdate';
 import {
   combineAttendancePunchTimesToIso,
+  draftJobLink,
   incompletePunchPatternReason,
+  ownJobOfAttendanceRow,
   attachScheduleTimingBaseline,
   attachScheduleBaselines,
   resolveScheduleDefaultPunchTimes,
@@ -617,11 +619,13 @@ function buildDraftFromExistingRow(
   // Existing rows must show stored punches only — do not refill from schedule/default
   // timing, or cleared break/duty times reappear after save + reload.
   const workAssignmentId = String((existingAssignment?.id as string | undefined) ?? '');
+  const ownJob = ownJobOfAttendanceRow(row);
   return attachScheduleBaselines(
     sanitizeAbsentDraft({
       employeeId: employee.id,
       workAssignmentId,
-      jobNumber: String((existingAssignment?.jobNumberSnapshot as string | undefined) ?? ''),
+      externalJobId: ownJob?.id ?? null,
+      jobNumber: String((existingAssignment?.jobNumberSnapshot as string | undefined) ?? ownJob?.jobNumber ?? ''),
       status: normalized.status,
       leaveTypeId: normalized.leaveTypeId,
       basicHours,
@@ -943,6 +947,7 @@ export default function AttendanceCreatePage() {
 
       const existingByEmp = new Map<string, Record<string, unknown>>();
       const existingEmployees = new Map<string, EmployeeRow>();
+      const ownJobs: ScheduleJobRow[] = [];
       if (attendanceRes.ok && attendanceJson?.success && Array.isArray(attendanceJson.data)) {
         for (const row of attendanceJson.data as Array<Record<string, unknown>>) {
           const employee = (row.employee as Record<string, unknown> | null) ?? null;
@@ -967,6 +972,8 @@ export default function AttendanceCreatePage() {
           if (workAssignment && assignmentId && !asgs.some((item) => item.id === assignmentId)) {
             asgs.push(assignmentFromAttendanceWorkAssignment(workAssignment));
           }
+          const ownJob = ownJobOfAttendanceRow(row);
+          if (ownJob) ownJobs.push(ownJob);
         }
       }
 
@@ -1034,6 +1041,9 @@ export default function AttendanceCreatePage() {
         }
       }
 
+      if (ownJobs.length > 0) {
+        setJobsById((prev) => new Map([...prev, ...ownJobs.map((job) => [job.id, job] as const)]));
+      }
       setEmployees([...nextEmployees.values()]);
       setOnLeaveEmployees(loadedOnLeaveEmployees);
       runWithoutHistory(() => {
@@ -1567,14 +1577,7 @@ export default function AttendanceCreatePage() {
         const isAbsent = draft.status === 'ABSENT';
         return {
           employeeId: draft.employeeId,
-          workAssignmentId: (() => {
-            if (draft.workAssignmentId) return draft.workAssignmentId;
-            if (draft.externalJobId) {
-              const match = assignments.find((assignment) => assignment.jobId === draft.externalJobId);
-              return match?.id ?? null;
-            }
-            return null;
-          })(),
+          ...draftJobLink(draft, assignments),
           status: draft.status,
           leaveTypeId: isAbsent ? defaultUnpaidLeaveTypeId(leaveTypes) : null,
           remarks: draft.remarks?.trim() || null,

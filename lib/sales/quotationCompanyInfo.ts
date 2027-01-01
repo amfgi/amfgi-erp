@@ -8,12 +8,12 @@ export type QuotationCompanyInfo = {
   right: QuotationSigner;
 };
 
-/** Used until a company saves its own details. */
-export const DEFAULT_QUOTATION_COMPANY_INFO: QuotationCompanyInfo = {
-  trn: '100364593200003',
-  companyName: 'AL MURAQIB FIBER GLASS INDUSTRY LLC.',
-  left: { name: 'M. N. Amin', phone: '05 4400 9905', title: 'Head of Sales', email: 'amin@almuraqib.ae' },
-  right: { name: 'Kamrul Hasan', phone: '05 4400 9929', title: 'Managing Director', email: 'kamrul@almuraqib.ae' },
+/** Used until a company saves its own details. Stays empty, so no company shows another company's. */
+export const EMPTY_QUOTATION_COMPANY_INFO: QuotationCompanyInfo = {
+  trn: '',
+  companyName: '',
+  left: { name: '', phone: '', title: '', email: '' },
+  right: { name: '', phone: '', title: '', email: '' },
 };
 
 function asRecord(value: unknown): Record<string, unknown> {

@@ -75,7 +75,7 @@ const CHANGE_LABELS: Record<string, string> = {
   reorderLevel: 'Reorder level',
   salePrice: 'Sale price',
   minSalePrice: 'Minimum sale price',
-  buyingUnit: 'Buying unit',
+  buyingUnit: 'Order unit',
   sellingUnit: 'Selling unit',
   netWeight: 'Net weight',
   grossWeight: 'Gross weight',

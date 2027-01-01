@@ -346,10 +346,12 @@ export const transactionsApi = appApi.injectEndpoints({
   endpoints: (builder) => ({
     getTransactionsByJob: builder.query<
       { items: Transaction[]; total: number },
-      { jobId: string; jobIds?: string[]; limit?: number; offset?: number }
+      { jobId: string; jobIds?: string[]; limit?: number; offset?: number; since?: string; before?: string }
     >({
-      query: ({ jobId, jobIds, limit = 100, offset = 0 }) => {
+      query: ({ jobId, jobIds, limit = 100, offset = 0, since, before }) => {
         const params = new URLSearchParams({ withTotal: '1', offset: String(offset) });
+        if (since) params.set('since', since);
+        if (before) params.set('before', before);
         if (jobIds && jobIds.length > 0) {
           jobIds.forEach((id) => params.append('jobIds', id));
         } else {
@@ -667,6 +669,7 @@ export const transactionsApi = appApi.injectEndpoints({
 
 export const {
   useGetTransactionsByJobQuery,
+  useLazyGetTransactionsByJobQuery,
   useAddTransactionMutation,
   useAddBatchTransactionMutation,
   useDeleteTransactionMutation,

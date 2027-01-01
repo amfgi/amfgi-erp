@@ -45,6 +45,10 @@ export async function GET(req: Request) {
   const offset = Math.max(0, Math.trunc(Number(searchParams.get('offset') ?? 0)) || 0);
   /** Answers with { items, total } in place of the plain list. */
   const withTotal = searchParams.get('withTotal') === '1';
+  /** Entries from the moment `since` up to, but not at, the moment `before`. */
+  const since = searchParams.get('since');
+  const before = searchParams.get('before');
+  if ([since, before].some((value) => value && Number.isNaN(Date.parse(value)))) return errorResponse('Invalid date', 400);
 
   try {
     const companyId = session.user.activeCompanyId;
@@ -60,6 +64,7 @@ export async function GET(req: Request) {
       companyId,
       jobId: jobFilter,
       type: type ? (type as TransactionFilterType) : undefined,
+      date: since || before ? { gte: since ? new Date(since) : undefined, lt: before ? new Date(before) : undefined } : undefined,
     };
 
     const transactions = await prisma.transaction.findMany({

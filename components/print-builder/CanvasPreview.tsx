@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import type { DocumentTemplate, DocumentSection, SectionCanvasRect } from '@/lib/types/documentTemplate';
 import { getCanvasMoveIndicesForSection, isSectionLocked } from '@/lib/types/documentTemplate';
 import type { AnyTemplateDataContext } from '@/lib/utils/templateData';
+import { companyPadMode, fitTemplateToPad } from '@/lib/print/printLetterhead';
 import { DocumentRenderer } from './DocumentRenderer';
 import {
   getPageDimensionsMm,
@@ -81,7 +82,7 @@ const RULER_GUTTER = 18;
  * Preview: flow layout with measured overlays, or canvas mode with drag + corner resize.
  */
 export function CanvasPreview({
-  template,
+  template: savedTemplate,
   data,
   selectedIdx,
   onSelectSection,
@@ -96,6 +97,14 @@ export function CanvasPreview({
   snapEnabled = true,
   allowShrinkBelowContent = false,
 }: CanvasPreviewProps) {
+  const letterheadUrl = (data as { company?: { letterheadUrl?: string } }).company?.letterheadUrl;
+  const template = useMemo(
+    () =>
+      companyPadMode(savedTemplate, letterheadUrl) === 'page'
+        ? fitTemplateToPad(savedTemplate, { keepRects: true })
+        : savedTemplate,
+    [savedTemplate, letterheadUrl]
+  );
   const outerBg =
     workspaceBackground === 'transparent'
       ? 'transparent'

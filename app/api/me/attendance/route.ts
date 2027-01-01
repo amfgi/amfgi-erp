@@ -55,6 +55,7 @@ export async function GET(req: Request) {
           },
         },
       },
+      job: { select: { jobNumber: true, site: true } },
     },
     orderBy: { workDate: 'desc' },
     take: 500,

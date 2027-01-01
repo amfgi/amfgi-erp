@@ -16,7 +16,12 @@ const PAGE_SIZE = 100;
 /** Entries that take stock out. The others bring it back. */
 const OUT_TYPES = ['STOCK_OUT', 'TRANSFER_OUT'];
 
-type Scope = { jobId: string; jobIds?: string[] };
+export function takesStockOut(type: string) {
+  return OUT_TYPES.includes(type);
+}
+
+/** `since` and `before` are moments. Without them every date is shown. */
+type Scope = { jobId: string; jobIds?: string[]; since?: string; before?: string };
 
 function LedgerRows({ scope, offset, limit, short }: { scope: Scope; offset: number; limit: number; short: boolean }) {
   const { data, isError } = useGetTransactionsByJobQuery({ ...scope, limit, offset }, { refetchOnMountOrArgChange: 30 });
@@ -30,7 +35,7 @@ function LedgerRows({ scope, offset, limit, short }: { scope: Scope; offset: num
     );
   }
   return data.items.map((row) => {
-    const out = OUT_TYPES.includes(row.type);
+    const out = takesStockOut(row.type);
     return (
       <tr key={row.id} className={jobTableRow}>
         <td className="whitespace-nowrap">{formatDate(row.date)}</td>
@@ -53,13 +58,13 @@ function LedgerRows({ scope, offset, limit, short }: { scope: Scope; offset: num
 }
 
 /** Stock movements of a job, newest first. With `recent` only that many, without the less used columns. */
-export default function TransactionLedger({ jobId, jobIds, recent }: Scope & { recent?: number }) {
-  const scope = { jobId, jobIds };
-  const scopeKey = jobIds?.join() ?? jobId;
+export default function TransactionLedger({ jobId, jobIds, since, before, recent }: Scope & { recent?: number }) {
+  const scope = { jobId, jobIds, since, before };
+  const scopeKey = [jobIds?.join() ?? jobId, since, before].join('|');
   const [shown, setShown] = useState({ scopeKey, pages: 1 });
   const pages = shown.scopeKey === scopeKey ? shown.pages : 1;
   const limit = recent ?? PAGE_SIZE;
-  const { data, error } = useGetTransactionsByJobQuery({ ...scope, limit, offset: 0 }, { refetchOnMountOrArgChange: 30 });
+  const { currentData: data, error } = useGetTransactionsByJobQuery({ ...scope, limit, offset: 0 }, { refetchOnMountOrArgChange: 30 });
 
   if (error) {
     return (
@@ -69,7 +74,7 @@ export default function TransactionLedger({ jobId, jobIds, recent }: Scope & { r
     );
   }
   if (!data) return <Skeleton className="m-2.5 h-24" />;
-  if (data.total === 0) return <p className="px-2.5 py-6 text-center text-sm text-muted-foreground">No transactions recorded yet.</p>;
+  if (data.total === 0) return <p className="px-2.5 py-6 text-center text-sm text-muted-foreground">{since || before ? 'No transactions in these dates.' : 'No transactions recorded yet.'}</p>;
 
   const loaded = Math.min(data.total, pages * limit);
   return (

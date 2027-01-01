@@ -3,7 +3,7 @@
  * Money on the sheet is worked out in whole minor units (fils) of the sheet's own currency with the same helpers the server posts with, so the sheet and
  * the saved totals agree. The server rebuilds SalesInvoiceLine and SalesInvoiceDeduction rows from it.
  */
-import { DEFAULT_TRN, looseHtml, moneyWordsUnderThousand, plainText, sameRichText, sanitizeRichText, type RichText } from '@/lib/sales/quotationDocument';
+import { looseHtml, moneyWordsUnderThousand, plainText, sameRichText, sanitizeRichText, type RichText } from '@/lib/sales/quotationDocument';
 import { sameWords, stillNamesMaterial, type StockChoice } from '@/lib/sales/invoiceStockRules';
 import type { MatchedMaterial } from '@/lib/materials/matchMaterial';
 import { visibleMaterialName, productLabel, type NamedMaterial } from '@/lib/materials/materialNames';
@@ -470,7 +470,7 @@ export function emptyProformaDocument(input?: {
     kind: 'proforma',
     version: 1,
     title: PROFORMA_TITLE,
-    trn: DEFAULT_TRN,
+    trn: '',
     date: input?.date ?? '',
     lpoNumber: input?.lpoNumber ?? '',
     woNumber: input?.woNumber ?? '',

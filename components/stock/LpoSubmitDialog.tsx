@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
 import { useGetNextLocalPurchaseOrderNumberQuery } from '@/store/hooks';
 
-/** Asks for the LPO number, with the next free one filled in, and submits the draft. */
+/** Asks for the LPO number, with the next free one filled in, and saves the draft as a final LPO. */
 export default function LpoSubmitDialog({ busy, error, onCancel, onSubmit }: {
   busy: boolean;
   error: string;
@@ -24,12 +24,12 @@ export default function LpoSubmitDialog({ busy, error, onCancel, onSubmit }: {
       onClose={() => {
         if (!busy) onCancel();
       }}
-      title="Submit this LPO?"
+      title="Save this LPO?"
       size="sm"
       actions={(
         <>
           <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>Cancel</Button>
-          <Button type="submit" form="lpo-submit" disabled={busy || !lpoNumber.trim()}>{busy ? 'Submitting…' : 'Submit'}</Button>
+          <Button type="submit" form="lpo-submit" disabled={busy || !lpoNumber.trim()}>{busy ? 'Saving…' : 'Save'}</Button>
         </>
       )}
     >

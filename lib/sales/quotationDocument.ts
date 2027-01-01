@@ -1,8 +1,6 @@
 import { FALLBACK_CURRENCY, findCurrency } from '@/lib/money/currencies';
-import { DEFAULT_QUOTATION_COMPANY_INFO, type QuotationCompanyInfo, type QuotationSigner } from './quotationCompanyInfo';
+import { EMPTY_QUOTATION_COMPANY_INFO, type QuotationCompanyInfo, type QuotationSigner } from './quotationCompanyInfo';
 
-export const DEFAULT_TRN = DEFAULT_QUOTATION_COMPANY_INFO.trn;
-export const DEFAULT_PAD_URL = '/sales/almuraqib-pad.jpg';
 
 export type RichText = string;
 
@@ -348,7 +346,7 @@ function defaultClosing(): QuotationBlock {
   };
 }
 
-function defaultSignatures(info: QuotationCompanyInfo = DEFAULT_QUOTATION_COMPANY_INFO): QuotationBlock {
+function defaultSignatures(info: QuotationCompanyInfo = EMPTY_QUOTATION_COMPANY_INFO): QuotationBlock {
   const side = (signer: QuotationSigner): SignatureBlock => ({
     name: escapeText(signer.name),
     phone: escapeText(signer.phone),
@@ -376,7 +374,7 @@ export function emptyQuotationDocument(input?: {
   vatRateLabel?: string | null;
 }): QuotationDocument {
   return {
-    trn: DEFAULT_TRN,
+    trn: '',
     date: input?.date || new Date().toISOString().slice(0, 10),
     customer: {
       name: input?.customerName?.trim() || '',
@@ -871,8 +869,9 @@ export function documentFromRecord(source: HydrateSource, vatRateLabel?: string 
   }, source.company?.quotationInfo);
 }
 
+/** The company's own letterhead, or null for a plain white page. Never another company's pad. */
 export function padImageUrl(letterheadUrl?: string | null) {
   if (letterheadUrl?.startsWith('/api/companies/')) return letterheadUrl;
   if (letterheadUrl && /\.(png|jpe?g|webp)(\?|$)/i.test(letterheadUrl)) return letterheadUrl;
-  return DEFAULT_PAD_URL;
+  return null;
 }

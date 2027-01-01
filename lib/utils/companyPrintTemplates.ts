@@ -70,6 +70,22 @@ export function writeCompanyDocumentTemplates(
   return nextTemplates;
 }
 
+/**
+ * Makes one template the default of its own document type, or takes the mark off.
+ * Other document types keep their own default.
+ */
+export function setDefaultDocumentTemplate(
+  templates: DocumentTemplate[],
+  index: number,
+  isDefault: boolean,
+): DocumentTemplate[] {
+  const itemType = templates[index]?.itemType;
+  return templates.map((template, i) => {
+    if (i === index) return { ...template, isDefault };
+    return isDefault && template.itemType === itemType ? { ...template, isDefault: false } : template;
+  });
+}
+
 function toObjectRoot(printTemplates: unknown): PrintTemplatesRoot {
   if (printTemplates && typeof printTemplates === 'object' && !Array.isArray(printTemplates)) {
     return { ...(printTemplates as PrintTemplatesRoot) };

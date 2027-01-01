@@ -5,7 +5,6 @@ import toast from 'react-hot-toast';
 
 import { Button } from '@/components/ui/shadcn/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/shadcn/card';
-import { DEFAULT_PAD_URL } from '@/lib/sales/quotationDocument';
 import {
   checkLetterheadSize,
   companyLetterheadSrc,
@@ -69,7 +68,7 @@ export function CompanyLetterheadCard({
   const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
 
   const letterhead = readCompanyLetterhead(operationalSettings);
-  const src = companyLetterheadSrc(companyId, operationalSettings) ?? DEFAULT_PAD_URL;
+  const src = companyLetterheadSrc(companyId, operationalSettings);
 
   const applyResult = async (res: Response, fallback: string) => {
     const json = await res.json().catch(() => null);
@@ -101,7 +100,7 @@ export function CompanyLetterheadCard({
   };
 
   const remove = async () => {
-    if (!window.confirm('Remove this letterhead? Documents will use the default pad again.')) return;
+    if (!window.confirm('Remove this letterhead? Documents will have a plain white background.')) return;
     try {
       setBusy('remove');
       await applyResult(
@@ -121,8 +120,9 @@ export function CompanyLetterheadCard({
       <CardHeader>
         <CardTitle className="text-lg">Letterhead</CardTitle>
         <CardDescription>
-          The page printed behind this company&apos;s quotations, proformas, invoices, and local purchase orders. Other
-          companies are not affected.
+          The page printed behind this company&apos;s quotations, proformas, invoices, local purchase orders, warehouse
+          transfers, delivery notes, and dispatch notes. Work schedules show its header. Other companies are not
+          affected.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-6 md:flex-row md:items-start">
@@ -131,13 +131,15 @@ export function CompanyLetterheadCard({
             className="relative w-full overflow-hidden rounded-md border border-border bg-white"
             style={{ aspectRatio: `${PAGE_WIDTH} / ${PAGE_HEIGHT}` }}
           >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={src}
-              alt="Letterhead preview"
-              className="absolute inset-0 h-full w-full object-fill"
-              onError={() => setBrokenSrc(src)}
-            />
+            {src ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={src}
+                alt="Letterhead preview"
+                className="absolute inset-0 h-full w-full object-fill"
+                onError={() => setBrokenSrc(src)}
+              />
+            ) : null}
             {showGuide ? (
               <>
                 <div
@@ -169,7 +171,7 @@ export function CompanyLetterheadCard({
             />
             Show text area
           </label>
-          {brokenSrc === src ? (
+          {src && brokenSrc === src ? (
             <p className="text-xs text-destructive">
               The letterhead could not be loaded from Google Drive. Check the connection in Settings &gt; Storage, or
               upload it again.
@@ -190,7 +192,7 @@ export function CompanyLetterheadCard({
           <p className="text-xs text-muted-foreground">
             {letterhead
               ? `Current file: ${letterhead.fileName || 'letterhead'}. `
-              : 'No letterhead uploaded for this company, so the default pad is used. '}
+              : 'No letterhead uploaded for this company, so its documents have a plain white background. '}
             Files are stored in Google Drive, in this company&apos;s own folder, under Company / Letterhead.
           </p>
 

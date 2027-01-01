@@ -61,6 +61,7 @@ import {
   type VisaPeriodSponsorSource,
 } from '@/lib/hr/payroll/resolveVisaSponsorForPayroll';
 import { annotateLinesForWeeklyOffPay } from '@/lib/hr/payroll/weeklyOffPay';
+import type { PayMonthCalculation } from '@/lib/hr/payroll/workedDayPay';
 import type { CompensationInput, LinePayContext, PayLineInput, PayLineResult, PayTypeConfig } from '@/lib/hr/payroll/types';
 import { parseWorkforceProfile, workforceEmployeeTypeShortNameFromProfile, workforceVisaHoldingLabelFromProfile } from '@/lib/hr/workforceProfile';
 
@@ -395,7 +396,8 @@ function computeEmployeePayPreviewRow(
   allowancesByPackageId: Map<string, EmployeeAllowanceItem[]>,
   visaPeriods: VisaPeriodSponsorSource[] = [],
   sickLeaveCuts: RejectedSickLeaveCut[] = [],
-  payrollFines: PayrollFineDeduction[] = []
+  payrollFines: PayrollFineDeduction[] = [],
+  onCalculated?: (calculation: PayMonthCalculation) => void
 ): EmployeePayPreviewRow {
   const name = employee.preferredName || employee.fullName;
   const draftCount = 0;
@@ -519,6 +521,13 @@ function computeEmployeePayPreviewRow(
     compensation: compensationInput,
     lines: annotatedLines,
     resolveLineContext,
+  });
+  onCalculated?.({
+    month,
+    config,
+    lines: annotatedLines,
+    lineContext: resolveLineContext ?? (() => ({ compensation: compensationInput, config })),
+    result,
   });
 
   const healthCheck = usesDateWiseCompensation
@@ -773,7 +782,9 @@ async function fetchApprovedPayrollFines(
 export async function buildEmployeePayPreview(
   companyId: string,
   employeeId: string,
-  month: string
+  month: string,
+  /** Gets the calculation behind the row, before fines. Not called when the employee is skipped. */
+  onCalculated?: (calculation: PayMonthCalculation) => void
 ): Promise<EmployeePayPreviewRow | null> {
   const employee = await prisma.employee.findFirst({
     where: { id: employeeId, companyId },
@@ -835,7 +846,8 @@ export async function buildEmployeePayPreview(
     allowancesByPackageId,
     visaPeriods,
     sickLeaveCuts.get(employeeId) ?? [],
-    payrollFines.get(employeeId) ?? []
+    payrollFines.get(employeeId) ?? [],
+    onCalculated
   );
 }
 

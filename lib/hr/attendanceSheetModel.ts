@@ -13,6 +13,7 @@ import {
 import { employeeSortLabel } from '@/lib/hr/employeeListQuery';
 import { combineDateAndTimeToIsoAllowOvernight } from '@/lib/hr/attendanceDuration';
 import { parseTimeCell } from '@/lib/hr/dubaiShift';
+import { normalizeScheduleJobRow, type ScheduleJobRow } from '@/lib/hr/scheduleSearchApi';
 
 export type AttendanceSheetEmployee = AttendanceGridEmployee & {
   profileExtension?: unknown;
@@ -331,6 +332,23 @@ export function assignmentFromAttendanceWorkAssignment(raw: Record<string, unkno
   };
 }
 
+/** The job a saved row has of its own, because no schedule team covered it. Null when it has a team. */
+export function ownJobOfAttendanceRow(row: Record<string, unknown>): ScheduleJobRow | null {
+  const job = row.workAssignment ? null : ((row.job as ScheduleJobRow | null | undefined) ?? null);
+  return job?.id ? normalizeScheduleJobRow(job) : null;
+}
+
+/** How a row is saved on its job: through a team of that day when one has the job, otherwise by the job itself. */
+export function draftJobLink(
+  draft: AttendanceGridDraftRow,
+  dayAssignments: Array<Pick<AttendanceAssignmentRow, 'id' | 'jobId'>>
+): { workAssignmentId: string | null; jobId: string | null } {
+  if (draft.workAssignmentId) return { workAssignmentId: draft.workAssignmentId, jobId: null };
+  if (!draft.externalJobId) return { workAssignmentId: null, jobId: null };
+  const team = dayAssignments.find((assignment) => assignment.jobId === draft.externalJobId);
+  return team ? { workAssignmentId: team.id, jobId: null } : { workAssignmentId: null, jobId: draft.externalJobId };
+}
+
 export function buildDraftFromExistingAttendanceRow(
   employee: AttendanceSheetEmployee,
   row: Record<string, unknown>,
@@ -357,13 +375,15 @@ export function buildDraftFromExistingAttendanceRow(
   // Existing rows must show stored punches only — do not refill from schedule/default
   // timing, or cleared break/duty times reappear after save + reload.
   const workAssignmentId = String((existingAssignment?.id as string | undefined) ?? '');
+  const ownJob = ownJobOfAttendanceRow(row);
   return attachScheduleBaselines(
     sanitizeAbsentDraft({
       employeeId: employee.id,
       workDate: toDateYmd((row.workDate as string | Date) ?? ''),
       entryId: String(row.id ?? '') || null,
       workAssignmentId,
-      jobNumber: String((existingAssignment?.jobNumberSnapshot as string | undefined) ?? ''),
+      externalJobId: ownJob?.id ?? null,
+      jobNumber: String((existingAssignment?.jobNumberSnapshot as string | undefined) ?? ownJob?.jobNumber ?? ''),
       status: normalized.status,
       leaveTypeId: normalized.leaveTypeId,
       basicHours,

@@ -18,7 +18,8 @@ import {
   DELIVERY_NOTE_PRINT_DONE,
   DELIVERY_NOTE_PRINT_ERROR,
 } from '@/lib/print/openDeliveryNotePrint';
-import { prefersPrintWindow } from '@/lib/print/printEnvironment';
+import { prefersPrintWindow, waitForPrintImages } from '@/lib/print/printEnvironment';
+import { withPrintLetterhead } from '@/lib/utils/companyLetterhead';
 
 interface Transaction {
   id: string;
@@ -136,7 +137,7 @@ export default function PrintDeliveryNotePage() {
             const companyRes = await fetch(`/api/companies/${cid}`);
             if (companyRes.ok && !cancelled) {
               const companyJson = await companyRes.json();
-              setCompany(companyJson.data as Company);
+              setCompany(withPrintLetterhead(companyJson.data as Company));
             }
           }
         } else if (deliveryNoteId && session?.user?.activeCompanyId) {
@@ -211,7 +212,7 @@ export default function PrintDeliveryNotePage() {
           const companyRes = await fetch(`/api/companies/${companyId}`);
           if (companyRes.ok && !cancelled) {
             const companyJson = await companyRes.json();
-            setCompany(companyJson.data as Company);
+            setCompany(withPrintLetterhead(companyJson.data as Company));
           }
         }
       } catch (err) {
@@ -239,7 +240,8 @@ export default function PrintDeliveryNotePage() {
       if (!embed && prefersPrintWindow()) return;
 
       let cancelled = false;
-      const timer = setTimeout(() => {
+      const timer = setTimeout(async () => {
+        await waitForPrintImages();
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
             if (!cancelled) window.print();

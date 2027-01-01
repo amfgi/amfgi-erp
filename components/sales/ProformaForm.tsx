@@ -23,7 +23,6 @@ import { FALLBACK_CURRENCY } from '@/lib/money/currencies';
 import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { salesAccess } from '@/lib/sales/access';
 import { downloadQuotationPdf } from '@/lib/sales/downloadQuotationPdf';
-import { DEFAULT_TRN } from '@/lib/sales/quotationDocument';
 import type { ProformaJobSource, ProformaSheetSource, SalesInvoiceView } from '@/lib/sales/invoiceService';
 import {
   appendJobItems,
@@ -207,10 +206,10 @@ export default function ProformaForm({ mode = 'proforma' }: { mode?: 'proforma' 
       .then((data) => {
         if (cancelled) return;
         setSource(data);
-        // A new sheet starts with the default TRN; the company's own replaces it unless the user typed one.
+        // A new sheet starts without a TRN; the company's own fills it unless the user typed one.
         const companyTrn = data.companyTrn;
-        if (idRef.current || companyTrn === null) return;
-        setDocument((current) => (current && current.trn === DEFAULT_TRN ? { ...current, trn: companyTrn } : current));
+        if (idRef.current || !companyTrn) return;
+        setDocument((current) => (current && !current.trn ? { ...current, trn: companyTrn } : current));
       })
       .catch(() => undefined);
     return () => {

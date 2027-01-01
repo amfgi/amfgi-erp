@@ -10,6 +10,7 @@ import {
   resolveBasicHoursForEmployee,
 } from '@/lib/hr/attendanceBasicHours';
 import { workedMinutesFromPunches } from '@/lib/hr/attendanceDuration';
+import { ownJobIdToSave } from '@/lib/hr/jobAttendance';
 import { z } from 'zod';
 
 const PatchSchema = z.object({
@@ -77,6 +78,14 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const nextBreakEnd =
     d.breakEndAt !== undefined ? parseDt(d.breakEndAt) : (existing as typeof existing & { breakEndAt?: Date | null }).breakEndAt;
   const nextStatus = d.status ?? existing.status;
+  if (d.status !== undefined) {
+    data.jobId = ownJobIdToSave({
+      status: nextStatus,
+      workAssignmentId: existing.workAssignmentId,
+      requestedJobId: undefined,
+      storedJobId: existing.jobId,
+    });
+  }
   const workDateYmd = existing.workDate.toISOString().slice(0, 10);
   const wa = existing.workAssignment;
   let dutyStart: Date | null = null;
@@ -134,7 +143,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 
   const row = await prisma.attendanceEntry.update({
     where: { id },
-    data: data as Prisma.AttendanceEntryUpdateInput,
+    data: data as Prisma.AttendanceEntryUncheckedUpdateInput,
     include: {
       employee: { select: { id: true, fullName: true, employeeCode: true } },
       workAssignment: true,

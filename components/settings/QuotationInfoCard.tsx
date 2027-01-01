@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/shadcn/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
 import {
-  DEFAULT_QUOTATION_COMPANY_INFO,
+  EMPTY_QUOTATION_COMPANY_INFO,
   readQuotationCompanyInfo,
   type QuotationSigner,
 } from '@/lib/sales/quotationCompanyInfo';
@@ -32,7 +32,7 @@ export function QuotationInfoCard({
 }) {
   const dispatch = useAppDispatch();
   const saved = readQuotationCompanyInfo(operationalSettings);
-  const [info, setInfo] = useState(saved ?? DEFAULT_QUOTATION_COMPANY_INFO);
+  const [info, setInfo] = useState(saved ?? EMPTY_QUOTATION_COMPANY_INFO);
   const [isSaved, setIsSaved] = useState(saved !== null);
   const [saving, setSaving] = useState(false);
 
@@ -70,7 +70,7 @@ export function QuotationInfoCard({
         <form onSubmit={onSave} className="space-y-5">
           {isSaved ? null : (
             <p className="text-sm text-muted-foreground">
-              Not saved for this company yet, so quotations use the default details shown here.
+              Not saved for this company yet, so these are empty on its documents.
             </p>
           )}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

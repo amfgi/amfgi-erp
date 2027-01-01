@@ -16,6 +16,8 @@ import { resolveField, formatValue } from '@/lib/utils/templateData';
 import { resolveBoundFieldImageSrc } from '@/lib/utils/googleDriveUrl';
 import { migrateLegacyDocumentSections } from '@/lib/utils/migrateDocumentSections';
 import { contentWidthMm, contentHeightMm, getPageDimensionsMm } from '@/lib/utils/canvasLayout';
+import { LETTERHEAD_CLEAR_MM, LETTERHEAD_PAGE_MM } from '@/lib/utils/companyLetterhead';
+import { companyPadMode, fitTemplateToPad, isCompanyLetterheadSection, isCompanyPad } from '@/lib/print/printLetterhead';
 import { wrapSectionChrome } from './sectionStyleWrap';
 
 /** 1 pt = 1/72 in = 25.4/72 mm — use with the same `scale` as mm→px so preview matches print proportions */
@@ -35,12 +37,21 @@ interface DocumentRendererProps {
  * otherwise legacy stacked **flow** for the same section list.
  * Page background sits behind a slightly translucent content layer so images remain visible.
  */
-export function DocumentRenderer({ template, data, mode, scale = 1 }: DocumentRendererProps) {
+export function DocumentRenderer({ template: savedTemplate, data, mode, scale = 1 }: DocumentRendererProps) {
   const isPrint = mode === 'print';
+  const letterheadUrl = ((data as unknown) as { company?: { letterheadUrl?: string } }).company
+    ?.letterheadUrl;
+  const showPad = companyPadMode(savedTemplate, letterheadUrl) === 'page';
+  // CanvasPreview fits the preview itself, because its overlays need the same margins
+  const template = React.useMemo(
+    () => (showPad && isPrint ? fitTemplateToPad(savedTemplate) : savedTemplate),
+    [showPad, isPrint, savedTemplate]
+  );
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const contentRef = React.useRef<HTMLDivElement | null>(null);
   const fitMeasureRef = React.useRef<HTMLDivElement | null>(null);
   const mainFlowEndRef = React.useRef<HTMLDivElement | null>(null);
+  const bottomZoneRef = React.useRef<HTMLDivElement | null>(null);
   const [printBottomSpacerMm, setPrintBottomSpacerMm] = React.useState(0);
   const m = template.pageMargins;
   const ps = template.pageStyle;
@@ -50,9 +61,11 @@ export function DocumentRenderer({ template, data, mode, scale = 1 }: DocumentRe
   const [fitScaledHeightPx, setFitScaledHeightPx] = React.useState<number | null>(null);
   const fitSinglePage = ps?.contentFitMode === 'single-page';
   const fitWidthPercent = fitScaleFactor > 0 ? 100 / fitScaleFactor : 100;
-  const bgRaw = ps?.backgroundImageField
-    ? resolveField(ps.backgroundImageField, data)
-    : ps?.backgroundImageUrl;
+  const bgRaw = showPad
+    ? ''
+    : ps?.backgroundImageField
+      ? resolveField(ps.backgroundImageField, data)
+      : ps?.backgroundImageUrl;
   const bgUrl = bgRaw?.trim() ? resolveBoundFieldImageSrc(bgRaw) : '';
   const paperAlpha =
     ps?.contentLayerOpacity !== undefined
@@ -63,7 +76,9 @@ export function DocumentRenderer({ template, data, mode, scale = 1 }: DocumentRe
   const rawPageFaceBg = ps?.pageBackgroundColor?.trim() || '#ffffff';
   const pageFaceBg =
     isPrint && rawPageFaceBg === 'transparent' ? '#ffffff' : rawPageFaceBg;
-  const innerPaperBg = bgUrl
+  const innerPaperBg = showPad
+    ? 'transparent'
+    : bgUrl
     ? paperAlpha >= 0.999
       ? '#fff'
       : `rgba(255,255,255,${Math.min(1, Math.max(0, paperAlpha))})`
@@ -202,8 +217,6 @@ export function DocumentRenderer({ template, data, mode, scale = 1 }: DocumentRe
         })
       : mainFlowSections;
 
-  const letterheadUrl = ((data as unknown) as { company?: { letterheadUrl?: string } }).company
-    ?.letterheadUrl;
   const renderSectionByIndex = (section: DocumentSection, idx: number, forceFlow = false) => {
     const r = rects?.[idx];
     const renderInCanvas = !forceFlow && r && (hasCanvas || shouldKeepCanvasPlacementInPrint(section));
@@ -237,6 +250,7 @@ export function DocumentRenderer({ template, data, mode, scale = 1 }: DocumentRe
                 fitSinglePage={fitSinglePage}
                 scale={scale}
                 letterheadUrl={letterheadUrl}
+                showPad={showPad}
                 inCanvasCell
               />
             )}
@@ -260,6 +274,7 @@ export function DocumentRenderer({ template, data, mode, scale = 1 }: DocumentRe
             fitSinglePage={fitSinglePage}
             scale={scale}
             letterheadUrl={letterheadUrl}
+            showPad={showPad}
           />
         )}
       </div>
@@ -276,6 +291,43 @@ export function DocumentRenderer({ template, data, mode, scale = 1 }: DocumentRe
     }, ch);
     const zoneHeightMm = Math.max(0, ch - zoneTopMm);
 
+    // Blocks under each other are stacked with their real height, so a long table cannot run over
+    // the text above it. Blocks beside each other keep their saved places.
+    const ordered = anchoredBottomSections
+      .map((entry) => ({ ...entry, rect: rects?.[entry.idx] }))
+      .sort((a, b) => (a.rect?.yMm ?? 0) - (b.rect?.yMm ?? 0));
+    const stacked = ordered.every(({ rect }, i) => {
+      const next = ordered[i + 1]?.rect;
+      return Boolean(rect) && (!next || next.yMm >= rect!.yMm + rect!.heightMm - 1);
+    });
+
+    if (stacked) {
+      return (
+        <>
+          <div aria-hidden style={{ height: u(printBottomSpacerMm) }} />
+          <div ref={bottomZoneRef} style={{ width: u(cw), pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+            {ordered.map(({ section, idx, rect }, i) => {
+              const previous = ordered[i - 1]?.rect;
+              const x = Math.max(0, Math.min(cw, rect!.xMm));
+              return (
+                <div
+                  key={`print-bottom-anchor-${idx}`}
+                  style={{
+                    marginLeft: u(x),
+                    width: u(Math.max(0, Math.min(cw - x, rect!.widthMm))),
+                    paddingTop: u(previous ? Math.max(0, rect!.yMm - previous.yMm - previous.heightMm) : 0),
+                    minHeight: i < ordered.length - 1 ? u(rect!.heightMm) : undefined,
+                  }}
+                >
+                  {renderSectionByIndex(section, idx, true)}
+                </div>
+              );
+            })}
+          </div>
+        </>
+      );
+    }
+
     return (
       <>
         <div
@@ -283,6 +335,7 @@ export function DocumentRenderer({ template, data, mode, scale = 1 }: DocumentRe
           style={{ height: u(printBottomSpacerMm), breakInside: 'avoid', pageBreakInside: 'avoid' }}
         />
         <div
+          ref={bottomZoneRef}
           style={{
             position: 'relative',
             width: u(cw),
@@ -374,6 +427,7 @@ export function DocumentRenderer({ template, data, mode, scale = 1 }: DocumentRe
                         fitSinglePage={fitSinglePage}
                         scale={scale}
                         letterheadUrl={letterheadUrl}
+                        showPad={showPad}
                         inCanvasCell
                       />
                     )}
@@ -417,6 +471,7 @@ export function DocumentRenderer({ template, data, mode, scale = 1 }: DocumentRe
                         fitSinglePage={fitSinglePage}
                         scale={scale}
                         letterheadUrl={letterheadUrl}
+                        showPad={showPad}
                         inCanvasCell
                       />
                     )}
@@ -590,44 +645,37 @@ export function DocumentRenderer({ template, data, mode, scale = 1 }: DocumentRe
     const root = rootRef.current;
     const marker = mainFlowEndRef.current;
     const content = contentRef.current;
-    if (!root || !marker || !content) return;
+    const zone = bottomZoneRef.current;
+    if (!root || !marker || !content || !zone) return;
 
     const widthPx = root.getBoundingClientRect().width;
     if (!widthPx) return;
     const pxPerMm = widthPx / pageDims.widthMm;
-    const pageContentPx = ch * pxPerMm;
 
     const zoneTopMm = anchoredBottomSections.reduce((minY, { idx }) => {
       const r = rects?.[idx];
       if (!r) return minY;
       return Math.min(minY, Math.max(0, Math.min(ch, r.yMm)));
     }, ch);
-    const footerZonePx = Math.max(0, ch - zoneTopMm) * pxPerMm;
+    const zoneHeightMm = zone.getBoundingClientRect().height / pxPerMm;
 
     const contentTop = content.getBoundingClientRect().top;
     const markerBottom = marker.getBoundingClientRect().bottom;
-    const mainFlowPx = Math.max(0, markerBottom - contentTop);
+    const textEndMm = (markerBottom - contentTop) / pxPerMm - m.top;
 
-    const remainderPx = mainFlowPx % pageContentPx;
-    let spacerPx: number;
-    if (remainderPx === 0) {
-      spacerPx = Math.max(0, pageContentPx - footerZonePx);
-    } else {
-      const spaceLeftPx = pageContentPx - remainderPx;
-      spacerPx =
-        spaceLeftPx >= footerZonePx
-          ? spaceLeftPx - footerZonePx
-          : spaceLeftPx + Math.max(0, pageContentPx - footerZonePx);
-    }
-
-    const nextMm = spacerPx / pxPerMm;
+    // One page: push the page footer down to its place. More pages: it follows the text,
+    // because the real page breaks are not known here and a wrong guess prints a blank page.
+    const zoneStartMm = Math.min(zoneTopMm, ch - repeatBottomReserveMm - zoneHeightMm - 1);
+    const nextMm = Math.max(3, zoneStartMm - textEndMm);
     setPrintBottomSpacerMm((prev) => (Math.abs(prev - nextMm) > 0.5 ? nextMm : prev));
   }, [
     anchoredBottomSections,
     ch,
     data,
     isPrint,
+    m.top,
     pageDims.widthMm,
+    repeatBottomReserveMm,
     template.canvasRects,
     template.sections,
   ]);
@@ -718,7 +766,29 @@ export function DocumentRenderer({ template, data, mode, scale = 1 }: DocumentRe
           .print-page-number::before { content: counter(page); }
           .print-page-total::before { content: counter(pages); }
         }
+        /* A fixed box prints once on every page */
+        .print-letterhead-pad { position: absolute; }
+        @media print { .print-letterhead-pad { position: fixed; } }
       `}</style>
+      {showPad && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={letterheadUrl}
+          alt=""
+          aria-hidden
+          className={isPrint ? 'print-letterhead-pad' : undefined}
+          style={{
+            ...(isPrint ? {} : { position: 'absolute' as const }),
+            top: 0,
+            left: 0,
+            zIndex: 0,
+            width: u(LETTERHEAD_PAGE_MM.width),
+            height: u(LETTERHEAD_PAGE_MM.height),
+            maxWidth: 'none',
+            pointerEvents: 'none',
+          }}
+        />
+      )}
       {bgUrl && (
         isPrint ? (
           <div
@@ -871,6 +941,8 @@ interface SectionRendererProps {
   fitSinglePage?: boolean;
   scale: number;
   letterheadUrl?: string;
+  /** The company letterhead is drawn behind the whole page, so its block stays empty */
+  showPad?: boolean;
   /** True when this block sits in a fixed canvas cell — box/shape fills the cell for print parity */
   inCanvasCell?: boolean;
 }
@@ -934,6 +1006,7 @@ function SectionRenderer({
   fitSinglePage = false,
   scale,
   letterheadUrl,
+  showPad,
   inCanvasCell,
 }: SectionRendererProps) {
   const sec: DocumentSection =
@@ -943,6 +1016,16 @@ function SectionRenderer({
 
   switch (sec.type) {
     case 'image':
+      if (isCompanyLetterheadSection(sec)) {
+        if (showPad) return null;
+        if (letterheadUrl && isCompanyPad(letterheadUrl)) {
+          return <LetterheadStrip src={letterheadUrl} heightMm={sec.heightMm} marginBottomMm={sec.marginBottomMm ?? 2} u={u} />;
+        }
+        // No letterhead for this company: keep the space, and leave the "No image" box off the paper
+        if (isPrint && !letterheadUrl?.trim()) {
+          return <div style={{ height: u(sec.heightMm), marginBottom: u(sec.marginBottomMm ?? 2) }} />;
+        }
+      }
       return (
         <ImageSectionRenderer section={sec} data={data} u={u} pt={pt} letterheadUrl={letterheadUrl} />
       );
@@ -1009,6 +1092,46 @@ function resolveImageSectionSrc(
       ? letterheadUrl.trim()
       : '';
   return fallback ? resolveBoundFieldImageSrc(fallback) : '';
+}
+
+/** The header of the A4 pad, for a landscape page that the upright pad does not fit. */
+function LetterheadStrip({
+  src,
+  heightMm,
+  marginBottomMm,
+  u,
+}: {
+  src: string;
+  heightMm: number;
+  marginBottomMm: number;
+  u: (mm: number) => string;
+}) {
+  const ratio = heightMm / LETTERHEAD_CLEAR_MM.top;
+  return (
+    <div
+      style={{
+        position: 'relative',
+        overflow: 'hidden',
+        width: u(LETTERHEAD_PAGE_MM.width * ratio),
+        height: u(heightMm),
+        margin: `0 auto ${u(marginBottomMm)}`,
+      }}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={src}
+        alt=""
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          width: u(LETTERHEAD_PAGE_MM.width * ratio),
+          height: u(LETTERHEAD_PAGE_MM.height * ratio),
+          maxWidth: 'none',
+        }}
+      />
+    </div>
+  );
 }
 
 function ImageSectionRenderer({

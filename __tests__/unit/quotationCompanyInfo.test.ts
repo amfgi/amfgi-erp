@@ -1,4 +1,4 @@
-import { DEFAULT_QUOTATION_COMPANY_INFO, readQuotationCompanyInfo } from '@/lib/sales/quotationCompanyInfo';
+import { readQuotationCompanyInfo } from '@/lib/sales/quotationCompanyInfo';
 import { documentFromRecord } from '@/lib/sales/quotationDocument';
 
 const info = {
@@ -15,11 +15,13 @@ function signatures(document: ReturnType<typeof documentFromRecord>) {
 }
 
 describe('quotation company details', () => {
-  it('uses the default details until the company saves its own', () => {
+  it('is empty until the company saves its own', () => {
     expect(readQuotationCompanyInfo({ currencyCode: 'AED' })).toBeNull();
     const document = documentFromRecord({ company: { quotationInfo: null } });
-    expect(document.trn).toBe(DEFAULT_QUOTATION_COMPANY_INFO.trn);
-    expect(signatures(document).left).toEqual(DEFAULT_QUOTATION_COMPANY_INFO.left);
+    expect(document.trn).toBe('');
+    expect(signatures(document).name).toBe('');
+    expect(signatures(document).left).toEqual(info.right);
+    expect(signatures(document).right).toEqual(info.right);
   });
 
   it('starts a new quotation with the saved details, keeps empty fields empty, and escapes markup', () => {
@@ -33,9 +35,10 @@ describe('quotation company details', () => {
   });
 
   it('leaves a saved quotation unchanged', () => {
-    const saved = documentFromRecord({});
-    const reopened = documentFromRecord({ quotationDocument: saved, company: { quotationInfo: info } });
-    expect(reopened.trn).toBe(DEFAULT_QUOTATION_COMPANY_INFO.trn);
-    expect(signatures(reopened).name).toBe(DEFAULT_QUOTATION_COMPANY_INFO.companyName);
+    const saved = documentFromRecord({ company: { quotationInfo: info } });
+    const other = { ...info, trn: '300000000000003', companyName: 'Renamed' };
+    const reopened = documentFromRecord({ quotationDocument: saved, company: { quotationInfo: other } });
+    expect(reopened.trn).toBe(info.trn);
+    expect(signatures(reopened).name).toBe('K&amp;M Industries');
   });
 });

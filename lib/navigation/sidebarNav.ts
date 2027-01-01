@@ -105,7 +105,8 @@ export const SIDEBAR_NAV_ENTRIES: SidebarNavEntry[] = [
 		],
 		children: [
 			{ href: '/customers/jobs', label: 'Jobs', perm: 'job.view' },
-			{ href: '/stock/daily-quantity-log', label: 'Job Tracking', perm: P.STOCK_PRODUCTION_LOG_VIEW },
+			// Hidden for now, the page still works. Uncomment to show it again.
+			// { href: '/stock/daily-quantity-log', label: 'Job Tracking', perm: P.STOCK_PRODUCTION_LOG_VIEW },
 			{ href: '/stock/job-budget', label: 'Job Budget', perm: P.STOCK_JOB_BUDGET_VIEW },
 			{ href: '/stock/dispatch', label: 'Dispatch', perm: 'transaction.stock_out' },
 			{ href: '/stock/production-tracker', label: 'Production Tracker', perm: P.STOCK_PRODUCTION_LOG_VIEW },

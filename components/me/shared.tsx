@@ -100,6 +100,8 @@ export type AttendanceRow = {
       } | null;
     } | null;
   } | null;
+  /** Job of a day that no schedule team covers. */
+  job?: { jobNumber?: string | null; site?: string | null } | null;
 };
 
 export function currentMonthValue() {
@@ -215,7 +217,7 @@ export function portalAttendanceStatusTone(kind: 'present' | 'absent' | 'leave' 
 
 export function workLocationLabel(row: AttendanceRow) {
   const assignment = row.workAssignment;
-  if (!assignment) return '-';
+  if (!assignment) return row.job?.site || '-';
   if (assignment.locationType === 'FACTORY') {
     return assignment.factoryLabel || assignment.factoryCode || assignment.label || '-';
   }
@@ -226,7 +228,8 @@ export function workLocationLabel(row: AttendanceRow) {
 }
 
 export function jobNumberLabel(row: AttendanceRow) {
-  return row.workAssignment?.jobNumberSnapshot || row.workAssignment?.job?.jobNumber || '';
+  if (!row.workAssignment) return row.job?.jobNumber || '';
+  return row.workAssignment.jobNumberSnapshot || row.workAssignment.job?.jobNumber || '';
 }
 
 export function upcomingDocument<T extends { expiryDate: string | null }>(documents: T[]): T | null {

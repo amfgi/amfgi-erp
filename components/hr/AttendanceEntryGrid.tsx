@@ -951,7 +951,13 @@ export default function AttendanceEntryGrid({
             ) : null}
           </div>
         );
-      case 'job':
+      case 'job': {
+        // A job outside the schedule is in neither list, or only in the full one while it is active.
+        // Left out, the cell would look empty and leaving it would mark the row absent.
+        const ownJobItem =
+          !draft.workAssignmentId && draft.externalJobId
+            ? [{ id: draft.externalJobId, label: draft.jobNumber, searchText: draft.jobNumber }]
+            : [];
         if (includeAllJobs) {
           const selectedJobId =
             draft.externalJobId ||
@@ -1004,6 +1010,7 @@ export default function AttendanceEntryGrid({
                     label: option.label,
                     searchText: option.searchText,
                   })),
+                  ...ownJobItem.filter((item) => !allJobOptions.some((option) => option.value === item.id)),
                 ]}
                 inputProps={cellNavInputProps(navRowIndex, 'job', {
                   className:
@@ -1016,8 +1023,11 @@ export default function AttendanceEntryGrid({
         return (
           <div key={columnKey} className={cn(cellClassName, 'bg-background/60 dark:bg-background/40')}>
             <SearchSelect
-              value={draft.workAssignmentId}
-              onChange={(value) => onAssignmentChange(rowKey, value)}
+              value={draft.workAssignmentId || draft.externalJobId || ''}
+              onChange={(value) => {
+                if (value && value === draft.externalJobId) return;
+                onAssignmentChange(rowKey, value);
+              }}
               onBlurInputValue={(value) => {
                 if (value.trim() === '') onAssignmentChange(rowKey, '');
               }}
@@ -1035,7 +1045,7 @@ export default function AttendanceEntryGrid({
                 const text =
                   teamLabel && jobNumber
                     ? `${teamLabel} · ${jobNumber}`
-                    : teamLabel || jobNumber || '—';
+                    : teamLabel || jobNumber || item.label || '—';
                 return <div className="font-medium">{text}</div>;
               }}
               items={[
@@ -1045,6 +1055,7 @@ export default function AttendanceEntryGrid({
                   label: option.label,
                   searchText: option.searchText,
                 })),
+                ...ownJobItem,
               ]}
               inputProps={cellNavInputProps(navRowIndex, 'job', {
                 className: '!rounded-none !border-0 !bg-transparent !px-2 !py-1.5 !text-sm focus:!ring-0 min-w-0',
@@ -1052,6 +1063,7 @@ export default function AttendanceEntryGrid({
             />
           </div>
         );
+      }
       case 'customer':
         return (
           <div key={columnKey} className={cn(cellClassName, 'flex items-center px-2 py-1.5')}>

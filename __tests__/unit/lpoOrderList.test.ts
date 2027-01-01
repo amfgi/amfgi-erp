@@ -5,6 +5,7 @@ import {
   groupSupplierOptions,
   orderLine,
   orderLineProblem,
+  orderUnits,
   priceForOrder,
   suggestedQuantity,
   type LpoSupplierOption,
@@ -43,14 +44,42 @@ describe('items picked on the low stock list', () => {
     expect(orderLine({ material: material(drum) }, options)).toMatchObject({ supplier: { id: 'a', name: 'A' }, unit: 'drum', uomId: 'drum', quantity: '3', price: '75' });
     expect(orderLine({ material: material(), supplier: { id: 'b', name: 'B' } }, options).price).toBe('4');
     expect(orderLine({ material: material(), supplier: { id: 'new', name: 'New' } }, options).price).toBe('2');
-    expect(orderLine({ material: material(), quantity: '', price: '9' }, options)).toMatchObject({ quantity: '', price: '9' });
+    expect(orderLine({ material: material(), quantity: { value: '', uomId: '' }, price: { value: '9', uomId: '' } }, options)).toMatchObject({ quantity: '', price: '9' });
     expect(orderLine({ material: material() }, []).supplier).toBeNull();
   });
 
   test('changes a price paid in one unit to the unit it is ordered in', () => {
-    expect(priceForOrder(material(drum), 3, null)).toBe('75');
-    expect(priceForOrder(material(drum), 80, 'drum')).toBe('80');
+    const priced = (price: number, unit: string | null, uomId?: string) =>
+      orderLine({ material: material(drum), uomId, price: priceForOrder(material(drum), price, unit) }, []).price;
+    expect(priced(3, null)).toBe('75');
+    expect(priced(80, 'drum')).toBe('80');
+    expect(priced(80, 'drum', '')).toBe('3.2');
+    expect(priced(1 / 3, null)).toBe('8.3333');
     expect(priceForOrder(material(drum), 80, 'pallet')).toBeUndefined();
+  });
+
+  test('starts in the unit it is bought in, and the suggestion follows another unit', () => {
+    const options = [option('a', 3)];
+    expect(orderUnits(material(drum)).map((unit) => [unit.uomId, unit.name])).toEqual([['', 'kg'], ['drum', 'drum']]);
+    expect(orderLine({ material: material(drum) }, options)).toMatchObject({ uomId: 'drum', quantity: '3', price: '75' });
+    // Exactly what is short, not the 75 kg of whole drums.
+    expect(orderLine({ material: material(drum), uomId: '' }, options)).toMatchObject({ uomId: '', unit: 'kg', quantity: '60', price: '3' });
+    expect(orderLine({ material: material({ ...drum, buyingUomId: null }), uomId: 'drum' }, options)).toMatchObject({ unit: 'drum', quantity: '3', price: '75' });
+    // A unit the material does not have falls back to the one it is bought in.
+    expect(orderLine({ material: material(drum), uomId: 'pallet' }, options).unit).toBe('drum');
+  });
+
+  test('converts a typed quantity and price with the unit, and gives them back unchanged', () => {
+    const big = { ...drum, materialUoms: [{ ...drum.materialUoms![0] }, { ...drum.materialUoms![1], factorToBase: 190 }] };
+    const pick = { material: material(big), quantity: { value: '2', uomId: 'drum' }, price: { value: '10', uomId: 'drum' } };
+    expect(orderLine({ ...pick, uomId: '' }, [])).toMatchObject({ unit: 'kg', quantity: '380', price: '0.0526' });
+    expect(orderLine({ ...pick, uomId: 'drum' }, [])).toMatchObject({ unit: 'drum', quantity: '2', price: '10' });
+    // Typed again in the new unit.
+    expect(orderLine({ ...pick, uomId: 'drum', quantity: { value: '95', uomId: '' } }, []).quantity).toBe('0.5');
+    // Too small to write in that unit is left empty, never 0.
+    expect(orderLine({ ...pick, uomId: '', price: { value: '0.001', uomId: 'drum' } }, []).price).toBe('');
+    expect(orderLine({ ...pick, uomId: '', price: { value: '0', uomId: 'drum' } }, []).price).toBe('0');
+    expect(orderLine({ ...pick, uomId: '', quantity: { value: '', uomId: 'drum' } }, []).quantity).toBe('');
   });
 
   test('makes one group for each supplier and keeps items without one apart', () => {

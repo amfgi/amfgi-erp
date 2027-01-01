@@ -1,3 +1,4 @@
+import type { JobWorkmanship } from '@/lib/jobs/jobWorkmanship';
 import { JOB_CACHE_INVALIDATES, invalidateJobCaches, jobListInvalidationTags } from '@/lib/jobs/jobCacheInvalidation';
 import type { JobListSort } from '@/lib/jobs/jobListSort';
 import type { JobListMoney } from '@/lib/jobs/loadJobFamilyMoney';
@@ -544,6 +545,8 @@ interface JobWithMaterials extends Job {
     returned: number;
     netConsumed: number;
     availableToReturn: number;
+    /** Null for a user who may not see material cost. */
+    netCost: number | null;
   }>;
 }
 
@@ -621,6 +624,20 @@ export const jobsApi = appApi.injectEndpoints({
         const jobId = typeof arg === 'string' ? arg : arg.jobId;
         return [{ type: 'JobMaterials', id: jobId }];
       },
+    }),
+
+    getJobWorkmanship: builder.query<JobWorkmanship, { jobId: string; jobIds?: string[]; from: string; to: string }>({
+      query: ({ jobId, jobIds, from, to }) => {
+        const params = new URLSearchParams();
+        jobIds?.forEach((id) => params.append('jobIds', id));
+        if (from) params.set('from', from);
+        if (to) params.set('to', to);
+        return `/jobs/${jobId}/workmanship?${params.toString()}`;
+      },
+      transformResponse: (r: { data: JobWorkmanship }) => r.data,
+      // Salary is shown only to some users, so it does not stay in the store after the tab is closed.
+      keepUnusedDataFor: 30,
+      providesTags: (_result, _error, arg) => [{ type: 'Job', id: arg.jobId }],
     }),
 
     getJobItems: builder.query<{ job: Pick<Job, 'id' | 'jobNumber' | 'parentJobId'>; items: JobItem[] }, string>({
@@ -1203,6 +1220,7 @@ export const {
   useGetJobByIdQuery,
   useGetJobQuotationDocumentsQuery,
   useGetJobMaterialsQuery,
+  useGetJobWorkmanshipQuery,
   useGetJobItemsQuery,
   useAddJobItemMutation,
   useAddJobTrackingItemMutation,

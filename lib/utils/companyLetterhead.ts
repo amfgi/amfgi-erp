@@ -75,6 +75,16 @@ export function sheetLetterheadUrl(company: {
   return companyLetterheadSrc(company.id, company.operationalSettings) ?? company.letterheadUrl;
 }
 
+/** The company with `letterheadUrl` set to its own letterhead, for the print formats. */
+export function withPrintLetterhead<T extends { id: string; letterheadUrl?: string | null }>(company: T): T {
+  const operationalSettings = (company as { operationalSettings?: unknown }).operationalSettings;
+  return {
+    ...company,
+    letterheadUrl:
+      sheetLetterheadUrl({ id: company.id, letterheadUrl: company.letterheadUrl ?? null, operationalSettings }) ?? '',
+  };
+}
+
 export function checkLetterheadSize(width: number, height: number): { error?: string; warning?: string } {
   const expected = LETTERHEAD_PAGE_MM.width / LETTERHEAD_PAGE_MM.height;
   if (!width || !height || Math.abs(width / height / expected - 1) > RATIO_TOLERANCE) {
