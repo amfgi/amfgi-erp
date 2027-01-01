@@ -1,6 +1,6 @@
 # HR payroll foundation — operations guide
 
-This document describes how to use the payroll **foundation** features (pay types, compensation, leave, attendance snapshots). **Pay runs** (month finalize / payslip print) are temporarily disabled in the app; use payroll preview + Excel export instead.
+This document describes how to use the payroll **foundation** features (pay types, compensation, leave, attendance snapshots). Months are finalized and paid on the **Salary** page. Payslip print is not available.
 
 ## Recommended daily order
 
@@ -34,9 +34,16 @@ HR sets annual entitlement per employee/year under **Leave → Annual balances**
 - Resolves the compensation record effective during that month and runs `calculatePayLine`.
 - **Export Excel** downloads all rows (included and skipped) for the selected month.
 
-## Pay runs (temporarily disabled)
+## Salary page (`/hr/payroll/runs`)
 
-Pay run list, finalize, pay-run detail, and payslip print routes/API return unavailable for now. DB tables remain for a later restore.
+Requires `hr.payroll.compensation`. Any month that is over and has attendance can be finalized, older ones too, one whole month at a time.
+
+- **Finalize month** posts one journal entry. Office and hybrid staff: debit `Staff Related Cost:Staff Salary:<name>`. Labour and drivers: debit `Cost of Goods Sold:Labour Salary:<name>` and `Labour Wages(OT) Direct:<name>`. Everyone: credit `Salary Payable:<name>`. Open advances are cut: debit `Salary Payable:<name>`, credit `Staff Advance:<name>`.
+- A fine above the month's pay, or in a month without pay, is not lost: finalizing moves the rest to the next month that is not finalized (`lib/hr/payroll/carryFines.ts`). Cancelling the month leaves it there.
+- **Pay** posts debit `Salary Payable:<name>`, credit petty cash or bank. It can be partial.
+- A payment or a month can be cancelled; its entry is reversed. Cancel the payments before the month. A cancelled month can be finalized again.
+- **Advances** (employee details) post debit `Staff Advance:<name>`, credit petty cash, bank or Opening Balance Equity.
+- Employee accounts are made and renamed by `lib/accounting/employeeLedgers.ts`. Names and amounts are shown only with compensation permission.
 
 ## WPS export (later)
 

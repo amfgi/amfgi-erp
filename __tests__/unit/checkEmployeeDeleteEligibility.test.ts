@@ -46,6 +46,9 @@ function createMockPrisma(counts: Partial<Record<string, number>> = {}) {
     employeeCompensation: { count: count('compensation') },
     employeeAllowance: { count: count('allowances') },
     payRunLine: { count: count('payRunLines') },
+    employeeAdvance: { count: count('advances') },
+    employeeFine: { count: count('fines') },
+    journalLine: { count: count('journalLines') },
     employeeMobileAccessToken: { count: count('mobileTokens') },
   };
 }
@@ -77,6 +80,13 @@ describe('checkEmployeeDeleteEligibility', () => {
     expect(result.links.map((link) => link.category)).toEqual(
       expect.arrayContaining(['portalLogin', 'payRunLines']),
     );
+  });
+
+  it('blocks delete when advances, fines or account entries exist', async () => {
+    const prisma = createMockPrisma({ advances: 1, fines: 1, journalLines: 4 });
+    const result = await checkEmployeeDeleteEligibility(prisma as never, 'co-1', 'emp-1');
+    expect(result.canDelete).toBe(false);
+    expect(result.links.map((link) => link.category)).toEqual(['advances', 'fines', 'journalLines']);
   });
 
   it('throws when employee is missing', async () => {

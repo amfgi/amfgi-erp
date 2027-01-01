@@ -5,7 +5,7 @@ import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
 export async function GET() {
   const ctx = await requireAccountingCompany();
   if ('error' in ctx) return ctx.error;
-  return successResponse(await listAccounts(ctx.companyId));
+  return successResponse(await listAccounts(ctx.companyId, ctx.canViewSalaries));
 }
 
 export async function POST(req: Request) {

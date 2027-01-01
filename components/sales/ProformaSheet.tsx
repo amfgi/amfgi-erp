@@ -6,6 +6,8 @@ import { ChevronLeft, ChevronRight, Database, GripVertical, MoreVertical, Paintb
 import toast from 'react-hot-toast';
 
 import { InvoiceStockPanel } from '@/components/sales/InvoiceStockPanel';
+import { SectionSuggest } from '@/components/sales/SectionSuggest';
+import { withoutValues } from '@/components/sales/sectionLines';
 import { useSheetSections } from '@/components/sales/useSheetSections';
 import type { SheetSectionPlace } from '@/lib/sales/sheetSections';
 import Modal from '@/components/ui/Modal';
@@ -241,6 +243,8 @@ export function ProformaSheet({
   resolveMaterialById,
   units,
   stock,
+  customerId = '',
+  documentId,
 }: {
   document: ProformaDocument;
   onChange?: (document: ProformaDocument) => void;
@@ -265,6 +269,10 @@ export function ProformaSheet({
   units?: string[];
   /** Set on an invoice: shows which items posting takes out of stock. */
   stock?: { jobIds: string[]; invoiceId?: string };
+  /** The chosen customer, whose earlier values a saved section offers while typing. */
+  customerId?: string;
+  /** The saved proforma or invoice being edited. */
+  documentId?: string;
 }) {
   const [shadeRow, setShadeRow] = useState<string | null>(null);
   const [removeRow, setRemoveRow] = useState<ProformaRow | null>(null);
@@ -292,7 +300,9 @@ export function ProformaSheet({
   }, [linkedMaterials, resolveMaterialById]);
   const savedSections = useSheetSections(!readOnly);
   /** A section or Info box being saved for later, waiting for its name. */
-  const [saving, setSaving] = useState<{ title: string; body: string; place: SheetSectionPlace } | null>(null);
+  const [saving, setSaving] = useState<{ title: string; body: string; place: SheetSectionPlace; boxId?: string } | null>(null);
+  /** True while a suggested value goes into a section, so undo takes back only the pick. */
+  const pickingValue = useRef(false);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
   // The saved section whose small "add it?" bubble is open under its card.
@@ -746,7 +756,7 @@ export function ProformaSheet({
     window.addEventListener('pointerup', up);
   }
 
-  function openSave(content: { title: string; body: string; place: SheetSectionPlace }) {
+  function openSave(content: { title: string; body: string; place: SheetSectionPlace; boxId?: string }) {
     setSectionName(plainText(content.title).slice(0, 80));
     setSaving(content);
   }
@@ -756,7 +766,15 @@ export function ProformaSheet({
     setSectionBusy(true);
     try {
       if (saving) {
-        await savedSections.save(sectionName, saving);
+        const saved = await savedSections.save(sectionName, saving.place === 'info'
+          ? { title: withoutValues(saving.title), body: withoutValues(saving.body), place: saving.place }
+          : { title: saving.title, body: saving.body, place: saving.place });
+        // The Info box it was made from belongs to it too, unless it already came from another saved section.
+        const current = editor.documentRef.current;
+        const box = current.infoBoxes?.find((entry) => entry.id === saving.boxId);
+        if (box && !savedSections.sections.some((entry) => entry.id === box.savedId)) {
+          editor.update({ ...current, infoBoxes: current.infoBoxes?.map((entry) => (entry.id === box.id ? { ...entry, savedId: saved.id } : entry)) });
+        }
         toast.success('Section saved');
         setSaving(null);
       } else if (renaming) {
@@ -1242,6 +1260,13 @@ export function ProformaSheet({
     // The padding and border sit out in the column's margin, so the text lines up with the lines above and below.
     const frame = box.bordered ? 'border-black' : readOnly ? 'border-transparent' : 'quotation-draft-box border-dashed border-slate-400';
     const dragging = draggingBox === box.id ? 'bg-sky-50 ring-2 ring-sky-400' : '';
+    const suggests = !readOnly && Boolean(customerId) && savedSections.sections.some((saved) => saved.id === box.savedId && saved.storeData);
+    const text = (
+      <>
+        <RichText value={box.title} readOnly={readOnly} className="font-semibold" onChange={(title) => setInfoBox(box.id, { title }, pickingValue.current ? 'info-box-pick' : 'info-box-title')} />
+        <RichText value={box.body} readOnly={readOnly} allowTable className="min-h-[4mm] w-full leading-snug" onChange={(body) => setInfoBox(box.id, { body }, pickingValue.current ? 'info-box-pick' : 'info-box-body')} />
+      </>
+    );
     return (
       <div
         key={box.id}
@@ -1257,7 +1282,7 @@ export function ProformaSheet({
             <button type="button" aria-label="Border" title={box.bordered ? 'Remove border' : 'Add border'} className="inline-flex size-5 items-center justify-center rounded hover:bg-[#e8eef5]" onClick={() => act({ ...document, infoBoxes: (document.infoBoxes ?? []).map((entry) => (entry.id === box.id ? { ...entry, bordered: !entry.bordered || undefined } : entry)) })}>
               <Square className="size-3.5" />
             </button>
-            <button type="button" aria-label="Save for later" title="Save for later" className="inline-flex size-5 items-center justify-center rounded hover:bg-[#e8eef5]" onClick={() => openSave({ title: box.title, body: box.body, place: 'info' })}>
+            <button type="button" aria-label="Save for later" title="Save for later" className="inline-flex size-5 items-center justify-center rounded hover:bg-[#e8eef5]" onClick={() => openSave({ title: box.title, body: box.body, place: 'info', boxId: box.id })}>
               <Save className="size-3.5" />
             </button>
             <RemoveButton label="Remove box" onClick={() => act({ ...document, infoBoxes: (document.infoBoxes ?? []).filter((entry) => entry.id !== box.id) })} />
@@ -1293,8 +1318,16 @@ export function ProformaSheet({
             onDoubleClick={() => act({ ...document, infoBoxes: (document.infoBoxes ?? []).map((entry) => (entry.id === box.id ? sizeInfoBox({ ...entry, widthPct: undefined, heightMm: undefined }, {}) : entry)) })}
           />
         ))}
-        <RichText value={box.title} readOnly={readOnly} className="font-semibold" onChange={(title) => setInfoBox(box.id, { title }, 'info-box-title')} />
-        <RichText value={box.body} readOnly={readOnly} allowTable className="min-h-[4mm] w-full leading-snug" onChange={(body) => setInfoBox(box.id, { body }, 'info-box-body')} />
+        {suggests && box.savedId ? (
+          <SectionSuggest
+            customerId={customerId}
+            savedId={box.savedId}
+            invoiceId={documentId}
+            onPicking={(picking) => { pickingValue.current = picking; }}
+          >
+            {text}
+          </SectionSuggest>
+        ) : text}
       </div>
     );
   }
@@ -1831,7 +1864,7 @@ export function ProformaSheet({
                 }
               }}
             />
-            {saving ? <span className="text-xs">Saved for this company. Use it on any proforma or invoice from the {saving.place === 'info' ? 'Info' : 'Add to the sheet'} panel.</span> : null}
+            {saving ? <span className="text-xs">Saved for this company. Use it on any proforma or invoice from the {saving.place === 'info' ? 'Info' : 'Add to the sheet'} panel.{saving.place === 'info' ? ' Labels are saved without their values.' : ''}</span> : null}
           </label>
         )}
       </Modal>

@@ -9,7 +9,7 @@ export async function POST(_req: Request, context: RouteContext) {
   if ('error' in ctx) return ctx.error;
   const { id } = await context.params;
   try {
-    return successResponse(await draftFromTemplate(ctx.companyId, ctx.userId, id), 201);
+    return successResponse(await draftFromTemplate(ctx.companyId, ctx.userId, id, ctx.canViewSalaries), 201);
   } catch (error) {
     return accountingErrorResponse(error);
   }

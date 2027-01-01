@@ -15,7 +15,10 @@ export type EmployeeDeleteLinkCategory =
   | 'compensation'
   | 'allowances'
   | 'payRunLines'
-  | 'mobileTokens';
+  | 'mobileTokens'
+  | 'advances'
+  | 'fines'
+  | 'journalLines';
 
 export interface EmployeeDeleteLinkSummary {
   category: EmployeeDeleteLinkCategory;
@@ -49,6 +52,9 @@ type PrismaLike = Pick<
   | 'employeeCompensation'
   | 'employeeAllowance'
   | 'payRunLine'
+  | 'employeeAdvance'
+  | 'employeeFine'
+  | 'journalLine'
   | 'employeeMobileAccessToken'
 >;
 
@@ -104,6 +110,9 @@ export async function checkEmployeeDeleteEligibility(
     allowanceCount,
     payRunLineCount,
     mobileTokenCount,
+    advanceCount,
+    fineCount,
+    journalLineCount,
   ] = await Promise.all([
     prisma.user.count({ where: { linkedEmployeeId: employeeId } }),
     prisma.visaPeriod.count({ where: { companyId, employeeId } }),
@@ -122,6 +131,9 @@ export async function checkEmployeeDeleteEligibility(
     prisma.employeeAllowance.count({ where: { companyId, employeeId } }),
     prisma.payRunLine.count({ where: { companyId, employeeId } }),
     prisma.employeeMobileAccessToken.count({ where: { companyId, employeeId } }),
+    prisma.employeeAdvance.count({ where: { companyId, employeeId } }),
+    prisma.employeeFine.count({ where: { companyId, employeeId } }),
+    prisma.journalLine.count({ where: { companyId, account: { employeeId } } }),
   ]);
 
   const teamLeadOrDriverCount = teamLeadCount + driver1Count + driver2Count;
@@ -142,6 +154,9 @@ export async function checkEmployeeDeleteEligibility(
   pushLink(links, 'allowances', 'Allowance', allowanceCount);
   pushLink(links, 'payRunLines', 'Payroll run line', payRunLineCount);
   pushLink(links, 'mobileTokens', 'Mobile access token', mobileTokenCount);
+  pushLink(links, 'advances', 'Advance', advanceCount);
+  pushLink(links, 'fines', 'Fine', fineCount);
+  pushLink(links, 'journalLines', 'Account entry line', journalLineCount);
 
   const totalLinkedCount = links.reduce((sum, link) => sum + link.count, 0);
 

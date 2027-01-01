@@ -88,6 +88,8 @@ export type EmployeePayPreviewRow = {
   rejectedSickLeaveFine: RejectedSickLeaveFine | null;
   /** Approved HR fines whose date falls in this payroll month. */
   payrollFines: PayrollFineDeduction[];
+  /** The pay that fines can be cut from. Left out when the employee is skipped. */
+  payBeforeFines?: number;
   dayDetails: PayLineResult['days'];
   healthCheck: PayHealthCheck | null;
   approvedAttendanceRows: number;
@@ -651,6 +653,7 @@ function computeEmployeePayPreviewRow(
     salaryComponentDeductions: applied.salaryComponentDeductions,
     rejectedSickLeaveFine,
     payrollFines: payableFines,
+    payBeforeFines: roundMoney(result.gross - (rejectedSickLeaveFine?.amount ?? 0)),
     dayDetails: result.days,
     healthCheck,
     approvedAttendanceRows: attendanceRowCount,

@@ -1053,7 +1053,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
               'hr.document.* / hr.document_type.* — Employee files and document type catalog.',
               'hr.leave.view / hr.leave.approve / hr.leave.edit / hr.leave.delete — Leave inbox and balances.',
               'hr.payroll.settings — Leave types, pay types, salary structure, components, holidays.',
-              'hr.payroll.compensation — Payroll preview.',
+              'hr.payroll.compensation — Payroll preview, Salary, advances and fines.',
               'hr.compensation.* — View/edit compensation records on employee profiles.',
               'hr.visa.* — Visa & contract tab on employee profile.',
               'hr.account_access.* — Link portal login to employee record.',
@@ -1634,7 +1634,7 @@ export const USER_GUIDE_PAGES: UserGuidePage[] = [
               },
               {
                 title: 'Payroll close',
-                body: 'Payroll preview (approved attendance only) → export Excel for finance review.',
+                body: 'Check Payroll preview (approved attendance only), then Finance & Accounts → Salary → Finalize month to post it to the accounts, and pay it from there.',
               },
             ],
           },

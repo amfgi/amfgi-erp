@@ -130,8 +130,8 @@ const ROUTES: RouteDef[] = [
 
   { pattern: '/hr/payroll/preview', label: 'Payroll preview', parent: '/hr' },
   { pattern: '/hr/payroll/fines', label: 'Fine Management', parent: '/hr' },
-  { pattern: '/hr/payroll/runs', label: 'Payroll runs', parent: '/hr/payroll/preview', parentLabel: 'Payroll' },
-  { pattern: '/hr/payroll/runs/:id', label: 'Payroll run', parent: '/hr/payroll/runs' },
+  { pattern: '/hr/payroll/runs', label: 'Salary', parent: '/accounting' },
+  { pattern: '/hr/payroll/runs/:id', label: 'Salary month', parent: '/hr/payroll/runs' },
   { pattern: '/hr/settings/salary-structure', label: 'Salary Structure', parent: '/settings/hr' },
   { pattern: '/hr/settings/salary-component', label: 'Salary Components', parent: '/settings/hr' },
   { pattern: '/hr/settings/company-holidays', label: 'Holidays Management', parent: '/hr' },

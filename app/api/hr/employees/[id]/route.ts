@@ -1,3 +1,4 @@
+import { refreshEmployeeLedgers } from '@/lib/accounting/refreshEmployeeLedgers';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
@@ -269,6 +270,10 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
           },
         });
       });
+      // The name, code, type and status decide the employee's accounts.
+      if (d.fullName !== undefined || d.profileExtension !== undefined || d.status !== undefined || typeof data.employeeCode === 'string') {
+        await refreshEmployeeLedgers(companyId);
+      }
 
       publishLiveUpdate({
         companyId,
@@ -328,7 +333,11 @@ export async function DELETE(_: Request, { params }: { params: Promise<{ id: str
     }
   }
 
-  await prisma.employee.delete({ where: { id } });
+  await prisma.$transaction(async (tx) => {
+    // Nothing was posted to these accounts, or the check above would have stopped the delete.
+    await tx.ledgerAccount.deleteMany({ where: { companyId, employeeId: id } });
+    await tx.employee.delete({ where: { id } });
+  });
   publishLiveUpdate({
     companyId,
     channel: 'hr',

@@ -1,13 +1,11 @@
+import { ensureAccountingDefaults } from '@/lib/accounting/defaults';
 import { prisma } from '@/lib/db/prisma';
-import { parseAdvanceAmount, parseAdvanceNote, parseRecordDate } from '@/lib/hr/employeeRecordValidation';
+import { listEmployeeAdvances, postEmployeeAdvance } from '@/lib/hr/employeeAdvances';
+import { readAdvanceBody } from '@/lib/hr/employeeAdvanceInput';
+import { loadPaymentChoices, salaryErrorResponse } from '@/lib/hr/payroll/salaryApi';
 import { companyIdWhere, requireHrSession } from '@/lib/hr/requireHrSession';
-import { dateFromYmd } from '@/lib/hr/workDate';
 import { P } from '@/lib/permissions';
 import { errorResponse, successResponse } from '@/lib/utils/apiResponse';
-
-function ymd(value: Date | string): string {
-  return typeof value === 'string' ? value.slice(0, 10) : value.toISOString().slice(0, 10);
-}
 
 async function findEmployee(employeeId: string, companyIds: string[]) {
   return prisma.employee.findFirst({
@@ -22,19 +20,16 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   const { id } = await params;
   const employee = await findEmployee(id, ctx.companyIds);
   if (!employee) return errorResponse('Employee not found', 404);
-
-  const rows = await prisma.employeeAdvance.findMany({
-    where: { companyId: employee.companyId, employeeId: employee.id },
-    orderBy: [{ advanceDate: 'desc' }, { createdAt: 'desc' }],
-  });
-  return successResponse({
-    advances: rows.map((row) => ({
-      id: row.id,
-      date: ymd(row.advanceDate),
-      amount: Number(row.amount),
-      note: row.note,
-    })),
-  });
+  try {
+    await ensureAccountingDefaults(prisma, employee.companyId);
+    const [advances, choices] = await Promise.all([
+      listEmployeeAdvances(prisma, employee.companyId, employee.id),
+      loadPaymentChoices(employee.companyId, ctx.session.user.id ?? null),
+    ]);
+    return successResponse({ advances, ...choices });
+  } catch (error) {
+    return salaryErrorResponse(error);
+  }
 }
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -44,23 +39,22 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const employee = await findEmployee(id, ctx.companyIds);
   if (!employee) return errorResponse('Employee not found', 404);
 
-  const body = (await req.json().catch(() => null)) as { date?: unknown; amount?: unknown; note?: unknown } | null;
-  const date = parseRecordDate(body?.date);
-  const amount = parseAdvanceAmount(body?.amount);
-  if (!date || !amount) return errorResponse('Enter a date and an amount greater than zero, with at most two decimal places', 400);
-  const note = parseAdvanceNote(body?.note);
-  if (body?.note != null && body.note !== '' && !note) return errorResponse('Note must be 2000 characters or less', 400);
-
-  const created = await prisma.employeeAdvance.create({
-    data: {
+  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  const input = readAdvanceBody(body);
+  if (!input.ok) return errorResponse(input.error, 400);
+  const { method } = input;
+  if (!method) return errorResponse('Choose how the advance was paid.', 400);
+  try {
+    const advanceId = await prisma.$transaction((tx) => postEmployeeAdvance(tx, {
+      ...input,
+      method,
       companyId: employee.companyId,
       employeeId: employee.id,
-      advanceDate: dateFromYmd(date),
-      amount,
-      note,
-    },
-  });
-  return successResponse({
-    advance: { id: created.id, date, amount: Number(amount), note },
-  });
+      userId: ctx.session.user.id ?? null,
+      newId: typeof body?.formId === 'string' && /^[0-9a-f-]{36}$/.test(body.formId) ? body.formId : undefined,
+    }), { timeout: 60_000 });
+    return successResponse({ id: advanceId }, 201);
+  } catch (error) {
+    return salaryErrorResponse(error);
+  }
 }

@@ -7,17 +7,9 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, BadgeCheck, MoreHorizontal, Pencil, SquarePen, Trash2 } from 'lucide-react';
 import { useSession } from 'next-auth/react';
 
-import {
-  JobFigure,
-  jobNumberCell,
-  jobTable,
-  jobTableHead,
-  jobTableRow,
-  signedAmount,
-  varianceTone,
-} from '@/components/jobs/details/JobDetailsParts';
+import { JobFigure, signedAmount, varianceTone } from '@/components/jobs/details/JobDetailsParts';
 import JobOverview from '@/components/jobs/details/JobOverview';
-import { JobExportMenu, useJobReportHead } from '@/components/jobs/details/JobExport';
+import JobMaterialSummary from '@/components/jobs/details/JobMaterialSummary';
 import JobPayments from '@/components/jobs/details/JobPayments';
 import JobTransactions from '@/components/jobs/details/JobTransactions';
 import JobWorkmanship from '@/components/jobs/details/JobWorkmanship';
@@ -29,9 +21,8 @@ import JobQuickEditModal from '@/components/jobs/JobQuickEditModal';
 import JobScopeFilter, { type JobScopeOption } from '@/components/jobs/JobScopeFilter';
 import JobSerialModal from '@/components/jobs/JobSerialModal';
 import { useBreadcrumbLabel } from '@/components/layout/BreadcrumbLabel';
-import { materialCard, materialHeading, materialLink } from '@/components/materials/materialStyles';
+import { materialCard, materialLink } from '@/components/materials/materialStyles';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
-import { ListTable } from '@/components/ui/ListTable';
 import { Button } from '@/components/ui/shadcn/button';
 import {
   DropdownMenu,
@@ -45,7 +36,6 @@ import { canManageAccounting } from '@/lib/accounting/access';
 import { canViewCustomers } from '@/lib/auth/customerAccess';
 import { canViewCustomerPayments } from '@/lib/customers/customerHistoryRules';
 import { COSTING_METHODS, jobValueShown, movementByUnit } from '@/lib/jobs/jobCosting';
-import { materialSummaryReport, totalMaterialValue } from '@/lib/jobs/jobReports';
 import { canChangeJobSerial } from '@/lib/jobs/jobSerial';
 import { formatAmount, formatQuantity } from '@/lib/materials/materialProfile';
 import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
@@ -83,70 +73,6 @@ type TabId = (typeof TABS)[number]['id'];
 
 function tabHref(jobId: string, tab: TabId) {
   return tab === 'overview' ? `${JOBS_URL}/${jobId}` : `${JOBS_URL}/${jobId}?tab=${tab}`;
-}
-
-type MaterialSummary = {
-  materialId: string;
-  materialName: string;
-  unit: string;
-  dispatched: number;
-  returned: number;
-  netConsumed: number;
-  netCost: number | null;
-};
-
-function MaterialSummaryTable({ job, rows, failed, scopeNote }: { job: Job; rows: MaterialSummary[] | undefined; failed: boolean; scopeNote: string | null }) {
-  const head = useJobReportHead(job);
-  const currencyCode = useCompanyCurrency();
-  const showCost = useCanViewMaterialCost();
-  return (
-    <section className={cn(materialCard, 'p-3.5')}>
-      <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 pb-1">
-        <h2 className={materialHeading}>Material summary</h2>
-        <JobExportMenu build={() => materialSummaryReport({ ...head, scope: scopeNote }, rows ?? [], showCost)} disabled={failed || !rows?.length} />
-      </div>
-      {failed ? (
-        <p className="px-2.5 py-8 text-center text-sm text-muted-foreground">Could not load the materials.</p>
-      ) : !rows ? (
-        <Skeleton className="m-2.5 h-32" />
-      ) : rows.length === 0 ? (
-        <p className="px-2.5 py-8 text-center text-sm text-muted-foreground">No materials dispatched yet.</p>
-      ) : (
-        <ListTable>
-          <table className={jobTable}>
-            <thead className={jobTableHead}>
-              <tr>
-                <th>Material</th>
-                <th className="text-right">Dispatched</th>
-                <th className="text-right">Returned</th>
-                <th className="text-right">Net consumed</th>
-                {showCost ? <th className="text-right" title="Cost of the dispatched material, less what was returned">Value</th> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr key={row.materialId} className={jobTableRow}>
-                  <td><span className="font-medium text-foreground">{row.materialName}</span> <span className="text-xs text-muted-foreground">{row.unit}</span></td>
-                  <td className={jobNumberCell}>{formatQuantity(row.dispatched)}</td>
-                  <td className={jobNumberCell}>{formatQuantity(row.returned)}</td>
-                  <td className={cn(jobNumberCell, 'font-semibold')}>{formatQuantity(row.netConsumed)}</td>
-                  {showCost ? <td className={jobNumberCell}>{row.netCost == null ? '—' : formatAmount(row.netCost, currencyCode)}</td> : null}
-                </tr>
-              ))}
-            </tbody>
-            {showCost ? (
-              <tfoot className="font-semibold">
-                <tr className={cn(jobTableRow, 'bg-muted/60')}>
-                  <td colSpan={4}>Total value</td>
-                  <td className={jobNumberCell}>{formatAmount(totalMaterialValue(rows), currencyCode)}</td>
-                </tr>
-              </tfoot>
-            ) : null}
-          </table>
-        </ListTable>
-      )}
-    </section>
-  );
 }
 
 function DetailsSkeleton() {
@@ -447,7 +373,7 @@ function JobDetails({ job, jobs }: { job: Job; jobs: Job[] }) {
             />
           ) : null}
           {tab.id === 'costing' ? <JobConsumptionCostingSection job={job} costing={costing} scopeNote={scopeNote} jobsNote={jobsNote} /> : null}
-          {tab.id === 'materials' ? <MaterialSummaryTable job={job} rows={materials} failed={materialsFailed} scopeNote={jobsNote} /> : null}
+          {tab.id === 'materials' ? <JobMaterialSummary job={job} jobIds={jobIds} rows={materials} failed={materialsFailed} scopeNote={jobsNote} /> : null}
           {tab.id === 'workmanship' ? <JobWorkmanship job={job} jobIds={jobIds} scopeNote={jobsNote} /> : null}
           {tab.id === 'transactions' ? <JobTransactions job={job} jobIds={jobIds} scopeNote={jobsNote} /> : null}
         </>

@@ -1,3 +1,4 @@
+import { refreshEmployeeLedgers } from '@/lib/accounting/refreshEmployeeLedgers';
 import { z } from 'zod';
 
 import { prisma } from '@/lib/db/prisma';
@@ -163,6 +164,7 @@ export async function POST(req: Request) {
   let rows;
   try {
     rows = await applyEmployeeCodeRenumber(prisma, writeCompanyId);
+    await refreshEmployeeLedgers(writeCompanyId);
   } catch (error) {
     if (error instanceof EmployeeCodeClashError) return errorResponse(error.message, 422);
     throw error;

@@ -6,7 +6,7 @@ export async function GET() {
   const ctx = await requireAccountingCompany();
   if ('error' in ctx) return ctx.error;
   try {
-    return successResponse(await trialBalance(ctx.companyId));
+    return successResponse(await trialBalance(ctx.companyId, ctx.canViewSalaries));
   } catch (error) {
     return accountingErrorResponse(error);
   }

@@ -16,6 +16,7 @@ export async function GET(req: Request, context: RouteContext) {
       url.searchParams.get('from') ?? '',
       url.searchParams.get('to') ?? '',
       ctx.canOpenInvoices,
+      ctx.canViewSalaries,
     ));
   } catch (error) {
     return accountingErrorResponse(error);

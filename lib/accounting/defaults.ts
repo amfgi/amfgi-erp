@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { convertUnconvertedNonStock, hasUnconvertedNonStock } from '@/lib/accounting/nonStockLedger';
+import { employeeLedgersReady, syncEmployeeLedgers } from '@/lib/accounting/employeeLedgers';
 import { AccountingError } from '@/lib/accounting/service';
 import { applyPostingAccountFold, postingParentsHaveDescendants } from '@/lib/accounting/foldPostingAccounts';
 import {
@@ -258,6 +259,7 @@ async function postingChartReady(db: Db, companyId: string): Promise<boolean> {
   if (version < CHART_DEFAULTS_VERSION) return false;
   if (!await protectedChartReady(db, companyId)) return false;
   if (await hasUnconvertedNonStock(db, companyId)) return false;
+  if (!await employeeLedgersReady(db, companyId)) return false;
   return !(await postingParentsHaveDescendants(db, companyId));
 }
 
@@ -271,16 +273,17 @@ async function preparePostingChart(db: Prisma.TransactionClient, companyId: stri
     }
   }
   await convertUnconvertedNonStock(db, companyId);
+  if (!await employeeLedgersReady(db, companyId)) await syncEmployeeLedgers(db, companyId);
 }
 
 /**
  * Fills the default chart, folds material subaccounts into the two shared posting accounts, and leaves every
- * Non-Stock material with one expense account.
+ * Non-Stock material with one expense account. Employees without salary accounts get them.
  */
 export async function ensureAccountingDefaults(db: Db, companyId: string): Promise<void> {
   if (await postingChartReady(db, companyId)) return;
   if (isRootClient(db)) {
-    await db.$transaction((tx) => preparePostingChart(tx, companyId));
+    await db.$transaction((tx) => preparePostingChart(tx, companyId), { timeout: 60_000 });
     return;
   }
   await preparePostingChart(db, companyId);

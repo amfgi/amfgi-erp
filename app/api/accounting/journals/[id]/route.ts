@@ -10,7 +10,7 @@ export async function GET(_req: Request, context: RouteContext) {
   if ('error' in ctx) return ctx.error;
   const { id } = await context.params;
   try {
-    return successResponse(await getJournal(ctx.companyId, id));
+    return successResponse(await getJournal(ctx.companyId, id, ctx.canViewSalaries));
   } catch (error) {
     return accountingErrorResponse(error);
   }
@@ -31,6 +31,7 @@ export async function PUT(req: Request, context: RouteContext) {
       entryDate: String(body.entryDate ?? ''),
       idempotencyKey: String(body.idempotencyKey ?? ''),
       lines,
+      canViewSalaries: ctx.canViewSalaries,
     });
     return successResponse(saved);
   } catch (error) {
@@ -43,7 +44,7 @@ export async function DELETE(_req: Request, context: RouteContext) {
   if ('error' in ctx) return ctx.error;
   const { id } = await context.params;
   try {
-    await deleteDraft(ctx.companyId, id);
+    await deleteDraft(ctx.companyId, id, ctx.canViewSalaries);
     return successResponse({ deleted: true });
   } catch (error) {
     return accountingErrorResponse(error);

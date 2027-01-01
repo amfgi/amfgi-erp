@@ -10,8 +10,8 @@ export async function GET(req: Request) {
   const query = url.searchParams.get('q') ?? '';
   try {
     const rows = query.trim()
-      ? await listJournals(ctx.companyId, query)
-      : await listAllJournals(ctx.companyId);
+      ? await listJournals(ctx.companyId, query, ctx.canViewSalaries)
+      : await listAllJournals(ctx.companyId, ctx.canViewSalaries);
     return successResponse(rows);
   } catch (error) {
     return accountingErrorResponse(error);

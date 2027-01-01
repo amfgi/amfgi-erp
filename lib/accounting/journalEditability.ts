@@ -36,6 +36,9 @@ const SYSTEM_SOURCES: Array<[prefix: string, label: string]> = [
   ['stock-adjustment', 'stock adjustment'],
   ['production-stock', 'production'],
   ['supplier-return', 'receipt adjustment'],
+  ['salary-month', 'salary'],
+  ['salary-payment', 'salary payment'],
+  ['employee-advance', 'employee advance'],
 ];
 
 /** What posted a system entry, such as "supplier bill". Null for a manual journal. */
@@ -43,6 +46,22 @@ export function systemJournalSource(entry: Pick<JournalEditabilityEntry, 'idempo
   if (!isSystemJournal(entry)) return null;
   const key = entry.idempotencyKey ?? '';
   return SYSTEM_SOURCES.find(([prefix]) => key.startsWith(prefix))?.[1] ?? 'another document';
+}
+
+/**
+ * The accounts of an entry on one line of the list. A salary entry has lines for every employee,
+ * so there the employees under one account are counted, such as "Salary Payable (30 employees)".
+ */
+export function journalAccountNames(entry: Pick<JournalEditabilityEntry, 'idempotencyKey'>, names: string[]): string {
+  const unique = [...new Set(names)];
+  if (!/^salary-(month|payment)/.test(entry.idempotencyKey ?? '')) return unique.join(', ');
+  const groups = new Map<string, string[]>();
+  for (const name of unique) {
+    const cut = name.lastIndexOf(':');
+    const key = cut < 0 ? name : name.slice(0, cut);
+    groups.set(key, [...(groups.get(key) ?? []), name]);
+  }
+  return [...groups].map(([parent, rows]) => (rows.length === 1 ? rows[0] : `${parent} (${rows.length} employees)`)).join(', ');
 }
 
 /** Null when the entry can be reversed from the Journal page, otherwise the reason it cannot. */

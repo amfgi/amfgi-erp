@@ -71,7 +71,7 @@ import { documentInBase, documentRate, documentDecimals, AED_DOCUMENT, isForeign
 import { SalesError } from '@/lib/sales/service';
 import { loadMinimumPrices } from '@/lib/materials/loadMinimumPrices';
 import { minimumPriceProblem, newlyPricedLines, type PricedLine } from '@/lib/materials/minimumPrice';
-import { syncSectionData } from '@/lib/sales/sectionData';
+import { logSectionData, syncSectionData } from '@/lib/sales/sectionData';
 
 const invoiceInclude = {
   customer: { select: { id: true, name: true } },
@@ -1024,6 +1024,7 @@ export async function createProforma(raw: ProformaInput & { kind?: InvoiceKindNa
         },
       });
       await syncSectionData(tx, input.companyId, id);
+      await logSectionData(tx, input.companyId, id, 'SAVE', input.userId);
     });
   } catch (error) {
     asSalesError(error);
@@ -1111,6 +1112,7 @@ export async function updateProforma(raw: ProformaInput & { id: string }) {
         },
       });
       await syncSectionData(tx, input.companyId, invoice.id);
+      await logSectionData(tx, input.companyId, invoice.id, 'SAVE', input.userId);
     });
   } catch (error) {
     asSalesError(error);
@@ -1475,6 +1477,7 @@ export async function convertProforma(input: { companyId: string; id: string; us
         },
       });
       await syncSectionData(tx, input.companyId, newId);
+      await logSectionData(tx, input.companyId, newId, 'SAVE', input.userId);
     });
   } catch (error) {
     asSalesError(error);
@@ -1545,6 +1548,7 @@ export async function postDraftInvoice(input: { companyId: string; id: string; u
         date: invoice.invoiceDate,
         jobId: invoice.jobId,
       });
+      await logSectionData(tx, input.companyId, invoice.id, 'POST', input.userId);
     });
   } catch (error) {
     asSalesError(error);
@@ -1678,6 +1682,7 @@ export async function correctPostedInvoice(raw: ProformaInput & { id: string }) 
         jobId: jobIds !== undefined ? jobIds[0] ?? null : invoice.jobId,
       });
       await syncSectionData(tx, input.companyId, invoice.id);
+      await logSectionData(tx, input.companyId, invoice.id, 'CORRECT', input.userId);
     });
   } catch (error) {
     asSalesError(error);

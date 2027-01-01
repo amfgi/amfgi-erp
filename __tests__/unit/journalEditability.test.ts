@@ -1,4 +1,4 @@
-import { isSystemJournal, journalEditBlockReason, systemJournalSource } from '@/lib/accounting/journalEditability';
+import { isSystemJournal, journalAccountNames, journalEditBlockReason, systemJournalSource } from '@/lib/accounting/journalEditability';
 
 const manual = {
   status: 'SAVED' as const,
@@ -47,5 +47,22 @@ describe('journal editability', () => {
   it('does not mark a manual journal as system', () => {
     expect(systemJournalSource(manual)).toBeNull();
     expect(systemJournalSource({ idempotencyKey: null })).toBeNull();
+  });
+});
+
+describe('journalAccountNames', () => {
+  it('counts the employees of a salary entry, and keeps a single one by name', () => {
+    const names = ['Staff Related Cost:Staff Salary:Sara', 'Salary Payable:Sara', 'Cost of Goods Sold:Labour Salary:Ali', 'Salary Payable:Ali', 'Cost of Goods Sold:Labour Salary:Rahim', 'Salary Payable:Rahim', 'Salary Payable:Rahim'];
+    expect(journalAccountNames({ idempotencyKey: 'salary-month:1' }, names))
+      .toBe('Staff Related Cost:Staff Salary:Sara, Salary Payable (3 employees), Cost of Goods Sold:Labour Salary (2 employees)');
+    expect(journalAccountNames({ idempotencyKey: 'salary-payment-cancel:1' }, ['Salary Payable:Ali', 'Salary Payable:Sara', 'Bank:ABC Bank']))
+      .toBe('Salary Payable (2 employees), Bank:ABC Bank');
+  });
+
+  it('leaves every other entry as it was', () => {
+    const names = ['Accounts Payable:A', 'Accounts Payable:B', 'Bank:ABC Bank', 'Bank:ABC Bank'];
+    for (const idempotencyKey of ['supplier-payment:1', 'employee-advance:1', null]) {
+      expect(journalAccountNames({ idempotencyKey }, names)).toBe('Accounts Payable:A, Accounts Payable:B, Bank:ABC Bank');
+    }
   });
 });

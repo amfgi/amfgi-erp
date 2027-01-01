@@ -8,8 +8,10 @@ import { memoText } from '@/lib/accounting/ledgerMemo';
 import { loadLedgerMemos } from '@/lib/accounting/loadLedgerMemos';
 import { journalLineName, linkJournalParties } from '@/lib/accounting/journalParty';
 import { prepareJournalLines, type JournalLineInput, type PreparedJournalLine } from '@/lib/accounting/posting';
-import { journalEditBlockReason, journalReverseBlockReason } from '@/lib/accounting/journalEditability';
+import { journalEditBlockReason, journalReverseBlockReason, systemJournalSource } from '@/lib/accounting/journalEditability';
 import { nextSerialFromHighest, normalizeDocumentSerialSettings } from '@/lib/sales/documentSerialSettings';
+import { isEmployeeChartKey } from '@/lib/accounting/employeeChart';
+import { isHiddenAccount, loadSalaryMask, maskedPaths, maskLines, touchesHiddenAccount, type SalaryMask } from '@/lib/accounting/salaryPrivacy';
 import { isNonStock } from '@/lib/materials/nonStock';
 import { highestIssuedJournalNumber } from '@/lib/sales/nextDocumentSerial';
 
@@ -319,8 +321,8 @@ function netFils(debit: Prisma.Decimal | null | undefined, credit: Prisma.Decima
   return debitFils - creditFils;
 }
 
-export async function listAccounts(companyId: string) {
-  const [accounts, grouped] = await Promise.all([
+export async function listAccounts(companyId: string, canViewSalaries = true) {
+  const [accounts, grouped, mask] = await Promise.all([
     prisma.ledgerAccount.findMany({
       where: { companyId },
       include: {
@@ -335,9 +337,14 @@ export async function listAccounts(companyId: string) {
       where: { companyId, journalEntry: { status: 'SAVED' } },
       _sum: { debit: true, credit: true },
     }),
+    loadSalaryMask(prisma, companyId, canViewSalaries),
   ]);
-  const balanceByAccount = new Map(grouped.map((row) => [row.accountId, netFils(row._sum.debit, row._sum.credit)]));
-  return accounts.map((account) => ({
+  const balanceByAccount = new Map<string, number>();
+  for (const row of grouped) {
+    const id = mask?.parentOf.get(row.accountId) ?? row.accountId;
+    balanceByAccount.set(id, (balanceByAccount.get(id) ?? 0) + netFils(row._sum.debit, row._sum.credit));
+  }
+  return accounts.filter((account) => !isHiddenAccount(mask, account.id)).map((account) => ({
     ...account,
     balanceFils: balanceByAccount.get(account.id) ?? 0,
   }));
@@ -348,7 +355,7 @@ function decimalFils(value: Prisma.Decimal | null | undefined) {
 }
 
 /** Saved journal lines for one account and the accounts under it, in the QuickReport column shape. */
-export async function accountQuickReport(companyId: string, accountId: string, from: string, to: string, canOpenInvoices = false) {
+export async function accountQuickReport(companyId: string, accountId: string, from: string, to: string, canOpenInvoices = false, canViewSalaries = true) {
   const account = await prisma.ledgerAccount.findFirst({
     where: { id: accountId, companyId },
     include: { accountType: { select: { name: true, increaseSide: true, systemKey: true } } },
@@ -357,12 +364,15 @@ export async function accountQuickReport(companyId: string, accountId: string, f
   const start = parseEntryDate(from);
   const end = parseEntryDate(to);
   if (end < start) throw new AccountingError('The end date is before the start date.');
-  const [paths, descendantIds] = await Promise.all([
+  const [realPaths, descendantIds, mask] = await Promise.all([
     loadAccountPathNames(prisma, companyId),
     collectDescendantIds(prisma, companyId, accountId),
+    loadSalaryMask(prisma, companyId, canViewSalaries),
   ]);
+  if (isHiddenAccount(mask, accountId)) throw new AccountingError(SALARY_HIDDEN, 403);
+  const paths = maskedPaths(mask, realPaths);
   const accountIds = [accountId, ...descendantIds];
-  const [before, lines] = await Promise.all([
+  const [before, savedLines] = await Promise.all([
     prisma.journalLine.aggregate({
       where: {
         companyId,
@@ -382,7 +392,7 @@ export async function accountQuickReport(companyId: string, accountId: string, f
         supplier: { select: { name: true } },
         journalEntry: {
           include: {
-            lines: { include: { account: { select: { id: true, name: true } } } },
+            lines: { include: { account: { select: { id: true, name: true, employee: { select: { id: true, fullName: true } } } } } },
           },
         },
       },
@@ -390,6 +400,7 @@ export async function accountQuickReport(companyId: string, accountId: string, f
     }),
   ]);
   const openingFils = netFils(before._sum.debit, before._sum.credit);
+  const lines = mask ? maskReportLines(mask, savedLines) : savedLines;
   const memos = await loadLedgerMemos(prisma, {
     companyId,
     entries: [...new Map(lines.map((line) => [line.journalEntryId, line.journalEntry])).values()],
@@ -406,7 +417,7 @@ export async function accountQuickReport(companyId: string, accountId: string, f
       line.journalEntry.lines
         .filter((other) => other.accountId !== line.accountId)
         .map((other) => paths.get(other.accountId) ?? other.account.name)
-        .filter(Boolean),
+        .filter((name) => name && name !== paths.get(line.accountId)),
     )];
     return {
       id: line.id,
@@ -415,7 +426,7 @@ export async function accountQuickReport(companyId: string, accountId: string, f
       num: line.journalEntry.entryNumber,
       account: paths.get(line.accountId) ?? '',
       // A document's customer or supplier shows by the name they have now, as in the memo.
-      name: described?.party ?? journalLineName(line),
+      name: described?.party ?? (touchesHiddenAccount(mask, line.journalEntry.lines) ? '' : journalLineName(line) || employeeNames(line.journalEntry.lines)),
       memo: memoText(memoParts),
       memoParts,
       split: others.length === 0 ? '' : others.length === 1 ? others[0] : '-SPLIT-',
@@ -429,7 +440,7 @@ export async function accountQuickReport(companyId: string, accountId: string, f
     accountName: paths.get(account.id) ?? account.name,
     typeName: account.accountType.name,
     isCash: account.accountType.systemKey === 'bank',
-    hasSubaccounts: descendantIds.length > 0,
+    hasSubaccounts: descendantIds.some((id) => !isHiddenAccount(mask, id)),
     from,
     to,
     /** Debit less credit before the From date. */
@@ -437,6 +448,48 @@ export async function accountQuickReport(companyId: string, accountId: string, f
     rows: rows.map((row, index) => ({ ...row, balanceFils: balances[index] })),
     totalFils: rows.reduce((sum, row) => sum + row.amountFils, 0),
   };
+}
+
+/** Salary lines of one entry become one total for each main account, so no employee's amount shows. */
+function maskReportLines<T extends MaskedReportLine>(mask: NonNullable<SalaryMask>, lines: T[]): T[] {
+  const byEntry = new Map<string, T[]>();
+  for (const line of lines) byEntry.set(line.journalEntryId, [...(byEntry.get(line.journalEntryId) ?? []), line]);
+  return [...byEntry.values()].flatMap((rows) => {
+    if (!touchesHiddenAccount(mask, rows[0].journalEntry.lines)) return rows;
+    const label = systemJournalSource(rows[0].journalEntry) ?? 'Salary or advance';
+    const memo = `${label[0].toUpperCase()}${label.slice(1)}`;
+    const shown = maskLines(mask, rows);
+    return (touchesHiddenAccount(mask, rows) ? shown : rows.map((row) => ({ ...row, partyName: null }))).map((row) => ({ ...row, memo }));
+  });
+}
+
+type MaskedReportLine = {
+  journalEntryId: string;
+  accountId: string;
+  debit: Prisma.Decimal;
+  credit: Prisma.Decimal;
+  memo: string | null;
+  partyName: string | null;
+  journalEntry: { idempotencyKey: string | null; lines: Array<{ accountId: string }> };
+};
+
+/** Who a salary or advance entry is about, by the name they have now. */
+function employeeNames(lines: Array<{ account: { employee: { id: string; fullName: string } | null } }>): string {
+  const people = new Map(lines.flatMap(({ account }) => (account.employee ? [[account.employee.id, account.employee.fullName] as const] : [])));
+  if (people.size > 1) return `${people.size} employees`;
+  return [...people.values()][0] ?? '';
+}
+
+const SALARY_HIDDEN = 'You need the Compensation view permission to open an employee salary or advance.';
+
+/** Stops a user who may not see salaries from changing or copying an entry that has hidden lines. */
+async function assertSalariesVisible(companyId: string, journalId: string, canViewSalaries: boolean): Promise<void> {
+  if (canViewSalaries) return;
+  const hidden = await prisma.journalLine.findFirst({
+    where: { companyId, journalEntryId: journalId, account: { employeeId: { not: null } } },
+    select: { id: true },
+  });
+  if (hidden) throw new AccountingError(SALARY_HIDDEN, 403);
 }
 
 export async function createAccount(input: {
@@ -462,6 +515,7 @@ export async function createAccount(input: {
       where: { id: parentId, companyId: input.companyId },
     });
     if (!parent) throw new AccountingError('Parent account not found.', 404);
+    if (parent.employeeId) throw new AccountingError('An employee account cannot have subaccounts.');
     const sharedParent = sharedPostingParentProblem(parent);
     if (sharedParent) throw new AccountingError(sharedParent);
     if (parent.accountTypeId !== accountType.id) {
@@ -499,19 +553,25 @@ export async function updateAccount(input: {
   isActive?: boolean;
   isPettyCash?: boolean;
   applyToChildren?: boolean;
+  canViewSalaries?: boolean;
 }) {
   const current = await prisma.ledgerAccount.findFirst({
     where: { id: input.id, companyId: input.companyId },
     include: { children: { select: { id: true } } },
   });
   if (!current) throw new AccountingError('Account not found.', 404);
+  if (current.employeeId && input.canViewSalaries === false) throw new AccountingError(SALARY_HIDDEN, 403);
   if (input.isActive === false && isProtectedAccountKey(current.systemKey)) {
     throw new AccountingError('This account is used by invoices and bills. Leave it active.');
+  }
+  if (input.isActive === false && (current.employeeId || isEmployeeChartKey(current.systemKey))) {
+    throw new AccountingError('This account is used by employee salaries and advances. Leave it active.');
   }
   const name = input.name.trim();
   if (!name) throw new AccountingError('Enter an account name.');
   const accountType = await prisma.ledgerAccountType.findFirst({
     where: { id: input.accountTypeId, companyId: input.companyId },
+    include: { statementGroup: true },
   });
   if (!accountType) throw new AccountingError('Choose an account type.');
   let parentId = input.parentId?.trim() || null;
@@ -524,11 +584,28 @@ export async function updateAccount(input: {
       where: { id: parentId, companyId: input.companyId },
     });
     if (!parent) throw new AccountingError('Parent account not found.', 404);
+    if (parent.employeeId) throw new AccountingError('An employee account cannot have subaccounts.');
     const sharedParent = sharedPostingParentProblem(parent);
     if (sharedParent) throw new AccountingError(sharedParent);
     if (parent.accountTypeId !== accountType.id) parentId = null;
   }
   const typeChanged = accountType.id !== current.accountTypeId;
+  if (current.employeeId && (typeChanged || parentId !== current.parentId || name !== current.name)) {
+    throw new AccountingError('This account belongs to an employee. Its name and place follow the employee, so change it there.');
+  }
+  if (typeChanged && isEmployeeChartKey(current.systemKey)) {
+    const currentType = await prisma.ledgerAccountType.findUniqueOrThrow({
+      where: { id: current.accountTypeId },
+      include: { statementGroup: true },
+    });
+    if (
+      accountType.increaseSide !== currentType.increaseSide
+      || accountType.statementGroup.normalSide !== currentType.statementGroup.normalSide
+      || accountType.statementGroup.reportsOn !== currentType.statementGroup.reportsOn
+    ) {
+      throw new AccountingError(`Employee salaries and advances post to this account. Choose a type that works the same way as ${currentType.name}.`);
+    }
+  }
   if (typeChanged && current.children.length > 0 && !input.applyToChildren) {
     throw new AccountingError(
       'This account has subaccounts. Apply the same type to them, or cancel.',
@@ -589,6 +666,12 @@ export async function deleteAccount(companyId: string, id: string) {
   if (!current) throw new AccountingError('Account not found.', 404);
   if (isProtectedAccountKey(current.systemKey)) {
     throw new AccountingError('This account is used by invoices and bills. Rename it instead of deleting it.');
+  }
+  if (isEmployeeChartKey(current.systemKey)) {
+    throw new AccountingError('This account is used by employee salaries and advances. Rename it instead of deleting it.');
+  }
+  if (current.employeeId) {
+    throw new AccountingError('This account belongs to an employee, so it cannot be deleted here.');
   }
   if (current._count.children > 0) {
     throw new AccountingError('This account has subaccounts. Move or delete them first.');
@@ -742,12 +825,14 @@ function searchDate(value: string): Date | null {
 }
 
 /** One box matches an entry number, date, account, memo, name, job, or amount. */
-export async function listJournals(companyId: string, query: string) {
+export async function listJournals(companyId: string, query: string, canViewSalaries = true) {
   const q = query.trim();
   if (!q) return [];
-  const paths = await loadAccountPathNames(prisma, companyId);
+  const mask = await loadSalaryMask(prisma, companyId, canViewSalaries);
+  const paths = maskedPaths(mask, await loadAccountPathNames(prisma, companyId));
   const needle = q.toLowerCase().replace(/\s*:\s*/g, ':');
   const accountIds = [...paths].filter(([, name]) => name.toLowerCase().includes(needle)).map(([id]) => id);
+  const mainAccountMatches = mask ? accountIds : [];
   const or: Prisma.JournalEntryWhereInput[] = [
     { lines: { some: { memo: { contains: q, mode: 'insensitive' } } } },
     { lines: { some: { partyName: { contains: q, mode: 'insensitive' } } } },
@@ -756,42 +841,58 @@ export async function listJournals(companyId: string, query: string) {
     { lines: { some: { jobLabel: { contains: q, mode: 'insensitive' } } } },
     { lines: { some: { accountId: { in: accountIds } } } },
   ];
-  if (/^\d+$/.test(q)) or.push({ entryNumber: Number(q) });
+  const open: Prisma.JournalEntryWhereInput[] = [];
+  if (/^\d+$/.test(q)) open.push({ entryNumber: Number(q) });
   const date = searchDate(q);
-  if (date) or.push({ entryDate: date });
+  if (date) open.push({ entryDate: date });
+  // A name, memo or amount must not find a salary entry for someone who may not see what is in it.
+  const salaryEntry: Prisma.JournalEntryWhereInput = { lines: { some: { account: { employeeId: { not: null } } } } };
   const money = parseMoney(q);
   if (money.ok && money.fils > 0) {
     const decimal = filsToDecimalString(money.fils);
     or.push({ lines: { some: { OR: [{ debit: decimal }, { credit: decimal }] } } });
   }
   const entries = await prisma.journalEntry.findMany({
-    where: { companyId, OR: or },
+    where: { companyId, OR: [...open, mask ? { OR: or, NOT: salaryEntry } : { OR: or }, { lines: { some: { accountId: { in: mainAccountMatches } } } }] },
     include: entryInclude,
     orderBy: [{ entryNumber: 'desc' }],
     take: 20,
   });
-  return withAccountPaths(entries, paths);
+  return withAccountPaths(entries.map((entry) => maskEntry(mask, entry)), paths);
 }
 
-export async function listAllJournals(companyId: string) {
-  const [entries, paths] = await Promise.all([
+/** The entry with each employee line replaced by the total of its main account. `salaryHidden` tells the screen. */
+function maskEntry<T extends { lines: Array<Prisma.JournalLineGetPayload<{ include: (typeof entryInclude)['lines']['include'] }>> }>(mask: SalaryMask, entry: T): T & { salaryHidden: boolean } {
+  const salaryHidden = touchesHiddenAccount(mask, entry.lines);
+  if (!mask || !salaryHidden) return { ...entry, salaryHidden: false };
+  const lines = maskLines(mask, entry.lines).map((line) => {
+    const parentId = mask.parentOf.get(line.accountId);
+    return parentId ? { ...line, accountId: parentId, account: { id: parentId, name: '' } } : line;
+  });
+  return { ...entry, lines, salaryHidden: true };
+}
+
+export async function listAllJournals(companyId: string, canViewSalaries = true) {
+  const [entries, paths, mask] = await Promise.all([
     prisma.journalEntry.findMany({
       where: { companyId },
       include: entryInclude,
       orderBy: [{ entryNumber: 'desc' }],
     }),
     loadAccountPathNames(prisma, companyId),
+    loadSalaryMask(prisma, companyId, canViewSalaries),
   ]);
-  return withAccountPaths(entries, paths);
+  return withAccountPaths(entries.map((entry) => maskEntry(mask, entry)), paths);
 }
 
-export async function getJournal(companyId: string, id: string) {
+export async function getJournal(companyId: string, id: string, canViewSalaries = true) {
   const entry = await prisma.journalEntry.findFirst({
     where: { id, companyId },
     include: entryInclude,
   });
   if (!entry) throw new AccountingError('Journal entry not found.', 404);
-  return entry;
+  const mask = await loadSalaryMask(prisma, companyId, canViewSalaries);
+  return withAccountPaths([maskEntry(mask, entry)], await loadAccountPathNames(prisma, companyId))[0];
 }
 
 export async function peekNextEntryNumber(companyId: string): Promise<number> {
@@ -1003,7 +1104,9 @@ export async function saveJournal(input: {
   entryDate: string;
   idempotencyKey: string;
   lines: JournalLineInput[];
+  canViewSalaries?: boolean;
 }) {
+  await assertSalariesVisible(input.companyId, input.id, input.canViewSalaries !== false);
   const key = input.idempotencyKey.trim();
   if (!key) throw new AccountingError('Save needs an idempotency key.');
   const existingByKey = await prisma.journalEntry.findFirst({
@@ -1081,7 +1184,8 @@ export async function updateDraftLines(input: {
   });
 }
 
-export async function deleteDraft(companyId: string, id: string) {
+export async function deleteDraft(companyId: string, id: string, canViewSalaries = true) {
+  await assertSalariesVisible(companyId, id, canViewSalaries);
   const entry = await prisma.journalEntry.findFirst({ where: { id, companyId } });
   if (!entry) throw new AccountingError('Journal entry not found.', 404);
   if (entry.status !== 'DRAFT') {
@@ -1148,15 +1252,18 @@ async function cloneLinesAsDraft(input: {
   });
 }
 
-export function copyJournal(companyId: string, userId: string | null, id: string) {
+export async function copyJournal(companyId: string, userId: string | null, id: string, canViewSalaries = true) {
+  await assertSalariesVisible(companyId, id, canViewSalaries);
   return cloneLinesAsDraft({ companyId, userId, sourceId: id, reverse: false });
 }
 
-export function reverseJournal(companyId: string, userId: string | null, id: string) {
+export async function reverseJournal(companyId: string, userId: string | null, id: string, canViewSalaries = true) {
+  await assertSalariesVisible(companyId, id, canViewSalaries);
   return cloneLinesAsDraft({ companyId, userId, sourceId: id, reverse: true });
 }
 
-export async function memoriseJournal(companyId: string, id: string, lines?: JournalLineInput[]) {
+export async function memoriseJournal(companyId: string, id: string, lines?: JournalLineInput[], canViewSalaries = true) {
+  await assertSalariesVisible(companyId, id, canViewSalaries);
   const entry = await prisma.journalEntry.findFirst({
     where: { id, companyId },
     include: { lines: { orderBy: { sortOrder: 'asc' } } },
@@ -1199,19 +1306,29 @@ export async function memoriseJournal(companyId: string, id: string, lines?: Jou
   });
 }
 
-export async function listTemplates(companyId: string) {
-  return prisma.journalTemplate.findMany({
+export async function listTemplates(companyId: string, canViewSalaries = true) {
+  const mask = await loadSalaryMask(prisma, companyId, canViewSalaries);
+  const rows = await prisma.journalTemplate.findMany({
     where: { companyId },
     orderBy: { createdAt: 'desc' },
     take: 30,
   });
+  return rows.filter((row) => !touchesHiddenAccount(mask, templateLines(row.lines)));
 }
 
-export async function draftFromTemplate(companyId: string, userId: string | null, templateId: string) {
+function templateLines(value: Prisma.JsonValue): Array<{ accountId: string }> {
+  return Array.isArray(value) ? value.flatMap((line) => (
+    line && typeof line === 'object' && !Array.isArray(line) && typeof line.accountId === 'string' ? [{ accountId: line.accountId }] : []
+  )) : [];
+}
+
+export async function draftFromTemplate(companyId: string, userId: string | null, templateId: string, canViewSalaries = true) {
   const template = await prisma.journalTemplate.findFirst({
     where: { id: templateId, companyId },
   });
   if (!template) throw new AccountingError('Memorised entry not found.', 404);
+  const mask = await loadSalaryMask(prisma, companyId, canViewSalaries);
+  if (touchesHiddenAccount(mask, templateLines(template.lines))) throw new AccountingError(SALARY_HIDDEN, 403);
   const lines = Array.isArray(template.lines) ? template.lines : [];
   return prisma.$transaction(async (tx) => {
     const entryNumber = await allocateEntryNumber(tx, companyId);
@@ -1250,12 +1367,26 @@ export async function addAttachment(companyId: string, journalId: string, fileNa
   });
 }
 
-export async function trialBalance(companyId: string) {
-  const grouped = await prisma.journalLine.groupBy({
+export async function trialBalance(companyId: string, canViewSalaries = true) {
+  const mask = await loadSalaryMask(prisma, companyId, canViewSalaries);
+  const byAccount = await prisma.journalLine.groupBy({
     by: ['accountId'],
     where: { companyId, journalEntry: { status: 'SAVED' } },
     _sum: { debit: true, credit: true },
   });
+  const totals = new Map<string, { accountId: string; _sum: { debit: Prisma.Decimal; credit: Prisma.Decimal } }>();
+  for (const row of byAccount) {
+    const accountId = mask?.parentOf.get(row.accountId) ?? row.accountId;
+    const total = totals.get(accountId)?._sum;
+    totals.set(accountId, {
+      accountId,
+      _sum: {
+        debit: (total?.debit ?? new Prisma.Decimal(0)).add(row._sum.debit ?? 0),
+        credit: (total?.credit ?? new Prisma.Decimal(0)).add(row._sum.credit ?? 0),
+      },
+    });
+  }
+  const grouped = [...totals.values()];
   const accounts = await prisma.ledgerAccount.findMany({
     where: { companyId, id: { in: grouped.map((row) => row.accountId) } },
     include: { accountType: { include: { statementGroup: true } } },
@@ -1265,8 +1396,7 @@ export async function trialBalance(companyId: string) {
   const rows = grouped.flatMap((row) => {
     const account = byId.get(row.accountId);
     if (!account) return [];
-    const debit = row._sum.debit ?? new Prisma.Decimal(0);
-    const credit = row._sum.credit ?? new Prisma.Decimal(0);
+    const { debit, credit } = row._sum;
     const debitFils = debit.mul(100).toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP).toNumber();
     const creditFils = credit.mul(100).toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP).toNumber();
     const net = debitFils - creditFils;

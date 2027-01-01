@@ -679,6 +679,8 @@ export default function ProformaForm({ mode = 'proforma' }: { mode?: 'proforma' 
         resolveMaterialById={resolveMaterialById}
         units={unitNames}
         stock={isInvoice ? { jobIds, invoiceId: invoice?.id } : undefined}
+        customerId={customerId}
+        documentId={invoice?.id}
       />
       </div>
 

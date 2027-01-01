@@ -2207,6 +2207,9 @@ async function clearHrModuleData() {
   await prisma.employeeDocument.deleteMany({});
   await prisma.employeeMobileAccessToken.deleteMany({});
   await prisma.visaPeriod.deleteMany({});
+  await prisma.employeeAdvance.deleteMany({});
+  // The accounts and their entries go with the company. Only the link to the employee has to go first.
+  await prisma.ledgerAccount.updateMany({ where: { employeeId: { not: null } }, data: { employeeId: null, employeePurpose: null } });
   await prisma.employee.deleteMany({});
   await prisma.employeeDocumentType.deleteMany({});
   await prisma.employeeMetaOption.deleteMany({});

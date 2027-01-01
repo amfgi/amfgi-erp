@@ -38,12 +38,13 @@ export function useSheetSections(enabled: boolean) {
   }, [enabled]);
 
   const save = useCallback(async (name: string, content: { title: string; body: string; place: SheetSectionPlace }) => {
-    await readData<SheetSection>(await fetch('/api/sales/sheet-sections', {
+    const saved = await readData<SheetSection>(await fetch('/api/sales/sheet-sections', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, ...content }),
     }));
     await reload();
+    return saved;
   }, [reload]);
 
   const rename = useCallback(async (id: string, name: string) => {

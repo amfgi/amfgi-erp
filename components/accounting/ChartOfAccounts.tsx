@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
@@ -41,6 +41,8 @@ type AccountRow = {
   isPettyCash: boolean | null;
   accountTypeId: string;
   parentId: string | null;
+  /** Set on an employee's own salary or advance account. Its name and place follow the employee. */
+  employeeId?: string | null;
   accountType: { name: string } | null;
   parent: { id: string; name: string } | null;
   balanceFils: number;
@@ -165,7 +167,7 @@ export default function ChartOfAccounts() {
   const [deleteTarget, setDeleteTarget] = useState<AccountRow | null>(null);
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [reportFrom, setReportFrom] = useState(() => yearStart(dubaiToday()));
   const [reportTo, setReportTo] = useState(() => dubaiToday());
   const [report, setReport] = useState<AccountReport | null>(null);
@@ -265,7 +267,7 @@ export default function ChartOfAccounts() {
       }
     }
     return accounts
-      .filter((row) => accountForm.accountTypeId !== '' && row.accountTypeId === accountForm.accountTypeId && !blocked.has(row.id))
+      .filter((row) => accountForm.accountTypeId !== '' && row.accountTypeId === accountForm.accountTypeId && !blocked.has(row.id) && !row.employeeId)
       .map((row) => ({
         id: row.id,
         label: accountPathName(row.id, accounts),
@@ -321,15 +323,17 @@ export default function ChartOfAccounts() {
         if (query && !branchMatches(account, query)) continue;
         rows.push({ account, depth });
         const hasChildren = (byParent.get(account.id) ?? []).length > 0;
-        if (hasChildren && (query || !collapsed.has(account.id))) walk(account.id, depth + 1);
+        if (hasChildren && (query || expanded.has(account.id))) walk(account.id, depth + 1);
       }
     }
     walk(null, 0);
     return rows;
-  }, [search, byParent, collapsed]);
+  }, [search, byParent, expanded]);
 
-  function toggleCollapsed(id: string) {
-    setCollapsed((current) => {
+  const searching = search.trim() !== '';
+
+  function toggleExpanded(id: string) {
+    setExpanded((current) => {
       const next = new Set(current);
       if (next.has(id)) next.delete(id);
       else next.add(id);
@@ -369,6 +373,7 @@ export default function ChartOfAccounts() {
 
   const bankType = types.find((row) => row.id === accountForm.accountTypeId)?.systemKey === 'bank';
   const pettyCash = accountForm.isPettyCash ?? namedPettyCash(accountForm.name);
+  const employeeOwned = Boolean(accounts.find((row) => row.id === accountForm.id)?.employeeId);
 
   async function saveAccount() {
     setSaving(true);
@@ -587,11 +592,24 @@ export default function ChartOfAccounts() {
                       </tr>
                     ) : visibleRows.map(({ account, depth }, index) => {
                       const children = byParent.get(account.id) ?? [];
+                      const open = searching || expanded.has(account.id);
+                      // A search shows every match, so nothing opens or closes then.
+                      const canToggle = children.length > 0 && !searching;
                       return (
                         <tr
                           key={account.id}
                           className={`cursor-pointer border-b border-border/70 hover:bg-muted/60 ${index % 2 === 1 ? 'bg-muted/30' : ''}`}
                           {...openOnDoubleClick(() => openAccount(account.id))}
+                          {...(canToggle
+                            ? {
+                                title: `Click to ${open ? 'hide' : 'show'} subaccounts, double-click to open`,
+                                onClick: (event: MouseEvent) => {
+                                  if ((event.target as Element).closest('a, button')) return;
+                                  // The second click of a double click puts the row back as it was.
+                                  if (event.detail <= 2) toggleExpanded(account.id);
+                                },
+                              }
+                            : {})}
                         >
                           <td className="px-3 py-2" style={{ paddingLeft: 12 + depth * 24 }}>
                             <span className="flex items-center gap-1">
@@ -599,10 +617,12 @@ export default function ChartOfAccounts() {
                                 <button
                                   type="button"
                                   className="rounded p-0.5 text-muted-foreground hover:bg-muted"
-                                  aria-label={collapsed.has(account.id) ? 'Expand' : 'Collapse'}
-                                  onClick={() => toggleCollapsed(account.id)}
+                                  aria-label={open ? 'Collapse' : 'Expand'}
+                                  aria-expanded={open}
+                                  disabled={searching}
+                                  onClick={() => toggleExpanded(account.id)}
                                 >
-                                  {collapsed.has(account.id) ? <ChevronRight className="size-4" /> : <ChevronDown className="size-4" />}
+                                  {open ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
                                 </button>
                               ) : (
                                 <span className="inline-block size-4" />
@@ -632,7 +652,7 @@ export default function ChartOfAccounts() {
         isOpen={editorOpen}
         onClose={closeEditor}
         title={accountForm.id ? 'Edit account' : 'New account'}
-        description="A subaccount uses the same type as the account it sits under."
+        description={employeeOwned ? 'This is an employee’s account. Its name, type and place follow the employee.' : 'A subaccount uses the same type as the account it sits under.'}
         actions={(
           <>
             <Button type="button" variant="outline" onClick={closeEditor}>Cancel</Button>
@@ -642,8 +662,9 @@ export default function ChartOfAccounts() {
       >
         <div className="space-y-3">
           <label className="block text-sm text-muted-foreground">Account name
-            <Input className="mt-1" value={accountForm.name} onChange={(event) => setAccountForm({ ...accountForm, name: event.target.value })} />
+            <Input className="mt-1" disabled={employeeOwned} value={accountForm.name} onChange={(event) => setAccountForm({ ...accountForm, name: event.target.value })} />
           </label>
+          {employeeOwned ? null : <>
           <div className="text-sm text-muted-foreground">Account type
             <div className="mt-1">
               <SearchSelect
@@ -689,6 +710,7 @@ export default function ChartOfAccounts() {
               )}
             />
           ) : null}
+          </>}
           <label className="block text-sm text-muted-foreground">Account number
             <Input className="mt-1" value={accountForm.code} onChange={(event) => setAccountForm({ ...accountForm, code: event.target.value })} placeholder="Optional" />
           </label>
@@ -699,7 +721,7 @@ export default function ChartOfAccounts() {
             <Input className="mt-1" value={accountForm.note} onChange={(event) => setAccountForm({ ...accountForm, note: event.target.value })} />
           </label>
           <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={accountForm.isActive} onChange={(event) => setAccountForm({ ...accountForm, isActive: event.target.checked })} />
+            <input type="checkbox" disabled={employeeOwned} checked={accountForm.isActive} onChange={(event) => setAccountForm({ ...accountForm, isActive: event.target.checked })} />
             Active
           </label>
           {bankType ? (

@@ -173,7 +173,7 @@ export const SIDEBAR_NAV_ENTRIES: SidebarNavEntry[] = [
 		id: 'accounting',
 		label: 'Finance & Accounts',
 		icon: Landmark,
-		anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE],
+		anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE, 'hr.payroll.compensation'],
 		children: [
 			{ href: '/accounting/chart', label: 'Chart of accounts', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
 			{ href: '/accounting/journal', label: 'Journal', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
@@ -181,6 +181,7 @@ export const SIDEBAR_NAV_ENTRIES: SidebarNavEntry[] = [
 			{ href: '/accounting/pay-bill', label: 'Pay bill', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
 			{ href: '/accounting/cheques', label: 'Cheques', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
 			{ href: '/accounting/deposit', label: 'Deposit', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
+			{ href: '/hr/payroll/runs', label: 'Salary', perm: 'hr.payroll.compensation' },
 			{ href: '/accounting/reports', label: 'Reports', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
 			{ href: '/accounting/vat', label: 'VAT', anyPerms: [P.ACCOUNTING_MANAGE, P.SETTINGS_MANAGE] },
 		],

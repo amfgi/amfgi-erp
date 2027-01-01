@@ -16,6 +16,11 @@ function table(rows: Row[]) {
   return {
     findMany: async ({ where }: { where: Record<string, unknown> }) => rows.filter((row) => matches(row, where)),
     findFirst: async ({ where }: { where: Record<string, unknown> }) => rows.find((row) => matches(row, where)) ?? null,
+    findUniqueOrThrow: async ({ where }: { where: Record<string, unknown> }) => {
+      const row = rows.find((item) => matches(item, where));
+      if (!row) throw new Error('Row not found');
+      return row;
+    },
     create: async ({ data }: { data: Row }) => { rows.push({ ...data }); return data; },
     update: async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
       const row = rows.find((item) => item.id === where.id);
@@ -37,6 +42,7 @@ describe('chart for a new company', () => {
       ledgerAccountType: table(types),
       ledgerAccount: table(accounts),
       material: table([]),
+      employee: table([]),
       $queryRaw: async () => [],
     } as unknown as Parameters<typeof ensureAccountingDefaults>[0];
 
@@ -47,6 +53,19 @@ describe('chart for a new company', () => {
     expect(types.find((row) => row.id === bank?.accountTypeId)?.name).toBe('Bank');
     expect(petty).toHaveLength(1);
     expect(petty[0]).toMatchObject({ name: 'Petty Cash', parentId: bank?.id, accountTypeId: bank?.accountTypeId, isPettyCash: true });
+
+    const pathOf = (key: string): string => {
+      const row = accounts.find((item) => item.systemKey === key);
+      const parent = accounts.find((item) => item.id === row?.parentId);
+      return [types.find((item) => item.id === row?.accountTypeId)?.name, parent?.name, row?.name].filter(Boolean).join(' > ');
+    };
+    expect(['staff_salary', 'labour_salary', 'labour_overtime', 'salary_payable', 'staff_advance'].map(pathOf)).toEqual([
+      'Expenses > Staff Related Cost > Staff Salary',
+      'Cost of Goods Sold > Cost of Goods Sold > Labour Salary',
+      'Cost of Goods Sold > Labour Wages(OT) Direct',
+      'Other Current Liability > Salary Payable',
+      'Other Current Asset > Staff Advance',
+    ]);
 
     const count = accounts.length;
     await ensureAccountingDefaults(db, 'c1');

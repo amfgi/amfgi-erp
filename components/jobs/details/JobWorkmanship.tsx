@@ -9,7 +9,7 @@ import { materialCard, materialHeading } from '@/components/materials/materialSt
 import { ListTable } from '@/components/ui/ListTable';
 import { Skeleton } from '@/components/ui/shadcn/skeleton';
 import { dayRangeLabel, workmanshipReport, type DayRange } from '@/lib/jobs/jobReports';
-import { salaryLeftOutText, salaryProblemText, workedHours, type SalaryProblem } from '@/lib/jobs/jobWorkmanship';
+import { salaryLeftOutText, salaryProblemText, workedHours, type JobWorkmanship as WorkmanshipData, type SalaryProblem } from '@/lib/jobs/jobWorkmanship';
 import { formatAmount, formatQuantity } from '@/lib/materials/materialProfile';
 import { useCompanyCurrency } from '@/lib/money/useCompanyCurrency';
 import { cn } from '@/lib/utils';
@@ -30,16 +30,130 @@ function Salary({ value, problem, estimated }: { value: number | null | undefine
   );
 }
 
+/** One row per employee and the total. With `withDays` a row opens to its days. */
+export function WorkmanshipTable({ data, withDays = false, totalLabel = 'Total' }: { data: WorkmanshipData; withDays?: boolean; totalLabel?: string }) {
+  const [openIds, setOpenIds] = useState<string[]>([]);
+  const currencyCode = useCompanyCurrency();
+  const { showSalary } = data;
+  const columns = showSalary ? 6 : 5;
+  const toggle = (id: string) => setOpenIds((ids) => (ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id]));
+  return (
+    <ListTable>
+      <table className={jobTable}>
+        <thead className={jobTableHead}>
+          <tr>
+            <th>Employee</th>
+            <th>Date</th>
+            <th className="text-right">Days</th>
+            <th className="text-right">Hours</th>
+            <th className="text-right">OT hours</th>
+            {showSalary ? <th className="text-right" title="Salary of the days worked on the job, as payroll pays them">Salary</th> : null}
+          </tr>
+        </thead>
+        <tbody>
+          {data.employees.map((employee) => {
+            const open = withDays && openIds.includes(employee.employeeId);
+            const name = (
+              <span>
+                <span className="font-medium text-foreground">{employee.name}</span>{' '}
+                <span className="whitespace-nowrap text-xs text-muted-foreground">{employee.code}</span>
+              </span>
+            );
+            return (
+              <Fragment key={employee.employeeId}>
+                <tr
+                  className={cn(jobTableRow, withDays && 'cursor-pointer transition-colors hover:bg-muted/40', open && 'bg-muted/40')}
+                  onClick={withDays ? () => toggle(employee.employeeId) : undefined}
+                >
+                  <td>
+                    {withDays ? (
+                      <button
+                        type="button"
+                        aria-expanded={open}
+                        title={open ? 'Hide days' : 'Show days'}
+                        className="-ml-1 inline-flex items-start gap-1 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          toggle(employee.employeeId);
+                        }}
+                      >
+                        <ChevronRight className={cn('mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
+                        {name}
+                      </button>
+                    ) : name}
+                  </td>
+                  <td>{dayRangeLabel({ from: employee.firstDay, to: employee.lastDay })}</td>
+                  <td className={jobNumberCell}>{employee.dayCount}</td>
+                  <td className={jobNumberCell}>{hours(employee.minutes)}</td>
+                  <td className={jobNumberCell}>{hours(employee.overtimeMinutes)}</td>
+                  {showSalary ? (
+                    <td className={cn(jobNumberCell, 'font-semibold')}>
+                      <Salary value={employee.salary} problem={employee.salaryProblem} estimated={employee.estimated} />
+                      {employee.salary != null && employee.entriesWithoutSalary ? (
+                        <span className="block text-xs font-normal text-muted-foreground">{salaryProblemText(employee.salaryProblem)} on some days</span>
+                      ) : null}
+                    </td>
+                  ) : null}
+                </tr>
+                {open ? (
+                  <tr>
+                    <td colSpan={columns} className="bg-muted/30 px-2.5 pb-2 sm:pl-8">
+                      <ListTable>
+                        <table className={jobTable} aria-label={`Days of ${employee.name}`}>
+                          <thead className={jobTableHead}>
+                            <tr>
+                              <th>Date</th>
+                              <th>Job</th>
+                              <th className="text-right">Hours</th>
+                              <th className="text-right">OT hours</th>
+                              {showSalary ? <th className="text-right">Salary</th> : null}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {employee.days.map((day, index) => (
+                              <tr key={`${day.date}-${index}`} className={jobTableRow}>
+                                <td className="whitespace-nowrap">{formatDate(day.date)}</td>
+                                <td>{day.jobNumber}</td>
+                                <td className={jobNumberCell}>{hours(day.minutes)}</td>
+                                <td className={jobNumberCell}>{hours(day.overtimeMinutes)}</td>
+                                {showSalary ? (
+                                  <td className="text-right tabular-nums">
+                                    <Salary value={day.salary} problem={day.salaryProblem} estimated={day.estimated} />
+                                    {day.note ? <span className="block text-xs text-muted-foreground">{day.note}</span> : null}
+                                  </td>
+                                ) : null}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </ListTable>
+                    </td>
+                  </tr>
+                ) : null}
+              </Fragment>
+            );
+          })}
+        </tbody>
+        <tfoot className="font-semibold">
+          <tr className={cn(jobTableRow, 'bg-muted/60')}>
+            <td colSpan={3}>{totalLabel}</td>
+            <td className={jobNumberCell}>{hours(data.totals.minutes)}</td>
+            <td className={jobNumberCell}>{hours(data.totals.overtimeMinutes)}</td>
+            {showSalary ? <td className={jobNumberCell}>{formatAmount(data.totals.salary ?? 0, currencyCode)}</td> : null}
+          </tr>
+        </tfoot>
+      </table>
+    </ListTable>
+  );
+}
+
 /** Workmanship tab: who worked on the job, when, how long, and for those who may see it at what salary. */
 export default function JobWorkmanship({ job, jobIds, scopeNote }: { job: Job; jobIds: string[] | undefined; scopeNote: string | null }) {
   const [range, setRange] = useState<DayRange>({ from: '', to: '' });
-  const [openIds, setOpenIds] = useState<string[]>([]);
   const head = useJobReportHead(job);
   const currencyCode = useCompanyCurrency();
   const { currentData: data, isError } = useGetJobWorkmanshipQuery({ jobId: job.id, jobIds, ...range }, { refetchOnMountOrArgChange: 30 });
   const showSalary = data?.showSalary ?? false;
-  const columns = showSalary ? 6 : 5;
-  const toggle = (id: string) => setOpenIds((ids) => (ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id]));
   const leftOut = salaryLeftOutText(data?.totals.employeesWithoutSalary);
 
   return (
@@ -72,104 +186,7 @@ export default function JobWorkmanship({ job, jobIds, scopeNote }: { job: Job; j
               {range.from || range.to ? 'No attendance on this job in these dates.' : 'No attendance on this job yet.'}
             </p>
           ) : (
-            <ListTable>
-              <table className={jobTable}>
-                <thead className={jobTableHead}>
-                  <tr>
-                    <th>Employee</th>
-                    <th>Date</th>
-                    <th className="text-right">Days</th>
-                    <th className="text-right">Hours</th>
-                    <th className="text-right">OT hours</th>
-                    {showSalary ? <th className="text-right" title="Salary of the days worked on the job, as payroll pays them">Salary</th> : null}
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.employees.map((employee) => {
-                    const open = openIds.includes(employee.employeeId);
-                    return (
-                      <Fragment key={employee.employeeId}>
-                        <tr className={cn(jobTableRow, 'cursor-pointer transition-colors hover:bg-muted/40', open && 'bg-muted/40')} onClick={() => toggle(employee.employeeId)}>
-                          <td>
-                            <button
-                              type="button"
-                              aria-expanded={open}
-                              title={open ? 'Hide days' : 'Show days'}
-                              className="-ml-1 inline-flex items-start gap-1 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                toggle(employee.employeeId);
-                              }}
-                            >
-                              <ChevronRight className={cn('mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
-                              <span>
-                                <span className="font-medium text-foreground">{employee.name}</span>{' '}
-                                <span className="whitespace-nowrap text-xs text-muted-foreground">{employee.code}</span>
-                              </span>
-                            </button>
-                          </td>
-                          <td>{dayRangeLabel({ from: employee.firstDay, to: employee.lastDay })}</td>
-                          <td className={jobNumberCell}>{employee.dayCount}</td>
-                          <td className={jobNumberCell}>{hours(employee.minutes)}</td>
-                          <td className={jobNumberCell}>{hours(employee.overtimeMinutes)}</td>
-                          {showSalary ? (
-                            <td className={cn(jobNumberCell, 'font-semibold')}>
-                              <Salary value={employee.salary} problem={employee.salaryProblem} estimated={employee.estimated} />
-                              {employee.salary != null && employee.entriesWithoutSalary ? (
-                                <span className="block text-xs font-normal text-muted-foreground">{salaryProblemText(employee.salaryProblem)} on some days</span>
-                              ) : null}
-                            </td>
-                          ) : null}
-                        </tr>
-                        {open ? (
-                          <tr>
-                            <td colSpan={columns} className="bg-muted/30 px-2.5 pb-2 sm:pl-8">
-                              <ListTable>
-                                <table className={jobTable} aria-label={`Days of ${employee.name}`}>
-                                  <thead className={jobTableHead}>
-                                    <tr>
-                                      <th>Date</th>
-                                      <th>Job</th>
-                                      <th className="text-right">Hours</th>
-                                      <th className="text-right">OT hours</th>
-                                      {showSalary ? <th className="text-right">Salary</th> : null}
-                                    </tr>
-                                  </thead>
-                                  <tbody>
-                                    {employee.days.map((day, index) => (
-                                      <tr key={`${day.date}-${index}`} className={jobTableRow}>
-                                        <td className="whitespace-nowrap">{formatDate(day.date)}</td>
-                                        <td>{day.jobNumber}</td>
-                                        <td className={jobNumberCell}>{hours(day.minutes)}</td>
-                                        <td className={jobNumberCell}>{hours(day.overtimeMinutes)}</td>
-                                        {showSalary ? (
-                                          <td className="text-right tabular-nums">
-                                            <Salary value={day.salary} problem={day.salaryProblem} estimated={day.estimated} />
-                                            {day.note ? <span className="block text-xs text-muted-foreground">{day.note}</span> : null}
-                                          </td>
-                                        ) : null}
-                                      </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
-                              </ListTable>
-                            </td>
-                          </tr>
-                        ) : null}
-                      </Fragment>
-                    );
-                  })}
-                </tbody>
-                <tfoot className="font-semibold">
-                  <tr className={cn(jobTableRow, 'bg-muted/60')}>
-                    <td colSpan={3}>Total</td>
-                    <td className={jobNumberCell}>{hours(data.totals.minutes)}</td>
-                    <td className={jobNumberCell}>{hours(data.totals.overtimeMinutes)}</td>
-                    {showSalary ? <td className={jobNumberCell}>{formatAmount(data.totals.salary ?? 0, currencyCode)}</td> : null}
-                  </tr>
-                </tfoot>
-              </table>
-            </ListTable>
+            <WorkmanshipTable data={data} withDays />
           )}
           {data.notEntered.length > 0 ? (
             <div className="mt-3 border-t border-(--border-soft) px-2.5 pt-3">

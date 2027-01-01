@@ -2,6 +2,7 @@
 
 import type { Report, ReportCell, ReportColumn, ReportKind, ReportTable } from '@/lib/export/reportExport';
 import { COSTING_METHODS, shortDay, variancePercent, type BudgetActualRow, type CostingMethod, type CostingTotals, type UnitTotal } from '@/lib/jobs/jobCosting';
+import { jobCostTotals, materialGapText, totalMaterialValue, workmanshipGapTexts } from '@/lib/jobs/jobCostSummary';
 import { salaryLeftOutText, salaryProblemText, workedHours, type JobWorkmanship } from '@/lib/jobs/jobWorkmanship';
 import type { JobMoney } from '@/lib/customers/customerJobMoney';
 import { formatQuantity } from '@/lib/materials/materialProfile';
@@ -150,61 +151,90 @@ export function budgetReport(
   });
 }
 
-export function totalMaterialValue(rows: Array<{ netCost: number | null }>) {
-  return rows.reduce((sum, row) => sum + (row.netCost ?? 0), 0);
+type MaterialRow = { materialName: string; unit: string; dispatched: number; returned: number; netConsumed: number; netCost: number | null };
+
+/** The Material summary tab: the materials, the people who worked on the job, and for who may see both what they cost together. */
+export function jobCostReport(head: JobReportHead, rows: MaterialRow[], showCost: boolean, workmanship: JobWorkmanship): Report {
+  const costs = jobCostTotals(rows, showCost, workmanship);
+  const materialGap = materialGapText(rows, showCost);
+  const peopleGaps = workmanshipGapTexts(workmanship);
+  const people = employeesTable(head, workmanship, 'Total workmanship');
+  return jobReport(head, 'Material and workmanship', [
+    {
+      title: 'Material summary',
+      columns: [
+        text('Material'), text('Unit'), quantity('Dispatched'), quantity('Returned'), quantity('Net consumed'),
+        ...(showCost ? [{ header: `Value (${head.currencyCode})`, kind: 'money' } as const] : []),
+      ],
+      rows: rows.map((row) => [row.materialName, row.unit, row.dispatched, row.returned, row.netConsumed, ...(showCost ? [row.netCost] : [])]),
+      footer: showCost && rows.length > 0 ? [['Total value', null, null, null, null, totalMaterialValue(rows)]] : [],
+      empty: 'No materials dispatched yet.',
+      note: showCost ? ['Value is the cost of the dispatched material, less what was returned.', materialGap].filter(Boolean).join(' ') : undefined,
+    },
+    {
+      ...people,
+      title: 'Workmanship',
+      // An empty table shows this text only, without the note.
+      empty: ['No attendance on this job yet.', ...peopleGaps].join(' '),
+      note: [people.note, ...peopleGaps].join(' '),
+    },
+    ...(costs
+      ? [{
+          title: 'Total cost',
+          narrow: true,
+          columns: [text('Item'), { header: `Amount (${head.currencyCode})`, kind: 'money' } as const],
+          rows: [['Material total', costs.material], ['Workmanship total', costs.workmanship]],
+          footer: [['Total cost', costs.total]],
+          note: [materialGap, ...peopleGaps].filter(Boolean).join(' ') || undefined,
+        }]
+      : []),
+  ]);
 }
 
-export function materialSummaryReport(
-  head: JobReportHead,
-  rows: Array<{ materialName: string; unit: string; dispatched: number; returned: number; netConsumed: number; netCost: number | null }>,
-  showCost: boolean,
-): Report {
-  return jobReport(head, 'Material summary', [{
-    columns: [
-      text('Material'), text('Unit'), quantity('Dispatched'), quantity('Returned'), quantity('Net consumed'),
-      ...(showCost ? [{ header: `Value (${head.currencyCode})`, kind: 'money' } as const] : []),
-    ],
-    rows: rows.map((row) => [row.materialName, row.unit, row.dispatched, row.returned, row.netConsumed, ...(showCost ? [row.netCost] : [])]),
-    footer: showCost && rows.length > 0 ? [['Total value', null, null, null, null, totalMaterialValue(rows)]] : [],
-    empty: 'No materials dispatched yet.',
-    note: showCost ? 'Value is the cost of the dispatched material, less what was returned.' : undefined,
-  }]);
+const salaryColumns = (head: JobReportHead, showSalary: boolean): ReportColumn[] =>
+  showSalary ? [{ header: `Salary (${head.currencyCode})`, kind: 'money' }] : [];
+const salaryCells = (showSalary: boolean, item: { salary?: number | null; salaryProblem?: 'not_set' | 'error' }): ReportCell[] =>
+  showSalary ? [item.salary ?? salaryProblemText(item.salaryProblem)] : [];
+
+/** One row per employee with the total under it. */
+function employeesTable(head: JobReportHead, { showSalary, employees, totals }: JobWorkmanship, totalLabel: string): ReportTable {
+  return {
+    columns: [text('Employee'), text('ID'), text('Date'), quantity('Days'), quantity('Hours'), quantity('OT hours'), ...salaryColumns(head, showSalary)],
+    rows: employees.map((employee) => [
+      employee.name,
+      employee.code,
+      dayRangeLabel({ from: employee.firstDay, to: employee.lastDay }),
+      employee.dayCount,
+      workedHours(employee.minutes),
+      workedHours(employee.overtimeMinutes),
+      ...salaryCells(showSalary, employee),
+    ]),
+    footer: employees.length > 0
+      ? [[`${totalLabel} (${totals.employees})`, null, null, null, workedHours(totals.minutes), workedHours(totals.overtimeMinutes), ...(showSalary ? [totals.salary ?? 0] : [])]]
+      : [],
+    note: [
+      'OT hours are included in hours.',
+      showSalary && 'Salary is for the days worked on the job only, without leave, paid days off or fines.',
+    ].filter(Boolean).join(' '),
+  };
 }
 
 export function workmanshipReport(head: JobReportHead, data: JobWorkmanship, range: DayRange): Report {
   const { showSalary, employees, totals, notEntered } = data;
-  const salaryColumn: ReportColumn[] = showSalary ? [{ header: `Salary (${head.currencyCode})`, kind: 'money' }] : [];
-  const salary = (item: { salary?: number | null; salaryProblem?: 'not_set' | 'error' }): ReportCell[] =>
-    showSalary ? [item.salary ?? salaryProblemText(item.salaryProblem)] : [];
+  const people = employeesTable(head, data, 'Total');
   const leftOut = showSalary ? salaryLeftOutText(totals.employeesWithoutSalary) : null;
   const noteOf = (day: { estimated?: boolean; note?: string }) => [day.estimated && 'Estimated', day.note].filter(Boolean).join('. ') || null;
   const withNotes = showSalary && employees.some((employee) => employee.days.some((day) => noteOf(day)));
   return jobReport(head, 'Workmanship', [
     {
-      columns: [text('Employee'), text('ID'), text('Date'), quantity('Days'), quantity('Hours'), quantity('OT hours'), ...salaryColumn],
-      rows: employees.map((employee) => [
-        employee.name,
-        employee.code,
-        dayRangeLabel({ from: employee.firstDay, to: employee.lastDay }),
-        employee.dayCount,
-        workedHours(employee.minutes),
-        workedHours(employee.overtimeMinutes),
-        ...salary(employee),
-      ]),
-      footer: employees.length > 0
-        ? [[`Total (${totals.employees})`, null, null, null, workedHours(totals.minutes), workedHours(totals.overtimeMinutes), ...(showSalary ? [totals.salary ?? 0] : [])]]
-        : [],
+      ...people,
       empty: range.from || range.to ? 'No attendance on this job in these dates.' : 'No attendance on this job yet.',
-      note: [
-        'OT hours are included in hours.',
-        showSalary && 'Salary is for the days worked on the job only, without leave, paid days off or fines.',
-        leftOut,
-      ].filter(Boolean).join(' '),
+      note: [people.note, leftOut].filter(Boolean).join(' '),
     },
     ...(employees.length > 0
       ? [{
           title: 'Days',
-          columns: [{ header: 'Date', kind: 'date' } as const, text('Employee'), text('ID'), text('Job'), quantity('Hours'), quantity('OT hours'), ...salaryColumn, ...(withNotes ? [text('Note')] : [])],
+          columns: [{ header: 'Date', kind: 'date' } as const, text('Employee'), text('ID'), text('Job'), quantity('Hours'), quantity('OT hours'), ...salaryColumns(head, showSalary), ...(withNotes ? [text('Note')] : [])],
           rows: employees.flatMap((employee) => employee.days.map((day) => [
             day.date,
             employee.name,
@@ -212,7 +242,7 @@ export function workmanshipReport(head: JobReportHead, data: JobWorkmanship, ran
             day.jobNumber,
             workedHours(day.minutes),
             workedHours(day.overtimeMinutes),
-            ...salary(day),
+            ...salaryCells(showSalary, day),
             ...(withNotes ? [noteOf(day)] : []),
           ])),
         }]

@@ -1,3 +1,4 @@
+import { refreshEmployeeLedgers } from '@/lib/accounting/refreshEmployeeLedgers';
 import { runEmployeeBulkImport } from '@/lib/import-export/runEmployeeBulkImport';
 import type { EmployeeImportRow } from '@/lib/import-export/employeeFields';
 import { formatZodImportError } from '@/lib/import-export/formatImportErrors';
@@ -105,6 +106,7 @@ export async function POST(req: Request) {
     });
 
     if (result.created > 0 || result.updated > 0) {
+      await refreshEmployeeLedgers(companyId);
       publishLiveUpdate({
         companyId,
         channel: 'hr',

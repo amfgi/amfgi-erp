@@ -6,12 +6,13 @@ import {
   budgetReport,
   dayRangeMoments,
   inDayRange,
-  materialSummaryReport,
+  jobCostReport,
   paymentsReport,
   progressReport,
   quantityLogReport,
   transactionsReport,
 } from '@/lib/jobs/jobReports';
+import { buildJobWorkmanship } from '@/lib/jobs/jobWorkmanship';
 
 const head = { companyName: 'Company', jobNumber: 'J26/1', currencyCode: 'USD', customer: 'Customer', description: 'Work' };
 
@@ -48,7 +49,7 @@ describe('job reports', () => {
     const files = JSON.stringify([
       budgetReport(head, budget(2), false, 'pdf'),
       budgetReport(head, budget(2), false, 'xlsx'),
-      materialSummaryReport(head, [material], false),
+      jobCostReport(head, [material], false, buildJobWorkmanship([], null)),
       progressReport(head, progress, false),
     ]);
     expect(files).not.toMatch(/777|888|111|4112|3335|USD\)","kind":"money"},\{/);
@@ -58,7 +59,7 @@ describe('job reports', () => {
 
   it('adds the total value of the materials', async () => {
     const row = { materialName: 'Resin', unit: 'kg', dispatched: 5, returned: 1, netConsumed: 4 };
-    const rows = await sheetRows(materialSummaryReport(head, [{ ...row, netCost: 10.5 }, { ...row, netCost: 4.25 }], true));
+    const rows = await sheetRows(jobCostReport(head, [{ ...row, netCost: 10.5 }, { ...row, netCost: 4.25 }], true, buildJobWorkmanship([], null)));
     expect(rows).toContainEqual(['Material', 'Unit', 'Dispatched', 'Returned', 'Net consumed', 'Value (USD)']);
     const total = rows.find((cells) => cells[0] === 'Total value');
     expect(total?.[5]).toBe(14.75);

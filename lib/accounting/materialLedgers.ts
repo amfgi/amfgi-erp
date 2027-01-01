@@ -46,6 +46,7 @@ const accountSelect = {
   systemKey: true,
   customerId: true,
   supplierId: true,
+  employeeId: true,
   isPettyCash: true,
   accountTypeId: true,
   accountType: {
@@ -74,6 +75,7 @@ function toSnapshot(row: AccountRow): MaterialLedgerAccountSnapshot {
     systemKey: row.systemKey,
     customerId: row.customerId,
     supplierId: row.supplierId,
+    employeeId: row.employeeId,
     childCount: row._count.children,
     accountTypeId: row.accountTypeId,
     increaseSide: row.accountType.increaseSide,

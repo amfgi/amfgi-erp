@@ -256,6 +256,13 @@ export function removeBackward(root: HTMLElement, word: boolean) {
     }
     return;
   }
+  // A space at the end of a line does not show, so the browser would step over it and take the letter before it too.
+  const typed = range.startContainer;
+  if (typed instanceof Text && typed.data[range.startOffset - 1] === ' ') {
+    typed.deleteData(range.startOffset - 1, 1);
+    emitFieldInput(root, 'backward');
+    return;
+  }
   try {
     selection.modify('extend', 'backward', 'character');
   } catch {

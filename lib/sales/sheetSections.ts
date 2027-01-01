@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db/prisma';
 
 import { plainText, sanitizeRichText } from './quotationDocument';
+import { storeSavedSection } from './sectionData';
 import { SalesError } from './service';
 import { termsNameKey } from './termsTemplates';
 
@@ -90,7 +91,7 @@ export async function renameSheetSection(companyId: string, id: string, name: st
   }
 }
 
-/** Turns Store data on or off. Off by default; documents saved from now on follow it. */
+/** Turns Store data on or off. Off by default. On also stores what sheets saved before already say in this section. */
 export async function setSheetSectionStoreData(companyId: string, id: string, storeData: boolean) {
   const current = await prisma.quotationSectionPreset.findFirst({ where: { id, companyId, kind: { in: KINDS } }, select: { id: true, content: true } });
   if (!current) throw new SalesError('Saved section not found', 404);
@@ -98,6 +99,7 @@ export async function setSheetSectionStoreData(companyId: string, id: string, st
   if (storeData) content.storeData = true;
   else delete content.storeData;
   await prisma.quotationSectionPreset.update({ where: { id }, data: { content: content as Prisma.InputJsonValue } });
+  if (storeData) await storeSavedSection(companyId, id);
   return { id, storeData };
 }
 

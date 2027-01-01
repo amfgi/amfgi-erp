@@ -23,6 +23,7 @@ export async function PATCH(req: Request, context: RouteContext) {
       isActive: typeof body.isActive === 'boolean' ? body.isActive : undefined,
       isPettyCash: typeof body.isPettyCash === 'boolean' ? body.isPettyCash : undefined,
       applyToChildren: body.applyToChildren === true,
+      canViewSalaries: ctx.canViewSalaries,
     });
     return successResponse(updated);
   } catch (error) {

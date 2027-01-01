@@ -17,12 +17,12 @@ import { formatMoney, filsToDecimalString, parseMoney } from '@/lib/accounting/r
 import { prepareJournalLines, type JournalLineInput } from '@/lib/accounting/posting';
 import { accountPathNames } from '@/lib/accounting/accountPath';
 import { journalLineName } from '@/lib/accounting/journalParty';
-import { journalEditBlockReason, journalReverseBlockReason, systemJournalSource } from '@/lib/accounting/journalEditability';
+import { journalAccountNames, journalEditBlockReason, journalReverseBlockReason, systemJournalSource } from '@/lib/accounting/journalEditability';
 
 import { DateField } from '@/components/ui/DateField';
 import { openOnDoubleClick, RowActionsCell, RowActionsHead } from '@/components/ui/RowActions';
 import { ListTable } from '@/components/ui/ListTable';
-type AccountOption = { id: string; name: string; parentId: string | null; isActive: boolean };
+type AccountOption = { id: string; name: string; parentId: string | null; isActive: boolean; _count?: { children: number } };
 type PartyOption = { id: string; name: string; isActive: boolean };
 type Attachment = { id: string; fileName: string };
 type JournalLine = {
@@ -45,6 +45,8 @@ type JournalEntry = {
   idempotencyKey: string | null;
   reversedFromId: string | null;
   reversedById: string | null;
+  /** Employee lines are shown as totals, because this user may not see salaries. */
+  salaryHidden?: boolean;
   lines: Array<JournalLine & { account?: { name: string }; customer?: { name: string } | null; supplier?: { name: string } | null }>;
   attachments: Attachment[];
 };
@@ -309,7 +311,7 @@ export default function JournalWorkspace() {
   const accountPaths = useMemo(() => accountPathNames(accounts), [accounts]);
   const accountItems = useMemo(
     () => accounts
-      .filter((row) => (row.isActive && !childIds.has(row.id)) || lines.some((line) => line.accountId === row.id))
+      .filter((row) => (row.isActive && !childIds.has(row.id) && !row._count?.children) || lines.some((line) => line.accountId === row.id))
       .map((row) => ({
         id: row.id,
         label: accountPaths.get(row.id) ?? row.name,
@@ -333,9 +335,10 @@ export default function JournalWorkspace() {
   );
 
   const prepared = prepareJournalLines(lines);
-  const lockReason = entry ? journalEditBlockReason(entry) : null;
+  const salaryHidden = entry?.salaryHidden ? 'This entry has employee salaries or advances. You need the Compensation view permission to change it.' : null;
+  const lockReason = entry ? journalEditBlockReason(entry) ?? salaryHidden : null;
   const locked = lockReason !== null;
-  const reverseBlocked = entry ? journalReverseBlockReason(entry) : null;
+  const reverseBlocked = entry ? journalReverseBlockReason(entry) ?? salaryHidden : null;
   const started = formHasWork(lines);
   const debitTotal = lines.reduce((sum, line) => {
     const parsed = parseMoney(line.debit);
@@ -515,8 +518,7 @@ export default function JournalWorkspace() {
   }
 
   function accountLabel(row: JournalEntry) {
-    const names = [...new Set(row.lines.map((line) => line.account?.name).filter(Boolean))];
-    return names.join(', ');
+    return journalAccountNames(row, row.lines.flatMap((line) => line.account?.name ?? []));
   }
 
   function openNewJournal() {

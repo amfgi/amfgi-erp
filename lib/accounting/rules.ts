@@ -1,5 +1,7 @@
 import type { AccountNormalSide, FinancialStatementSection } from '@prisma/client';
 
+import { isEmployeeChartKey } from '@/lib/accounting/employeeChart';
+
 export function oppositeSide(side: AccountNormalSide): AccountNormalSide {
   return side === 'DEBIT' ? 'CREDIT' : 'DEBIT';
 }
@@ -592,6 +594,7 @@ export type MaterialLedgerAccountSnapshot = {
   systemKey: string | null;
   customerId: string | null;
   supplierId: string | null;
+  employeeId?: string | null;
   childCount: number;
   accountTypeId: string;
   increaseSide: AccountNormalSide;
@@ -667,6 +670,7 @@ export function materialInventoryAccountProblem(
   if (inventory && account.companyId !== inventory.companyId) return 'Choose an account from this company.';
   if (!account.isActive) return `${account.name} is inactive.`;
   if (account.customerId || account.supplierId) return `${account.name} belongs to a customer or supplier.`;
+  if (account.employeeId || isEmployeeChartKey(account.systemKey)) return `${account.name} is for employee salaries and advances.`;
   if (account.childCount > 0) return `${account.name} has subaccounts. Choose one of those.`;
   if (account.pettyCash || (account.systemKey && INVENTORY_CHOICE_BLOCKED_KEYS.has(account.systemKey))) {
     return `${account.name} cannot hold stock.`;
@@ -688,6 +692,7 @@ export function materialAccountProblem(
   if (parent && account.companyId !== parent.companyId) return 'Choose an account from this company.';
   if (!account.isActive) return `${account.name} is inactive.`;
   if (account.customerId || account.supplierId) return `${account.name} belongs to a customer or supplier.`;
+  if (account.employeeId || isEmployeeChartKey(account.systemKey)) return `${account.name} is for employee salaries and advances.`;
   if (account.childCount > 0) return `${account.name} has subaccounts. Choose one of those.`;
   if (account.systemKey && MATERIAL_CHOICE_BLOCKED_KEYS.has(account.systemKey)) {
     return `${account.name} cannot be used for a material.`;
@@ -714,7 +719,7 @@ function reusableLeaf(
   owned: Set<string>,
 ): boolean {
   if (account.companyId !== parent.companyId || account.id === parent.id) return false;
-  if (!account.isActive || account.systemKey || account.customerId || account.supplierId) return false;
+  if (!account.isActive || account.systemKey || account.customerId || account.supplierId || account.employeeId) return false;
   if (account.childCount > 0 || owned.has(account.id)) return false;
   if (account.accountTypeId !== parent.accountTypeId) return false;
   return sideFits(side, account);

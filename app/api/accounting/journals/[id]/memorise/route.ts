@@ -14,7 +14,7 @@ export async function POST(req: Request, context: RouteContext) {
     ? (body.lines as JournalLineInput[])
     : undefined;
   try {
-    return successResponse(await memoriseJournal(ctx.companyId, id, lines), 201);
+    return successResponse(await memoriseJournal(ctx.companyId, id, lines, ctx.canViewSalaries), 201);
   } catch (error) {
     return accountingErrorResponse(error);
   }

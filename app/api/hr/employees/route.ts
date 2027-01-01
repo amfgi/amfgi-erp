@@ -1,3 +1,4 @@
+import { refreshEmployeeLedgers } from '@/lib/accounting/refreshEmployeeLedgers';
 import { prisma } from '@/lib/db/prisma';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
 import type { Employee, Prisma } from '@prisma/client';
@@ -442,6 +443,7 @@ export async function POST(req: Request) {
 
           return { emp, provision };
         });
+        await refreshEmployeeLedgers(companyId);
 
         const full = await prisma.employee.findFirst({
           where: { id: result.emp.id },
