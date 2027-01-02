@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
+import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
 
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Badge } from '@/components/ui/shadcn/badge';
@@ -14,6 +15,7 @@ import { Select } from '@/components/ui/shadcn/select';
 import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
 import Modal from '@/components/ui/Modal';
 import { TableSkeleton } from '@/components/ui/skeleton/TableSkeleton';
+import { useSingleFlight } from '@/hooks/useSingleFlight';
 import { cn } from '@/lib/utils';
 import {
   canCreateSuppliers,
@@ -62,9 +64,7 @@ function compactNumber(value: number) {
 
 function formatDate(value?: string | Date | null) {
   if (!value) return 'Not set';
-  const parsed = typeof value === 'string' ? new Date(value) : value;
-  if (Number.isNaN(parsed.getTime())) return 'Not set';
-  return parsed.toLocaleDateString();
+  return formatCalendarDate(value) || 'Not set';
 }
 
 function InfoField({ label, value, className }: { label: string; value: string; className?: string }) {
@@ -251,6 +251,7 @@ export default function SuppliersPage() {
   const canCreateLocalSupplier = canCreate && supplierSourceMode !== 'EXTERNAL_ONLY';
 
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const supplierExport = useSingleFlight();
   const [fetchSuppliersForExport] = useLazyGetSuppliersForExportQuery();
   const [deleteModal, setDeleteModal] = useState<{
     open: boolean;
@@ -372,6 +373,7 @@ export default function SuppliersPage() {
         if (index < options.length - 1) item.push({ divider: true });
         return item;
       }),
+      canEdit ? `/suppliers/${supplier.id}/edit` : undefined,
     );
   };
 
@@ -426,7 +428,13 @@ export default function SuppliersPage() {
           </div>
 
           <div className="flex shrink-0 flex-wrap gap-2">
-            <Button type="button" size="sm" variant="outline" onClick={handleExport}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              loading={supplierExport.pending}
+              onClick={() => void supplierExport.run(handleExport)}
+            >
               Export
             </Button>
             {canImport ? (
@@ -620,6 +628,7 @@ export default function SuppliersPage() {
               type="button"
               variant="secondary"
               size="sm"
+              data-nav-href={`/suppliers/${detailsSupplier.id}/edit`}
               onClick={() => {
                 router.push(`/suppliers/${detailsSupplier.id}/edit`);
                 setDetailsSupplierId(null);

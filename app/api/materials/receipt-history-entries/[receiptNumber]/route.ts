@@ -63,11 +63,24 @@ export async function GET(
     const adjustmentMetadata = parseReceiptAdjustmentMetadata(firstBatch?.notes);
     const headerMetadata = parseReceiptHeaderMetadata(firstBatch?.meta);
 
-    const materials = batches.map((batch) => {
+    const lineMetas = batches.map((batch) => parseReceiptLineMetadata(batch.meta));
+    const quantityUomIds = [
+      ...new Set(lineMetas.map((meta) => meta.quantityUomId).filter((id): id is string => Boolean(id))),
+    ];
+    const purchaseUnits = quantityUomIds.length
+      ? await prisma.materialUom.findMany({
+          where: { id: { in: quantityUomIds } },
+          select: { id: true, unit: { select: { name: true } } },
+        })
+      : [];
+    const unitNameById = new Map(purchaseUnits.map((row) => [row.id, row.unit.name]));
+
+    const materials = batches.map((batch, index) => {
       const unitCost = decimalToNumberOrZero(batch.unitCost);
-      const lineMeta = parseReceiptLineMetadata(batch.meta);
+      const lineMeta = lineMetas[index];
       const quantityReceived = decimalToNumberOrZero(batch.quantityReceived);
       const quantityAvailable = decimalToNumberOrZero(batch.quantityAvailable);
+      const displayUnit = lineMeta.quantityUomId ? unitNameById.get(lineMeta.quantityUomId) : undefined;
 
       return {
         batchId: batch.id,
@@ -85,6 +98,7 @@ export async function GET(
         ...(lineMeta.quantityUomId ? { quantityUomId: lineMeta.quantityUomId } : {}),
         ...(lineMeta.displayQuantity != null ? { displayQuantity: lineMeta.displayQuantity } : {}),
         ...(lineMeta.displayUnitCost != null ? { displayUnitCost: lineMeta.displayUnitCost } : {}),
+        ...(displayUnit ? { displayUnit } : {}),
       };
     });
 

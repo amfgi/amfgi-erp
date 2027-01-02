@@ -1,11 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSession } from 'next-auth/react';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/shadcn/card';
 import { Input } from '@/components/ui/shadcn/input';
+import { CompanyLetterheadCard } from '@/components/settings/CompanyLetterheadCard';
+import { QuotationInfoCard } from '@/components/settings/QuotationInfoCard';
 import { cn } from '@/lib/utils';
 import toast from 'react-hot-toast';
 import { useSyncCustomersFromPartyApiMutation, useSyncSuppliersFromPartyApiMutation } from '@/store/hooks';
@@ -472,6 +474,19 @@ export default function AdminCompanyProfilePage() {
           </Button>
         </div>
       </form>
+
+      {!loading && companyData ? (
+        <Fragment key={companyData.id as string}>
+          <CompanyLetterheadCard
+            companyId={companyData.id as string}
+            operationalSettings={companyData.operationalSettings}
+          />
+          <QuotationInfoCard
+            companyId={companyData.id as string}
+            operationalSettings={companyData.operationalSettings}
+          />
+        </Fragment>
+      ) : null}
     </div>
   );
 }

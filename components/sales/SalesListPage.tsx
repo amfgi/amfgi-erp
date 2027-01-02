@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
+import { formatDate } from '@/lib/utils/formatters';
 
 import { Badge } from '@/components/ui/shadcn/badge';
 import { Button } from '@/components/ui/shadcn/button';
@@ -64,14 +65,7 @@ function recordNumber(row: SalesListItem) {
 }
 
 function formatUpdated(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'Asia/Dubai',
-  });
+  return formatDate(value);
 }
 
 function readQuotationColumns(): QuotationColumnId[] {
@@ -318,7 +312,7 @@ export default function SalesListPage({
           <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">{description}</p>
         </div>
         {canAdd ? (
-          <Button type="button" size="sm" onClick={() => router.push(addHref!)}>
+          <Button type="button" size="sm" data-nav-href={addHref} onClick={() => router.push(addHref!)}>
             {addLabel}
           </Button>
         ) : null}
@@ -345,7 +339,7 @@ export default function SalesListPage({
               }}
               className={STATUS_SELECT_CLASS}
             >
-              <option value="active">Non-rejected</option>
+              <option value="active">All except rejected</option>
               <option value="rejected">Rejected</option>
               <option value="all">All</option>
             </select>

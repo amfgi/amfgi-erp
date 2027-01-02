@@ -8,6 +8,7 @@ import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import ScheduleSearchSelect from '@/components/hr/ScheduleSearchSelect';
 import GoodsReceiptLineGrid from '@/components/stock/GoodsReceiptLineGrid';
 import QuickCreateMaterialModal from '@/components/stock/QuickCreateMaterialModal';
+import { ReceiptCorrectionHistoryPanel } from '@/components/stock/ReceiptCorrectionHistoryPanel';
 import {
   usePagedMaterialSearch,
   usePagedSupplierSearch,
@@ -23,12 +24,14 @@ import {
   useGetWarehousesQuery,
   type Material,
 } from '@/store/hooks';
+import type { ReceiptEntry } from '@/store/api/endpoints/receipts';
 import {
   convertLineQuantity,
   convertLineUnitCost,
   defaultDisplayUnitCost,
 } from '@/lib/stock/uomLineDisplay';
 import { cn } from '@/lib/utils';
+import { formatDate } from '@/lib/utils/formatters';
 
 interface LineItem {
   id: string;
@@ -46,6 +49,101 @@ interface LineItem {
 const TAX_RATE = 0.05;
 const MIN_VISIBLE_ROWS = 5;
 const MIN_EMPTY_ROWS = 3;
+
+function formatReceiptDate(value: Date | string | null | undefined) {
+  return formatDate(value);
+}
+
+function ReceiptReadOnlyView({ entry, showCancelled }: { entry: ReceiptEntry; showCancelled: boolean }) {
+  const billAmount = entry.billAmount ?? entry.totalValue;
+
+  return (
+    <div className="flex w-full min-w-0 flex-col gap-5">
+      <header className="flex w-full min-w-0 flex-col gap-4 border-b border-border pb-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 space-y-1">
+          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Receiving ledger</p>
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">{entry.receiptNumber}</h1>
+          <p className="text-sm text-muted-foreground">
+            {entry.supplier || 'No supplier linked'}
+            {entry.receivedDate ? ` · ${formatReceiptDate(entry.receivedDate)}` : ''}
+          </p>
+        </div>
+        <Link href="/stock/goods-receipt" className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'w-fit')}>
+          Back to history
+        </Link>
+      </header>
+
+      {showCancelled ? (
+        <Alert>
+          <AlertTitle>Receipt cancelled</AlertTitle>
+          <AlertDescription>
+            This receipt was cancelled
+            {entry.cancelledAt ? ` on ${formatReceiptDate(entry.cancelledAt)}` : ''} and can no longer be edited.
+            {entry.cancellationReason ? ` Reason: ${entry.cancellationReason}` : ''}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      <div className="grid gap-3 text-sm sm:grid-cols-3">
+        <div className="rounded-xl border border-border bg-muted/40 px-4 py-3">
+          <p className="text-xs uppercase tracking-wide text-muted-foreground">LPO</p>
+          <p className="mt-1 font-medium text-foreground">{entry.lpoNumber || '—'}</p>
+        </div>
+        <div className="rounded-xl border border-border bg-muted/40 px-4 py-3">
+          <p className="text-xs uppercase tracking-wide text-muted-foreground">Invoice</p>
+          <p className="mt-1 font-medium text-foreground">{entry.supplierInvoiceNumber || '—'}</p>
+        </div>
+        <div className="rounded-xl border border-border bg-muted/40 px-4 py-3">
+          <p className="text-xs uppercase tracking-wide text-muted-foreground">Bill amount</p>
+          <p className="mt-1 font-medium text-foreground">AED {billAmount.toFixed(2)}</p>
+        </div>
+      </div>
+
+      {entry.notes ? (
+        <div className="rounded-xl border border-border bg-muted/40 px-4 py-3">
+          <p className="text-xs uppercase tracking-wide text-muted-foreground">Notes</p>
+          <p className="mt-1 text-sm text-foreground">{entry.notes}</p>
+        </div>
+      ) : null}
+
+      <div className="space-y-2">
+        <p className="text-sm font-medium text-foreground">Line items</p>
+        {entry.materials.map((material, index) => (
+          <div
+            key={`${material.materialId}-${material.batchId ?? index}`}
+            className="rounded-xl border border-border bg-card px-4 py-3"
+          >
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+              <div>
+                <p className="font-medium text-foreground">{material.materialName}</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Batch {material.batchNumber || '—'}
+                  {material.warehouseName ? ` · ${material.warehouseName}` : ''}
+                </p>
+              </div>
+              <div className="text-left sm:text-right">
+                <p className="font-mono text-sm font-semibold text-foreground">
+                  {material.displayQuantity ?? material.quantityReceived} {material.displayUnit || material.unit}
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  AED {(material.displayUnitCost ?? material.unitCost).toFixed(2)} / {material.displayUnit || material.unit}
+                </p>
+              </div>
+            </div>
+            <div className="mt-3 flex items-center justify-between border-t border-border pt-3 text-xs">
+              <span className="text-muted-foreground">
+                Available after receipt: {material.quantityAvailable.toFixed(3)}
+              </span>
+              <span className="font-medium text-foreground">AED {material.totalCost.toFixed(2)}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <ReceiptCorrectionHistoryPanel receiptNumber={entry.receiptNumber} />
+    </div>
+  );
+}
 
 function uid() {
   return Math.random().toString(36).slice(2, 9);
@@ -723,6 +821,9 @@ function ReceiptEditor({
           </fieldset>
         </div>
       </form>
+      {isEditMode && editReceiptNumber ? (
+        <ReceiptCorrectionHistoryPanel receiptNumber={editReceiptNumber} />
+      ) : null}
     </div>
   );
 }
@@ -730,10 +831,13 @@ function ReceiptEditor({
 export default function ReceiveStockPage() {
   const searchParams = useSearchParams();
 
-  const editReceiptNumber = searchParams.get('edit');
+  const viewReceiptNumber = searchParams.get('view')?.trim() || '';
+  const editReceiptNumber = viewReceiptNumber ? '' : searchParams.get('edit')?.trim() || '';
+  const loadedReceiptNumber = viewReceiptNumber || editReceiptNumber;
+  const isViewMode = Boolean(viewReceiptNumber);
   const isEditMode = Boolean(editReceiptNumber);
-  const { data: receiptEntry, isLoading } = useGetReceiptEntryQuery(editReceiptNumber ?? '', {
-    skip: !isEditMode || !editReceiptNumber,
+  const { data: receiptEntry, isLoading } = useGetReceiptEntryQuery(loadedReceiptNumber, {
+    skip: !loadedReceiptNumber,
   });
 
   const initialLines = useMemo<LineItem[]>(() => {
@@ -756,7 +860,7 @@ export default function ReceiveStockPage() {
     });
   }, [receiptEntry]);
 
-  if (isEditMode && isLoading) {
+  if ((isViewMode || isEditMode) && isLoading) {
     return (
       <div className="flex w-full min-w-0 flex-col gap-5">
         <p className="text-sm text-muted-foreground">Loading receipt…</p>
@@ -764,7 +868,7 @@ export default function ReceiveStockPage() {
     );
   }
 
-  if (isEditMode && editReceiptNumber && !receiptEntry) {
+  if ((isViewMode || isEditMode) && loadedReceiptNumber && !receiptEntry) {
     return (
       <div className="flex w-full min-w-0 flex-col gap-5">
         <Alert variant="destructive">
@@ -777,21 +881,12 @@ export default function ReceiveStockPage() {
     );
   }
 
+  if (isViewMode && receiptEntry) {
+    return <ReceiptReadOnlyView entry={receiptEntry} showCancelled={receiptEntry.status === 'cancelled'} />;
+  }
+
   if (isEditMode && receiptEntry?.status === 'cancelled') {
-    return (
-      <div className="flex w-full min-w-0 flex-col gap-5">
-        <Alert>
-          <AlertTitle>Receipt cancelled</AlertTitle>
-          <AlertDescription>
-            This receipt was already cancelled and can no longer be edited. Open the receipt history if you need to review
-            the reversal trail.
-          </AlertDescription>
-        </Alert>
-        <Link href="/stock/goods-receipt" className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'w-fit')}>
-          Back to history
-        </Link>
-      </div>
-    );
+    return <ReceiptReadOnlyView entry={receiptEntry} showCancelled />;
   }
 
   const hasConsumedLines =

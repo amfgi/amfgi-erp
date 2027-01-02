@@ -171,6 +171,7 @@ export {
 export {
   useGetSalesQueriesQuery,
   useGetSalesQueryQuery,
+  useGetSalesRevisionsQuery,
   useGetSalesmenQuery,
   useCreateSalesQueryMutation,
   useDeleteSalesQueryMutation,
@@ -350,8 +351,10 @@ export {
 export {
   useGetMaterialLogsQuery,
   useGetPriceLogsQuery,
+  useGetMaterialSupplierLogQuery,
   useCreateMaterialLogMutation,
   useCreatePriceLogMutation,
+  type SupplierLogSupplier,
 } from './api/endpoints/materialLogs';
 
 export {

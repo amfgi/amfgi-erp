@@ -4,13 +4,14 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'rea
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import * as XLSX from 'xlsx';
+import { useSingleFlight } from '@/hooks/useSingleFlight';
 import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
 import DataTable from '@/components/ui/DataTable';
-import BulkImportModal from '@/components/materials/BulkImportModal';
-import MaterialColumnUpdateModal from '@/components/materials/MaterialColumnUpdateModal';
+import MaterialImportModal from '@/components/materials/MaterialImportModal';
 import MaterialQuickReportModal from '@/components/materials/MaterialQuickReportModal';
 import toast from 'react-hot-toast';
+import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
 import type { Column } from '@/components/ui/DataTable';
 import type { ContextMenuOption } from '@/components/ui/ContextMenu';
 import { useGlobalContextMenu } from '@/providers/ContextMenuProvider';
@@ -21,7 +22,6 @@ import {
   useDeactivateMaterialMutation,
   useGetMaterialsPageQuery,
   useLazyGetMaterialsForExportQuery,
-  useGetMaterialsForExportQuery,
   useGetStockValuationQuery,
   MATERIAL_PAGE_SIZE_OPTIONS,
 } from '@/store/hooks';
@@ -75,12 +75,8 @@ function formatCount(value: number) {
 }
 
 function formatDate(value?: string | Date) {
-  if (!value) {
-    return '-';
-  }
-
-  const date = value instanceof Date ? value : new Date(value);
-  return Number.isNaN(date.getTime()) ? '-' : date.toLocaleDateString();
+  if (!value) return '-';
+  return formatCalendarDate(value) || '-';
 }
 
 function formatBoolean(value: boolean) {
@@ -133,14 +129,12 @@ export default function MaterialsPage() {
   const isSA = session?.user?.isSuperAdmin ?? false;
   const canDelete = isSA || perms.includes('material.delete');
   const canEdit = isSA || perms.includes('material.edit');
+  const canCreate = isSA || perms.includes('material.create');
 
   const [importModal, setImportModal] = useState(false);
-  const [columnUpdateOpen, setColumnUpdateOpen] = useState(false);
+  const materialExport = useSingleFlight();
   const [quickReportMaterial, setQuickReportMaterial] = useState<Material | null>(null);
   const [selectedMaterialId, setSelectedMaterialId] = useState<string | null>(null);
-  const { data: importMaterials = [] } = useGetMaterialsForExportQuery(undefined, {
-    skip: !importModal,
-  });
   const [deleteModal, setDeleteModal] = useState<{
     open: boolean;
     material: Material | null;
@@ -227,6 +221,7 @@ export default function MaterialsPage() {
       'Allow Negative Consumption': material.allowNegativeConsumption,
       'Assembly Use Dynamic Cost': material.assemblyUseDynamicCost ?? true,
       'External Item Name': material.externalItemName || '',
+      IDs: material.ids || '',
       'Unit Cost': material.unitCost ?? '',
       'Reorder Level': material.reorderLevel ?? '',
       'Opening Stock': material.currentStock,
@@ -344,7 +339,7 @@ export default function MaterialsPage() {
         });
       }
 
-      openContextMenu(e.clientX, e.clientY, options);
+      openContextMenu(e.clientX, e.clientY, options, `/stock/materials/${material.id}`);
     },
     [canDelete, openContextMenu, router]
   );
@@ -568,7 +563,7 @@ export default function MaterialsPage() {
               : 'Review stock health, move inventory, and jump into material setup without leaving the main grid.'}
           </p>
           {lowStockOnly ? (
-            <Button type="button" variant="link" size="sm" className="h-auto px-0" onClick={() => router.push('/stock/materials')}>
+            <Button type="button" variant="link" size="sm" className="h-auto px-0" data-nav-href="/stock/materials" onClick={() => router.push('/stock/materials')}>
               Show all materials
             </Button>
           ) : null}
@@ -578,18 +573,21 @@ export default function MaterialsPage() {
             {`${formatCount(totalMaterials)} ${lowStockOnly ? 'low stock' : 'active'} material${totalMaterials === 1 ? '' : 's'}`}
           </p>
           <div className="flex flex-wrap gap-2 sm:justify-end">
-            {canEdit ? (
-              <Button type="button" variant="secondary" size="sm" onClick={() => setColumnUpdateOpen(true)}>
-                Update from Excel
+            {canEdit || canCreate ? (
+              <Button type="button" variant="secondary" size="sm" onClick={() => setImportModal(true)}>
+                Import Excel
               </Button>
             ) : null}
-            <Button type="button" variant="secondary" size="sm" onClick={() => setImportModal(true)}>
-              Import Excel
-            </Button>
-            <Button type="button" variant="secondary" size="sm" onClick={handleExport}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              loading={materialExport.pending}
+              onClick={() => void materialExport.run(handleExport)}
+            >
               Export Excel
             </Button>
-            <Button type="button" size="sm" onClick={() => router.push('/stock/materials/new')}>
+            <Button type="button" size="sm" data-nav-href="/stock/materials/new" onClick={() => router.push('/stock/materials/new')}>
               Add material
             </Button>
           </div>
@@ -643,13 +641,7 @@ export default function MaterialsPage() {
         />
       </section>
 
-      <BulkImportModal
-        isOpen={importModal}
-        onClose={() => setImportModal(false)}
-        existingMaterials={importMaterials}
-      />
-
-      <MaterialColumnUpdateModal isOpen={columnUpdateOpen} onClose={() => setColumnUpdateOpen(false)} />
+      <MaterialImportModal isOpen={importModal} onClose={() => setImportModal(false)} />
 
       <MaterialQuickReportModal
         material={quickReportMaterial}
@@ -700,7 +692,7 @@ export default function MaterialsPage() {
                       </p>
                       <p>
                         <span className="text-muted-foreground">Date</span>{' '}
-                        {new Date(tx.date).toLocaleDateString()}
+                        {formatCalendarDate(tx.date)}
                       </p>
                     </div>
                   ))}

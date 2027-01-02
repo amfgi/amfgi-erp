@@ -11,6 +11,7 @@ import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/sh
 import { Input } from '@/components/ui/shadcn/input';
 import { canAccessSettingsMedia } from '@/lib/auth/settingsAccess';
 import { cn } from '@/lib/utils';
+import { formatDateTime } from '@/lib/utils/formatters';
 
 const LINK_KIND_LABEL: Record<string, string> = {
   USER_PROFILE_IMAGE: 'Profile photo',
@@ -282,7 +283,7 @@ export function MediaLibraryPanel() {
                 </div>
                 <p className="text-xs leading-relaxed text-muted-foreground">{usageSummary(row)}</p>
                 <p className="text-[11px] text-muted-foreground">
-                  {new Date(row.createdAt).toLocaleString()}
+                  {formatDateTime(row.createdAt)}
                   {row.uploadedBy ? ` · ${row.uploadedBy.name || row.uploadedBy.email}` : ''}
                 </p>
                 <a
@@ -324,7 +325,7 @@ export function MediaLibraryPanel() {
                     <span>{usageSummary(row)}</span>
                   </div>
                   <p className="text-[11px] text-muted-foreground">
-                    {new Date(row.createdAt).toLocaleString()}
+                    {formatDateTime(row.createdAt)}
                     {row.uploadedBy ? ` · ${row.uploadedBy.name || row.uploadedBy.email}` : ''}
                   </p>
                 </div>

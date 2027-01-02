@@ -23,6 +23,7 @@ const MaterialRowSchema = z.object({
   allowNegativeConsumption: z.boolean().optional(),
   assemblyUseDynamicCost: z.boolean().optional(),
   externalItemName: z.string().max(100).optional(),
+  ids: z.string().max(2000).optional(),
   unitCost: z.number().finite().min(0).optional(),
   reorderLevel: z.number().finite().min(0).optional(),
   currentStock: z.number().finite().min(0).optional(),

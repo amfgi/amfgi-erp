@@ -1,3 +1,5 @@
+import { formatDate, formatWeekdayDate } from '@/lib/utils/formatters';
+
 export type AttendanceReportColumnKey =
   | 'workDate'
   | 'workLocation'
@@ -90,16 +92,8 @@ export function attendanceReportStatusLabel(status: string) {
 
 export function formatAttendanceReportDate(value: string, format: AttendanceReportFormatOptions['dateFormat']) {
   if (!value) return '';
-  const date = new Date(`${value}T00:00:00Z`);
-  if (Number.isNaN(date.getTime())) return value;
-
-  return date.toLocaleDateString('en-GB', {
-    weekday: format === 'long' ? 'long' : undefined,
-    day: '2-digit',
-    month: format === 'long' ? 'long' : 'short',
-    year: 'numeric',
-    timeZone: 'Asia/Dubai',
-  });
+  const formatted = format === 'long' ? formatWeekdayDate(value, 'long') : formatDate(value);
+  return formatted || value;
 }
 
 export function formatAttendanceReportTime(

@@ -164,6 +164,7 @@ export function downloadItemwiseStocklistExcel(args: {
   warehouses: ItemwiseStocklistWarehouse[];
   rows: ItemwiseStocklistRow[];
   fileName: string;
+  periodLabel?: string;
 }) {
   const { lines, grandTotal } = buildMatrix(args.warehouses, args.rows);
   const lastCol = args.warehouses.length + 4;
@@ -180,7 +181,15 @@ export function downloadItemwiseStocklistExcel(args: {
   putCell(sheet, row, 0, 'Itemwise stocklist', excelStyles.title);
   mergeTitle(row, excelStyles.title);
   row += 1;
-  putCell(sheet, row, 0, `Currency: ${args.currencyCode} · ${localDateStamp()}`, excelStyles.meta);
+  putCell(
+    sheet,
+    row,
+    0,
+    args.periodLabel
+      ? `Stock on ${args.periodLabel} · Currency: ${args.currencyCode}`
+      : `Currency: ${args.currencyCode} · ${localDateStamp()}`,
+    excelStyles.meta,
+  );
   mergeTitle(row, excelStyles.meta);
   row += 2;
 
@@ -279,6 +288,7 @@ export async function downloadItemwiseStocklistPdf(args: {
   warehouses: ItemwiseStocklistWarehouse[];
   rows: ItemwiseStocklistRow[];
   fileName: string;
+  periodLabel?: string;
 }) {
   const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' }) as unknown as PdfDoc;
@@ -357,7 +367,13 @@ export async function downloadItemwiseStocklistPdf(args: {
   y += 8;
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(9);
-  pdf.text(`Currency: ${args.currencyCode} · ${localDateStamp()}`, margin, y + 4);
+  pdf.text(
+    args.periodLabel
+      ? `Stock on ${args.periodLabel} · Currency: ${args.currencyCode}`
+      : `Currency: ${args.currencyCode} · ${localDateStamp()}`,
+    margin,
+    y + 4,
+  );
   y += 7;
   drawHeader();
 

@@ -101,6 +101,7 @@ describe('employee import/export fields', () => {
       portalEnabled: false,
       adminNotes: null,
       profileExtension: null,
+      company: { id: 'c1', name: 'Alpha', slug: 'alpha' },
       currentCompensation: {
         payTypeName: 'Monthly Office',
         payTypeCode: 'MONTHLY_OFFICE',
@@ -120,6 +121,7 @@ describe('employee import/export fields', () => {
     expect(row['Compensation Components']).toBe('Housing Allowance=1500; Loan=-200');
     expect(row['Compensation Total']).toBe(4800);
     expect(row['Compensation Effective From']).toBe('2024-01-01');
+    expect(row.Company).toBe('Alpha');
     expect(compensationFieldsToExportColumns(null)['Compensation Type']).toBe('');
   });
 });

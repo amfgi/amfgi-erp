@@ -14,6 +14,7 @@ import {
   useReconcileNonStockMutation,
 } from '@/store/hooks';
 import { cn } from '@/lib/utils';
+import { formatDate } from '@/lib/utils/formatters';
 
 type QtyMap = Record<string, string>;
 type WarehouseMap = Record<string, string>;
@@ -581,7 +582,7 @@ export function IssueReconcileForm() {
             <tbody>
               {(data?.history ?? []).slice(0, 20).map((entry) => (
                 <tr key={entry.id} className="border-t border-slate-200 dark:border-slate-800">
-                  <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{new Date(entry.date).toLocaleDateString()}</td>
+                  <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{formatDate(entry.date)}</td>
                   <td className="px-4 py-3 font-medium text-slate-900 dark:text-white">{entry.materialName}</td>
                   <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{entry.jobNumber}</td>
                   <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{entry.customerName || '-'}</td>

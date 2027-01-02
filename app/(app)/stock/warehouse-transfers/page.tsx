@@ -11,6 +11,7 @@ import DataTable from '@/components/ui/DataTable';
 import type { Column } from '@/components/ui/DataTable';
 import { DEFAULT_LIST_PAGE_SIZE } from '@/lib/pagination/serverList';
 import { cn } from '@/lib/utils';
+import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
 import {
   useGetWarehouseTransferLedgerPageQuery,
   WAREHOUSE_TRANSFER_PAGE_SIZE_OPTIONS,
@@ -25,7 +26,7 @@ function formatQty(value: number) {
 }
 
 function formatDate(value: string | Date) {
-  return new Date(value).toLocaleDateString();
+  return formatCalendarDate(value);
 }
 
 export default function WarehouseTransfersPage() {

@@ -35,6 +35,7 @@ function material(overrides: Partial<CatalogMaterial> = {}): CatalogMaterial {
     allowNegativeConsumption: false,
     assemblyUseDynamicCost: true,
     externalItemName: null,
+    ids: null,
     unitCost: 10,
     reorderLevel: 50,
     ...overrides,
@@ -63,7 +64,7 @@ describe('classifyMaterialColumnSheet', () => {
     const result = classifyMaterialColumnSheet(
       [
         ['Material ID', 'Item Name', 'Description', 'Unit Cost', 'Reorder Level'],
-        ['mat-1', 'bolt', 'Hex bolt', 12.5, 50],
+        ['mat-1', 'Bolt', 'Hex bolt', 12.5, 50],
       ],
       [material()],
       lookups
@@ -128,7 +129,7 @@ describe('classifyMaterialColumnSheet', () => {
     expect(result.rows[0]?.changes.map((change) => change.field)).toEqual(['reorderLevel']);
   });
 
-  it('skips the row when the item name does not match the id', () => {
+  it('matches by Material ID only and treats a different Item Name as a rename', () => {
     const result = classifyMaterialColumnSheet(
       [
         ['Material ID', 'Item Name', 'Reorder Level'],
@@ -138,11 +139,190 @@ describe('classifyMaterialColumnSheet', () => {
       lookups
     );
 
+    expect(result.rows[0]?.status).toBe('update');
+    expect(result.rows[0]?.changes.map((change) => [change.field, change.to])).toEqual([
+      ['name', 'Nut'],
+      ['reorderLevel', 80],
+    ]);
+  });
+
+  it('skips a rename to a name another material already uses', () => {
+    const result = classifyMaterialColumnSheet(
+      [
+        ['Material ID', 'Item Name'],
+        ['mat-1', 'nut'],
+      ],
+      [material(), material({ id: 'mat-2', name: 'Nut' })],
+      lookups
+    );
+
+    expect(result.rows[0]).toMatchObject({ status: 'skipped', reason: 'Another material already uses this Item Name' });
+  });
+
+  it('works with only Material ID and one column', () => {
+    const result = classifyMaterialColumnSheet(
+      [
+        ['Material ID', 'IDs'],
+        ['mat-1', 'abcd,Abcd, dgsh, GHGF'],
+      ],
+      [material()],
+      lookups
+    );
+
     expect(result.rows[0]).toMatchObject({
-      status: 'skipped',
-      reason: 'Item Name does not match this Material ID',
-      changes: [],
+      status: 'update',
+      changes: [{ field: 'ids', label: 'IDs', from: null, to: 'abcd,Abcd, dgsh, GHGF' }],
     });
+  });
+
+  it('keeps IDs exactly as typed and sees a casing change as a change', () => {
+    const result = classifyMaterialColumnSheet(
+      [
+        ['Material ID', 'IDs'],
+        ['mat-1', '  abcd, ABCD  '],
+        ['mat-2', 'x1,x2'],
+      ],
+      [material({ ids: 'abcd, Abcd' }), material({ id: 'mat-2', name: 'Nut', ids: 'x1,x2' })],
+      lookups
+    );
+
+    expect(result.rows[0]?.changes).toEqual([{ field: 'ids', label: 'IDs', from: 'abcd, Abcd', to: 'abcd, ABCD' }]);
+    expect(result.rows[1]?.status).toBe('unchanged');
+  });
+
+  it('skips a Material ID that is not in the system', () => {
+    const result = classifyMaterialColumnSheet(
+      [
+        ['Material ID', 'Item Name', 'Reorder Level'],
+        ['mat-404', 'Ghost', 80],
+      ],
+      [material()],
+      lookups
+    );
+
+    expect(result.rows[0]).toMatchObject({ status: 'skipped', reason: 'Material ID was not found' });
+  });
+
+  it('creates a row without Material ID as a new material', () => {
+    const result = classifyMaterialColumnSheet(
+      [
+        ['Material ID', 'Item Name', 'Unit', 'Stock Type', 'Category', 'Warehouse', 'IDs', 'Opening Stock'],
+        ['', 'Resin', 'kg', 'raw material', 'Brand New', 'Main', 'R-1, r-1', 5],
+      ],
+      [material()],
+      lookups
+    );
+
+    expect(result.rows[0]).toMatchObject({
+      status: 'new',
+      newMaterial: {
+        name: 'Resin',
+        unit: 'KG',
+        stockType: 'Raw Material',
+        category: 'Brand New',
+        warehouse: 'Main',
+        warehouseId: 'wh-main',
+        ids: 'R-1, r-1',
+        currentStock: 5,
+      },
+    });
+  });
+
+  it('skips a new row whose name already exists', () => {
+    const result = classifyMaterialColumnSheet(
+      [
+        ['Material ID', 'Item Name', 'Unit', 'Stock Type', 'Warehouse'],
+        ['', 'bolt', 'PCS', 'Raw Material', 'Main'],
+      ],
+      [material()],
+      lookups
+    );
+
+    expect(result.rows[0]?.status).toBe('skipped');
+    expect(result.rows[0]?.reason).toContain('already exists');
+  });
+
+  it('skips a new row without a warehouse', () => {
+    const result = classifyMaterialColumnSheet(
+      [
+        ['Item Name', 'Unit', 'Stock Type', 'Opening Stock'],
+        ['Resin', 'KG', 'Raw Material', 5],
+      ],
+      [material()],
+      lookups
+    );
+
+    expect(result.rows[0]).toMatchObject({ status: 'skipped', reason: 'Warehouse is required for a new material' });
+  });
+
+  it('accepts a Stock Type the company already uses', () => {
+    const result = classifyMaterialColumnSheet(
+      [
+        ['Item Name', 'Unit', 'Stock Type', 'Warehouse'],
+        ['Thinner', 'KG', 'consumable', 'Main'],
+      ],
+      [material()],
+      { ...lookups, stockTypes: ['Consumable'] }
+    );
+
+    expect(result.rows[0]).toMatchObject({ status: 'new', newMaterial: { stockType: 'Consumable' } });
+  });
+
+  it('leaves an unchanged legacy category alone even when it has no category record', () => {
+    const result = classifyMaterialColumnSheet(
+      [
+        ['Material ID', 'Category', 'Category ID', 'Reorder Level'],
+        ['mat-1', 'Solvent', '', 80],
+      ],
+      [material({ category: 'Solvent', categoryId: null })],
+      lookups
+    );
+
+    expect(result.rows[0]?.status).toBe('update');
+    expect(result.rows[0]?.changes.map((change) => change.field)).toEqual(['reorderLevel']);
+  });
+
+  it('rejects a Stock Type outside the dropdown list', () => {
+    const result = classifyMaterialColumnSheet(
+      [
+        ['Material ID', 'Stock Type'],
+        ['mat-1', 'Raw Stuff'],
+      ],
+      [material()],
+      lookups
+    );
+
+    expect(result.rows[0]?.status).toBe('skipped');
+    expect(result.rows[0]?.reason).toContain('Stock Type must be one of');
+  });
+
+  it('saves Stock Type with the dropdown spelling', () => {
+    const result = classifyMaterialColumnSheet(
+      [
+        ['Material ID', 'Stock Type'],
+        ['mat-1', 'stock assembly'],
+      ],
+      [material()],
+      lookups
+    );
+
+    expect(result.rows[0]?.changes).toEqual([
+      { field: 'stockType', label: 'Stock Type', from: 'Raw Material', to: 'Stock Assembly' },
+    ]);
+  });
+
+  it('does not import Unit Cost for a dynamic-cost Stock Assembly', () => {
+    const result = classifyMaterialColumnSheet(
+      [
+        ['Material ID', 'Unit Cost'],
+        ['mat-1', 99],
+      ],
+      [material({ stockType: 'Stock Assembly', assemblyUseDynamicCost: true })],
+      lookups
+    );
+
+    expect(result.rows[0]?.status).toBe('skipped');
+    expect(result.rows[0]?.reason).toContain('comes from its components');
   });
 
   it('skips every row when the same material id is repeated', () => {
@@ -161,18 +341,37 @@ describe('classifyMaterialColumnSheet', () => {
     expect(result.rows[0]?.reason).toBe('Duplicate Material ID in this file');
   });
 
-  it('skips the whole row when category id and name disagree', () => {
+  it('follows the edited Category name when the exported Category ID is left as it was', () => {
+    const result = classifyMaterialColumnSheet(
+      [
+        ['Material ID', 'Item Name', 'Category', 'Category ID'],
+        ['mat-1', 'Bolt', 'Fiberglass', 'cat-rm'],
+      ],
+      [material()],
+      lookups
+    );
+
+    expect(result.rows[0]?.changes).toEqual([
+      {
+        field: 'category',
+        label: 'Category',
+        from: { id: 'cat-rm', name: 'Raw' },
+        to: { id: 'cat-fg', name: 'Fiberglass' },
+      },
+    ]);
+  });
+
+  it('skips the whole row when both category id and name were changed and disagree', () => {
     const result = classifyMaterialColumnSheet(
       [
         ['Material ID', 'Item Name', 'Category', 'Category ID', 'Reorder Level'],
-        ['mat-1', 'Bolt', 'Fiberglass', 'cat-rm', 80],
+        ['mat-1', 'Bolt', 'Fiberglass', 'cat-missing', 80],
       ],
       [material()],
       lookups
     );
 
     expect(result.rows[0]?.status).toBe('skipped');
-    expect(result.rows[0]?.reason).toBe('Category and Category ID do not match');
     expect(result.rows[0]?.changes).toEqual([]);
   });
 
@@ -252,7 +451,9 @@ describe('classifyMaterialColumnSheet', () => {
     );
 
     expect(result.ok).toBe(false);
-    expect(result.fileError).toBe('The file must include Material ID and Item Name columns.');
+    expect(result.fileError).toBe(
+      'The file must include a Material ID column (to update) or an Item Name column (to create).'
+    );
   });
 
   it('skips a negative reorder level without applying other edits on that row', () => {
@@ -293,5 +494,18 @@ describe('partitionColumnChanges', () => {
     };
 
     expect(partitionColumnChanges(material(), [change]).writable).toEqual([change]);
+  });
+
+  it('skips a change that is already saved instead of reporting drift', () => {
+    const change: MaterialColumnChange = {
+      field: 'reorderLevel',
+      label: 'Reorder Level',
+      from: 50,
+      to: 80,
+    };
+    const result = partitionColumnChanges(material({ reorderLevel: 80 }), [change]);
+
+    expect(result.writable).toEqual([]);
+    expect(result.drifted).toEqual([]);
   });
 });

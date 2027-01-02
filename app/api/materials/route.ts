@@ -12,6 +12,7 @@ import {
 import { applyMaterialWarehouseDelta } from '@/lib/warehouses/stockWarehouses';
 import { canViewFormulaMaterialsApi } from '@/lib/permissions/stockModuleAccess';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
+import { isDynamicStockAssembly } from '@/lib/utils/materialAssembly';
 import { lowStockMaterialsFromSql } from '@/lib/stock/lowStock';
 import { sortMaterialsBySearchRelevance } from '@/lib/pagination/materialSearchRelevance';
 import { buildMaterialListOrderBy } from '@/lib/pagination/materialListSort';
@@ -80,6 +81,7 @@ const MaterialSchema = z.object({
   stockType:           z.string().min(1).max(50),
   allowNegativeConsumption: z.boolean().optional(),
   externalItemName:    z.string().min(1).max(100).optional(),
+  ids:                 z.string().max(2000).optional(),
   unitCost:            z.number().finite().min(0).optional(),
   reorderLevel:        z.number().finite().min(0).optional(),
   netWeight:           z.number().finite().min(0).optional(),
@@ -250,6 +252,7 @@ export async function POST(req: Request) {
         ...parsed.data,
         allowNegativeConsumption: parsed.data.allowNegativeConsumption ?? false,
         externalItemName: parsed.data.externalItemName ?? null,
+        ids: parsed.data.ids?.trim() || null,
         companyId,
         category: categoryRef.categoryName,
         categoryId: categoryRef.categoryId,
@@ -290,6 +293,24 @@ export async function POST(req: Request) {
     }
 
     const openingStock = decimalToNumberOrZero(parsed.data.currentStock);
+    const openingUnitCost = decimalToNumber(parsed.data.unitCost) ?? null;
+    const dynamicAssembly = isDynamicStockAssembly(
+      parsed.data.stockType,
+      parsed.data.assemblyUseDynamicCost ?? true
+    );
+    if (!dynamicAssembly && openingUnitCost !== null && openingUnitCost > 0) {
+      await tx.priceLog.create({
+        data: {
+          companyId,
+          materialId: mat.id,
+          previousPrice: 0,
+          currentPrice: openingUnitCost,
+          source: 'manual',
+          changedBy: session.user.name || session.user.email || session.user.id,
+        },
+      });
+    }
+
     if (openingStock > 0 && warehouseRef.warehouseId) {
       await applyMaterialWarehouseDelta(
         tx,

@@ -8,6 +8,7 @@ import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import DataTable, { type Column } from '@/components/ui/DataTable';
 import { cn } from '@/lib/utils';
+import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
 import { useGetFactoryProductionsQuery, type FactoryProductionEntry } from '@/store/hooks';
 
 function formatQty(value: number) {
@@ -15,9 +16,7 @@ function formatQty(value: number) {
 }
 
 function formatDate(value: string) {
-  const [year, month, day] = value.split('-');
-  if (!year || !month || !day) return value;
-  return new Date(Number(year), Number(month) - 1, Number(day)).toLocaleDateString();
+  return formatCalendarDate(value) || value;
 }
 
 type LedgerRow = FactoryProductionEntry & { materialSummary: string };

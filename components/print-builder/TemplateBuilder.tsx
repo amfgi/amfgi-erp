@@ -32,7 +32,7 @@ import {
   type TemplateDataContext,
   type WorkScheduleContext,
 } from '@/lib/utils/templateData';
-import { formatDate } from '@/lib/utils/formatters';
+import { formatDate, formatDateTime } from '@/lib/utils/formatters';
 import {
   buildEmployeeTeamAssignmentMap,
   buildMultiAssignedWorkerSummary,
@@ -1237,7 +1237,7 @@ export function TemplateBuilder({
   const saveCheckpoint = useCallback(() => {
     const name = window.prompt('Checkpoint label (optional):', '');
     if (name === null) return;
-    const label = name.trim() || `Checkpoint | ${new Date().toLocaleString()}`;
+    const label = name.trim() || `Checkpoint | ${formatDateTime(new Date())}`;
     pushLayoutVersion(label, 'checkpoint');
     toast.success('Checkpoint saved to history');
   }, [pushLayoutVersion]);
@@ -1625,10 +1625,7 @@ export function TemplateBuilder({
       setSavedLayoutKey(
         layoutSnapshotKey(margins, pageStyle, CANVAS_MODE, canvasRects, sections)
       );
-      const ts = new Date().toLocaleString(undefined, {
-        dateStyle: 'short',
-        timeStyle: 'short',
-      });
+      const ts = formatDateTime(new Date());
       pushLayoutVersion(`Saved | ${ts}`, 'saved');
     } catch {
       /* parent shows toast */
@@ -2608,17 +2605,7 @@ export function TemplateBuilder({
 																? 'Saved'
 																: 'Checkpoint'}{' '}
 															|{' '}
-															{new Date(
-																v.at,
-															).toLocaleString(
-																undefined,
-																{
-																	dateStyle:
-																		'short',
-																	timeStyle:
-																		'short',
-																},
-															)}
+															{formatDateTime(v.at)}
 														</p>
 													</div>
 													<div className='flex shrink-0 flex-col gap-0.5'>

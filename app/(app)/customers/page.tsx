@@ -4,6 +4,7 @@ import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
+import { formatDate as formatCalendarDate } from '@/lib/utils/formatters';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/shadcn/alert';
 import { Badge } from '@/components/ui/shadcn/badge';
@@ -14,6 +15,7 @@ import CustomerImportModal from '@/components/customers/CustomerImportModal';
 import JobDeleteModal from '@/components/jobs/JobDeleteModal';
 import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
 import Modal from '@/components/ui/Modal';
+import { useSingleFlight } from '@/hooks/useSingleFlight';
 import { exportCustomersToXlsx } from '@/lib/import-export/exportCustomers';
 import { cn } from '@/lib/utils';
 import {
@@ -51,9 +53,7 @@ function matchesText(value: string | null | undefined, query: string) {
 
 function formatDate(value: string | Date | null | undefined) {
   if (!value) return 'Not set';
-  const parsed = typeof value === 'string' ? new Date(value) : value;
-  if (Number.isNaN(parsed.getTime())) return 'Not set';
-  return parsed.toLocaleDateString();
+  return formatCalendarDate(value) || 'Not set';
 }
 
 function compactNumber(value: number) {
@@ -255,6 +255,7 @@ export default function CustomersPage() {
   const canCreateLocalCustomer = canCreate && customerSourceMode !== 'EXTERNAL_ONLY';
 
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const customerExport = useSingleFlight();
   const [pageSize, setPageSize] = useState<number>(CUSTOMER_PAGE_SIZE_OPTIONS[0]);
   const [page, setPage] = useState(1);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
@@ -572,6 +573,7 @@ export default function CustomersPage() {
         if (index < options.length - 1) item.push({ divider: true });
         return item;
       }),
+      `/customers/jobs/${job.id}`,
     );
   };
 
@@ -628,19 +630,22 @@ export default function CustomersPage() {
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={async () => {
-                  try {
-                    const all = await fetchCustomersForExport().unwrap();
-                    if (all.length === 0) {
-                      toast.error('No customers to export');
-                      return;
+                loading={customerExport.pending}
+                onClick={() =>
+                  void customerExport.run(async () => {
+                    try {
+                      const all = await fetchCustomersForExport().unwrap();
+                      if (all.length === 0) {
+                        toast.error('No customers to export');
+                        return;
+                      }
+                      exportCustomersToXlsx(all);
+                      toast.success(`Exported ${all.length} customer(s)`);
+                    } catch {
+                      toast.error('Failed to export customers');
                     }
-                    exportCustomersToXlsx(all);
-                    toast.success(`Exported ${all.length} customer(s)`);
-                  } catch {
-                    toast.error('Failed to export customers');
-                  }
-                }}
+                  })
+                }
               >
                 Export
               </Button>
@@ -835,6 +840,7 @@ export default function CustomersPage() {
                     {canCreate ? (
                       <Button
                         type="button"
+                        data-nav-href={`/customers/jobs/form?mode=create&customerId=${selectedCustomer.id}`}
                   onClick={() => router.push(`/customers/jobs/form?mode=create&customerId=${selectedCustomer.id}`)}
                       >
                         Create job

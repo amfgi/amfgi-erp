@@ -13,6 +13,7 @@ import { Select } from '@/components/ui/shadcn/select';
 import Modal from '@/components/ui/Modal';
 import { canAccessSettingsApi } from '@/lib/auth/settingsAccess';
 import { cn } from '@/lib/utils';
+import { formatDateTime } from '@/lib/utils/formatters';
 
 type ApiCredential = {
   id: string;
@@ -359,7 +360,7 @@ export default function SettingsApiPage() {
                       <p className="text-sm font-medium text-foreground">{cred.label}</p>
                       <p className="text-xs text-muted-foreground">
                         Prefix: <code className="font-mono">{cred.keyPrefix}</code> | Last used:{' '}
-                        {cred.lastUsedAt ? new Date(cred.lastUsedAt).toLocaleString() : 'Never'}
+                        {cred.lastUsedAt ? formatDateTime(cred.lastUsedAt) : 'Never'}
                       </p>
                       <p className="mt-1 text-xs text-muted-foreground">
                         Domains:{' '}
@@ -441,7 +442,7 @@ export default function SettingsApiPage() {
                 integrationLogs.map((log) => (
                   <div key={log.id} className="rounded-lg border border-border bg-muted/20 p-4">
                     <p className="text-xs text-muted-foreground">
-                      {new Date(log.createdAt).toLocaleString()} | {log.status.toUpperCase()} | HTTP{' '}
+                      {formatDateTime(log.createdAt)} | {log.status.toUpperCase()} | HTTP{' '}
                       {log.httpStatus ?? '-'}
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">{log.entityKey || '-'}</p>

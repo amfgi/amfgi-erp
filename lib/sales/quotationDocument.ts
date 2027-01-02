@@ -1,4 +1,6 @@
-export const DEFAULT_TRN = '100364593200003';
+import { DEFAULT_QUOTATION_COMPANY_INFO, type QuotationCompanyInfo, type QuotationSigner } from './quotationCompanyInfo';
+
+export const DEFAULT_TRN = DEFAULT_QUOTATION_COMPANY_INFO.trn;
 export const DEFAULT_PAD_URL = '/sales/almuraqib-pad.jpg';
 
 export type RichText = string;
@@ -98,7 +100,11 @@ export function plainText(value: string | null | undefined) {
 export function quotationIncludesLine(projectDescription: string | null | undefined) {
   const description = plainText(projectDescription).replace(/[.\s]+$/g, '').trim();
   if (!description) return '';
-  return `THIS QUOTATION INCLUDES ${description}.`.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return escapeText(`THIS QUOTATION INCLUDES ${description}.`);
+}
+
+function escapeText(value: string) {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 const RICH_TEXT_TAGS = 'b|strong|i|em|u|span|font|br|p|div|h1|h2|h3|ul|ol|li|table|thead|tbody|tfoot|tr|th|td|colgroup|col|img';
@@ -123,10 +129,90 @@ function sanitizePictureTag(tag: string) {
   const x = pictureNumber(tag, 'data-x', 0, -80, 900);
   const y = pictureNumber(tag, 'data-y', 0, -80, 1400);
   const idRaw = /\sdata-id\s*=\s*"([^"]*)"/i.exec(tag)?.[1] ?? '';
-  const id = /^[A-Za-z0-9-]{8,80}$/.test(idRaw) ? idRaw : `pic${Math.random().toString(36).slice(2, 12)}`;
+  const id = /^[A-Za-z0-9-]{8,80}$/.test(idRaw) ? idRaw : stablePictureId(src);
   const positioned = anchor === 'page' || layout === 'behind' || layout === 'front';
   const style = positioned ? `width:${width}px;left:${x}px;top:${y}px` : `width:${width}px`;
-  return `<img class="quotation-picture" data-id="${id}" src="${src}" data-layout="${layout}" data-anchor="${anchor}" data-width="${width}" data-x="${x}" data-y="${y}" alt="" draggable="false" contenteditable="false" style="${style}" />`;
+  return `<img class="quotation-picture" data-id="${id}" src="${src}" data-layout="${layout}" data-anchor="${anchor}" data-width="${width}" data-x="${x}" data-y="${y}" alt="" draggable="false" contenteditable="false" style="${style}">`;
+}
+
+/** Same picture bytes always get the same id, so opening a quotation is not a new edit. */
+function stablePictureId(src: string) {
+  let hash = 2166136261;
+  for (let i = 0; i < src.length; i += 1) {
+    hash ^= src.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `pic${(hash >>> 0).toString(16).padStart(8, '0')}${src.length.toString(16)}`;
+}
+
+/** Browser serialization that is not a real edit: empty fields, and <img /> versus <img>. */
+function looseHtml(value: string) {
+  const trimmed = value.trim();
+  if (
+    trimmed === ''
+    || trimmed === '<br>'
+    || trimmed === '<br/>'
+    || trimmed === '<br />'
+    || trimmed === '<div><br></div>'
+    || trimmed === '<div><br/></div>'
+    || trimmed === '<div><br /></div>'
+  ) return '';
+  return trimmed.replace(/<img\b([^>]*?)\s*\/>/gi, '<img$1>');
+}
+
+export function sameRichText(a: string | null | undefined, b: string | null | undefined) {
+  return sanitizeRichText(looseHtml(String(a ?? ''))) === sanitizeRichText(looseHtml(String(b ?? '')));
+}
+
+function looseDocument(document: QuotationDocument): QuotationDocument {
+  const text = (value: string | null | undefined) => looseHtml(String(value ?? ''));
+  return {
+    ...document,
+    quoteTitle: text(document.quoteTitle),
+    totalCostWords: text(document.totalCostWords),
+    project: text(document.project),
+    includesLine: text(document.includesLine),
+    blocks: document.blocks.map((block) => {
+      if (block.type === 'terms' || block.type === 'specification') {
+        return {
+          ...block,
+          name: text(block.name),
+          rows: block.rows.map((row) => ({ ...row, label: text(row.label), value: text(row.value) })),
+        };
+      }
+      if (block.type === 'option') {
+        return {
+          ...block,
+          name: text(block.name),
+          rows: block.rows.map((row) => ({
+            ...row,
+            item: text(row.item),
+            description: text(row.description),
+            extras: row.extras
+              ? Object.fromEntries(Object.entries(row.extras).map(([key, value]) => [key, text(value)]))
+              : row.extras,
+          })),
+        };
+      }
+      if (block.type === 'signatures') {
+        const side = (entry: SignatureBlock): SignatureBlock => ({
+          name: text(entry.name),
+          phone: text(entry.phone),
+          title: text(entry.title),
+          email: text(entry.email),
+        });
+        return { ...block, name: text(block.name), left: side(block.left), right: side(block.right) };
+      }
+      return { ...block, name: text(block.name), body: text(block.body) };
+    }),
+  };
+}
+
+/** Ignores picture-tag and empty-field serialization, so a refetch is not another save. */
+export function quotationAutosaveKey(startDate: string, document: QuotationDocument | null) {
+  if (!document) return '';
+  const saved = readQuotationDocument(looseDocument(document));
+  return JSON.stringify({ startDate: startDate || '', quotationDocument: saved });
 }
 
 export function sanitizeRichText(value: string | null | undefined) {
@@ -261,13 +347,19 @@ function defaultClosing(): QuotationBlock {
   };
 }
 
-function defaultSignatures(): QuotationBlock {
+function defaultSignatures(info: QuotationCompanyInfo = DEFAULT_QUOTATION_COMPANY_INFO): QuotationBlock {
+  const side = (signer: QuotationSigner): SignatureBlock => ({
+    name: escapeText(signer.name),
+    phone: escapeText(signer.phone),
+    title: escapeText(signer.title),
+    email: escapeText(signer.email),
+  });
   return {
     id: id(),
     type: 'signatures',
-    name: 'AL MURAQIB FIBER GLASS INDUSTRY LLC.',
-    left: { name: 'M. N. Amin', phone: '05 4400 9905', title: 'Head of Sales', email: 'amin@almuraqib.ae' },
-    right: { name: 'Kamrul Hasan', phone: '05 4400 9929', title: 'Managing Director', email: 'kamrul@almuraqib.ae' },
+    name: escapeText(info.companyName),
+    left: side(info.left),
+    right: side(info.right),
   };
 }
 
@@ -298,6 +390,16 @@ export function emptyQuotationDocument(input?: {
     project: input?.project?.trim() || '',
     includesLine: quotationIncludesLine(input?.quoteTitle),
     blocks: [defaultOption(), defaultTerms(), defaultScope(), defaultSpecification(), defaultClosing(), defaultSignatures()],
+  };
+}
+
+/** Puts the company's own TRN, name, and signers on a new quotation. */
+function withCompanyInfo(document: QuotationDocument, info: QuotationCompanyInfo | null | undefined): QuotationDocument {
+  if (!info) return document;
+  return {
+    ...document,
+    trn: info.trn,
+    blocks: document.blocks.map((block) => (block.type === 'signatures' ? { ...defaultSignatures(info), id: block.id } : block)),
   };
 }
 
@@ -483,7 +585,18 @@ export function sanitizeDocument(document: QuotationDocument): QuotationDocument
         });
       }
       if (block.type === 'signatures') {
-        return withStoredGap(block);
+        const side = (entry: SignatureBlock): SignatureBlock => ({
+          name: sanitizeRichText(entry.name),
+          phone: sanitizeRichText(entry.phone),
+          title: sanitizeRichText(entry.title),
+          email: sanitizeRichText(entry.email),
+        });
+        return withStoredGap({
+          ...block,
+          name: sanitizeRichText(block.name),
+          left: side(block.left),
+          right: side(block.right),
+        });
       }
       return withStoredGap({
         ...block,
@@ -699,6 +812,7 @@ type HydrateSource = {
   projectDescription?: string | null;
   customer?: { name?: string | null; phone?: string | null; contactPerson?: string | null; email?: string | null; address?: string | null } | null;
   customerName?: string | null;
+  company?: { quotationInfo?: QuotationCompanyInfo | null } | null;
   options?: Array<{
     name: string;
     lines: Array<{ item: string; description?: string | null; unitPrice: number | string; quantity: number | string }>;
@@ -719,7 +833,7 @@ export function documentFromRecord(source: HydrateSource): QuotationDocument {
     quoteTitle: source.projectDescription,
     date: source.quotationIssuedAt ? String(source.quotationIssuedAt).slice(0, 10) : undefined,
   });
-  if (!source.options?.length) return base;
+  if (!source.options?.length) return withCompanyInfo(base, source.company?.quotationInfo);
   const options: QuotationBlock[] = source.options.map((option) => ({
     id: id(),
     type: 'option' as const,
@@ -735,13 +849,14 @@ export function documentFromRecord(source: HydrateSource): QuotationDocument {
         }))
       : [emptyPriceRow()],
   }));
-  return {
+  return withCompanyInfo({
     ...base,
     blocks: [...options, ...base.blocks.filter((block) => block.type !== 'option')],
-  };
+  }, source.company?.quotationInfo);
 }
 
 export function padImageUrl(letterheadUrl?: string | null) {
+  if (letterheadUrl?.startsWith('/api/companies/')) return letterheadUrl;
   if (letterheadUrl && /\.(png|jpe?g|webp)(\?|$)/i.test(letterheadUrl)) return letterheadUrl;
   return DEFAULT_PAD_URL;
 }

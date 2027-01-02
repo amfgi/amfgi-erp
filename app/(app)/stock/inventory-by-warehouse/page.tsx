@@ -1,13 +1,15 @@
 'use client';
 
 import Link from 'next/link';
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import toast from 'react-hot-toast';
 import DirectoryListPagination from '@/components/ui/DirectoryListPagination';
 import ResponsiveDialog from '@/components/ui/ResponsiveDialog';
 import { Button } from '@/components/ui/shadcn/button';
 import { DEFAULT_LIST_PAGE_SIZE, LIST_PAGE_SIZE_OPTIONS } from '@/lib/pagination/serverList';
+import { dubaiToday, endOfDubaiDay, lastCalendarDay, pastStockOnDate } from '@/lib/stock/asOfStock';
+import { formatDate } from '@/lib/utils/formatters';
 import {
   downloadItemwiseStocklistExcel,
   downloadItemwiseStocklistPdf,
@@ -57,15 +59,38 @@ export default function InventoryByWarehousePage() {
 
   const [search, setSearch] = useState('');
   const [warehouseFilter, setWarehouseFilter] = useState<string>('all');
+  const [stockOnMode, setStockOnMode] = useState<'date' | 'month'>('date');
+  const [stockOnDate, setStockOnDate] = useState('');
+  const [stockOnMonth, setStockOnMonth] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_LIST_PAGE_SIZE);
   const [exportOpen, setExportOpen] = useState(false);
   const [exporting, setExporting] = useState<'excel' | 'pdf' | null>(null);
+  const exportLock = useRef(false);
   const deferredSearch = useDeferredValue(search);
+
+  const today = dubaiToday();
+  const asOf = pastStockOnDate({
+    mode: stockOnMode,
+    date: stockOnDate,
+    month: stockOnMonth,
+    from: '',
+    to: '',
+    today,
+  });
+  const chosenDay =
+    stockOnMode === 'date'
+      ? endOfDubaiDay(stockOnDate) ? stockOnDate : null
+      : lastCalendarDay(stockOnMonth);
+  const periodLabel = asOf
+    ? formatDate(asOf)
+    : chosenDay && chosenDay >= today
+      ? formatDate(today)
+      : null;
 
   useEffect(() => {
     setPage(1);
-  }, [deferredSearch, warehouseFilter, pageSize]);
+  }, [deferredSearch, warehouseFilter, pageSize, asOf]);
 
   const { data, isFetching, isError, refetch } = useGetInventoryByWarehousePageQuery(
     {
@@ -73,6 +98,7 @@ export default function InventoryByWarehousePage() {
       offset: (page - 1) * pageSize,
       search: deferredSearch,
       warehouseId: warehouseFilter,
+      asOf: asOf ?? undefined,
     },
     { skip: !canView },
   );
@@ -85,11 +111,14 @@ export default function InventoryByWarehousePage() {
   const pageEnd = Math.min(page * pageSize, totalRows);
 
   async function downloadStocklist(format: 'excel' | 'pdf') {
+    if (exportLock.current) return;
+    exportLock.current = true;
     setExporting(format);
     try {
       const params = new URLSearchParams();
       if (deferredSearch.trim()) params.set('search', deferredSearch.trim());
       if (warehouseFilter !== 'all') params.set('warehouseId', warehouseFilter);
+      if (asOf) params.set('asOf', asOf);
       const query = params.toString();
       const res = await fetch(`/api/reports/inventory-by-warehouse${query ? `?${query}` : ''}`);
       const json = (await res.json().catch(() => null)) as {
@@ -108,12 +137,13 @@ export default function InventoryByWarehousePage() {
         (warehouse) => warehouseFilter === 'all' || warehouse.id === warehouseFilter,
       );
       const rows = json?.data?.rows ?? [];
-      const fileName = `itemwise-stocklist-${systemDateStamp()}.${format === 'excel' ? 'xlsx' : 'pdf'}`;
+      const fileName = `itemwise-stocklist-${asOf ?? systemDateStamp()}.${format === 'excel' ? 'xlsx' : 'pdf'}`;
       const payload = {
         currencyCode: json?.data?.currencyCode || 'AED',
         warehouses,
         rows,
         fileName,
+        periodLabel: periodLabel ?? undefined,
       };
       if (format === 'excel') downloadItemwiseStocklistExcel(payload);
       else await downloadItemwiseStocklistPdf(payload);
@@ -122,6 +152,7 @@ export default function InventoryByWarehousePage() {
     } catch {
       toast.error('Could not build the stocklist');
     } finally {
+      exportLock.current = false;
       setExporting(null);
     }
   }
@@ -174,6 +205,9 @@ export default function InventoryByWarehousePage() {
             Each item is one row. Warehouse columns show quantity, including zero. Total is the quantity on this
             sheet, and value is that total times the unit cost.
           </p>
+          {periodLabel ? (
+            <p className="mt-2 text-sm font-medium text-emerald-800 dark:text-emerald-200">Stock on {periodLabel}</p>
+          ) : null}
           <div className="mt-4 flex flex-wrap items-end gap-3">
             <div className="min-w-[200px] flex-1">
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">Search material</label>
@@ -200,6 +234,39 @@ export default function InventoryByWarehousePage() {
                 ))}
               </select>
             </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">Stock on</label>
+              <select
+                value={stockOnMode}
+                onChange={(e) => setStockOnMode(e.target.value as 'date' | 'month')}
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none ring-emerald-500 focus:ring-2 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+              >
+                <option value="date">Date</option>
+                <option value="month">Month</option>
+              </select>
+            </div>
+            {stockOnMode === 'date' ? (
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">Date</label>
+                <input
+                  type="date"
+                  value={stockOnDate}
+                  onChange={(e) => setStockOnDate(e.target.value)}
+                  className="mt-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none ring-emerald-500 focus:ring-2 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                />
+              </div>
+            ) : null}
+            {stockOnMode === 'month' ? (
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">Month</label>
+                <input
+                  type="month"
+                  value={stockOnMonth}
+                  onChange={(e) => setStockOnMonth(e.target.value)}
+                  className="mt-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none ring-emerald-500 focus:ring-2 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                />
+              </div>
+            ) : null}
             <button
               type="button"
               onClick={() => void refetch()}
@@ -212,7 +279,7 @@ export default function InventoryByWarehousePage() {
               onClick={() => setExportOpen(true)}
               className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-medium text-white hover:bg-emerald-500"
             >
-              Itemwise stocklist
+              Export Stocklist
             </button>
           </div>
         </div>
@@ -259,7 +326,9 @@ export default function InventoryByWarehousePage() {
                         colSpan={columnCount}
                         className="px-4 py-10 text-center text-slate-500 dark:text-slate-400"
                       >
-                        No rows match your filters, or there is no on-hand stock in any warehouse yet.
+                        {periodLabel
+                          ? 'No rows match your filters, or there was no stock on this day.'
+                          : 'No rows match your filters, or there is no on-hand stock in any warehouse yet.'}
                       </td>
                     </tr>
                   ) : (
@@ -351,13 +420,14 @@ export default function InventoryByWarehousePage() {
           <h2 className="text-lg font-semibold text-foreground">Itemwise stocklist</h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Each item is one row. Every warehouse has a quantity column, and zero is shown as 0, followed by the total quantity, last purchase price, and value.
+            {periodLabel ? ` Quantities are the stock on ${periodLabel}.` : ''}
           </p>
           <div className="mt-5 grid grid-cols-2 gap-2">
-            <Button type="button" variant="outline" disabled={exporting !== null} onClick={() => void downloadStocklist('excel')}>
-              {exporting === 'excel' ? 'Preparing…' : 'Excel'}
+            <Button type="button" variant="outline" loading={exporting === 'excel'} disabled={exporting !== null} onClick={() => void downloadStocklist('excel')}>
+              Excel
             </Button>
-            <Button type="button" disabled={exporting !== null} onClick={() => void downloadStocklist('pdf')}>
-              {exporting === 'pdf' ? 'Preparing…' : 'PDF'}
+            <Button type="button" loading={exporting === 'pdf'} disabled={exporting !== null} onClick={() => void downloadStocklist('pdf')}>
+              PDF
             </Button>
           </div>
         </div>

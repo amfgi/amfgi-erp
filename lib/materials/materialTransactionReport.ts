@@ -6,6 +6,7 @@ import {
   resolveTransactionNetLineCost,
 } from '@/lib/stock/transactionFifoUnitCost';
 import { decimalToNumberOrZero } from '@/lib/utils/decimal';
+import { formatDate } from '@/lib/utils/formatters';
 
 export type MaterialTransactionReportKind =
   | 'opening_stock'
@@ -109,11 +110,7 @@ function toDateOnly(date: Date) {
 }
 
 function formatReportDate(date: Date) {
-  return date.toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  });
+  return formatDate(date);
 }
 
 function notePreview(notes: string | null | undefined) {

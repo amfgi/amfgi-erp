@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 
+import { useSingleFlight } from '@/hooks/useSingleFlight';
 import Modal from '@/components/ui/Modal';
 import { Button } from '@/components/ui/shadcn/button';
 import { Input } from '@/components/ui/shadcn/input';
@@ -17,6 +18,7 @@ import {
   sortEmployeeExportRecords,
   type EmployeeExportSortKey,
 } from '@/lib/import-export/employeeExportConfig';
+import { useHrAccessibleCompanies } from '@/components/hr/HrCompanySearchSelect';
 import { useEmployeeMetaOptions } from '@/components/hr/useEmployeeMetaOptions';
 import {
   directoryFilterArrayToValue,
@@ -169,6 +171,7 @@ export default function EmployeeExportModal({
   employeeTypeChoices,
 }: Props) {
   const [fetchEmployeesForExport, { isFetching }] = useLazyGetHrEmployeesForExportQuery();
+  const excelExport = useSingleFlight();
 
   const [q, setQ] = useState('');
   const [statusValues, setStatusValues] = useState<string[]>([]);
@@ -192,9 +195,13 @@ export default function EmployeeExportModal({
   });
 
   const [selectedColumns, setSelectedColumns] = useState<string[]>(DEFAULT_EMPLOYEE_EXPORT_COLUMN_KEYS);
-  const [sortBy, setSortBy] = useState<EmployeeExportSortKey>('fullName');
+  const [sortBy, setSortBy] = useState<EmployeeExportSortKey>('employeeCode');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
   const [includeInstructions, setIncludeInstructions] = useState(true);
+  const wasOpenRef = useRef(false);
+  const selectedCompanyId = directoryFilters.companyId?.trim() ?? '';
+  const { options: companyOptions } = useHrAccessibleCompanies();
+  const selectedCompanyName = companyOptions.find((company) => company.id === selectedCompanyId)?.label ?? '';
 
   const workforceRoleOptions = useMemo(() => {
     const known = WORKFORCE_EMPLOYEE_TYPE_OPTIONS.map((option) => ({
@@ -212,7 +219,7 @@ export default function EmployeeExportModal({
     setStatusValues(directoryFilterValueToArray(filters.status));
     setPortalValues(directoryFilterValueToArray(filters.portal));
     setEmployeeTypeValues(directoryFilterValueToArray(filters.employeeType));
-    setDesignationValues([]);
+    setDesignationValues(directoryFilterValueToArray(filters.designation));
     setDepartmentValues([]);
     setEmploymentTypeValues([]);
     setSignatureGroupValues([]);
@@ -221,17 +228,19 @@ export default function EmployeeExportModal({
   };
 
   useEffect(() => {
-    if (!isOpen) return;
-    resetFilterState(directoryFilters);
-    setSelectedColumns(DEFAULT_EMPLOYEE_EXPORT_COLUMN_KEYS);
-    setSortBy('fullName');
-    setSortDirection('asc');
-    setIncludeInstructions(true);
+    if (isOpen && !wasOpenRef.current) {
+      resetFilterState(directoryFilters);
+      setSelectedColumns(DEFAULT_EMPLOYEE_EXPORT_COLUMN_KEYS);
+      setSortBy('employeeCode');
+      setSortDirection('asc');
+      setIncludeInstructions(true);
+    }
+    wasOpenRef.current = isOpen;
   }, [isOpen, directoryFilters]);
 
   const activeFilters = useMemo<HrEmployeesExportParams>(
-    () =>
-      buildExportFilters({
+    () => ({
+      ...buildExportFilters({
         q,
         status: statusValues,
         portal: portalValues,
@@ -243,6 +252,8 @@ export default function EmployeeExportModal({
         visaHolding: visaHoldingValues,
         expertise: expertiseValues,
       }),
+      ...(selectedCompanyId ? { companyId: selectedCompanyId } : {}),
+    }),
     [
       q,
       statusValues,
@@ -254,6 +265,7 @@ export default function EmployeeExportModal({
       signatureGroupValues,
       visaHoldingValues,
       expertiseValues,
+      selectedCompanyId,
     ]
   );
 
@@ -311,20 +323,34 @@ export default function EmployeeExportModal({
       isOpen={isOpen}
       onClose={onClose}
       title="Export employees"
-      description="Exports all employees matching your filters (up to 10,000). Choose columns and sort order below."
+      description={
+        selectedCompanyName
+          ? `Exports ${selectedCompanyName} employees matching your filters (up to 10,000). Choose columns and sort order below.`
+          : 'Exports every accessible company, one company after another in name order (up to 10,000). Choose columns and sort order below.'
+      }
       size="2xl"
       actions={
         <>
-          <Button type="button" variant="outline" onClick={onClose} disabled={isFetching}>
+          <Button type="button" variant="outline" onClick={onClose} disabled={isFetching || excelExport.pending}>
             Cancel
           </Button>
-          <Button type="button" onClick={() => void runExport()} disabled={isFetching}>
-            {isFetching ? 'Preparing…' : 'Download Excel'}
+          <Button
+            type="button"
+            onClick={() => void excelExport.run(runExport)}
+            loading={excelExport.pending}
+            disabled={isFetching}
+          >
+            {excelExport.pending || isFetching ? 'Preparing…' : 'Download Excel'}
           </Button>
         </>
       }
     >
       <div className="space-y-6">
+        <p className="text-sm text-muted-foreground">
+          {selectedCompanyName
+            ? `Company: ${selectedCompanyName}`
+            : 'All companies. Each company is exported as its own block, in name order.'}
+        </p>
         <section className="space-y-3">
           <h3 className="text-sm font-semibold text-foreground">General filters</h3>
           <div className="space-y-3">

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useSession } from 'next-auth/react';
+import { formatDateTime as formatCalendarDateTime } from '@/lib/utils/formatters';
 
 import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Badge } from '@/components/ui/shadcn/badge';
@@ -30,7 +31,7 @@ function formatQty(value: number) {
 
 function formatDateTime(value: string | null) {
   if (!value) return '-';
-  return new Date(value).toLocaleString();
+  return formatCalendarDateTime(value) || '-';
 }
 
 function formatEvidenceType(value: string | null) {

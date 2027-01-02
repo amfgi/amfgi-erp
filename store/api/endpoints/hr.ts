@@ -27,6 +27,7 @@ export interface HrEmployee {
   phone: string | null;
   designation: string | null;
   department: string | null;
+  employmentType?: string | null;
   photoUrl: string | null;
   status: HrEmployeeStatus;
   portalEnabled: boolean;
@@ -69,6 +70,7 @@ export interface HrEmployeeExportRecord {
   portalEnabled: boolean;
   adminNotes: string | null;
   profileExtension: unknown;
+  company?: { id: string; name: string; slug: string } | null;
   currentCompensation?: HrEmployeeCompensationSnapshot | null;
 }
 
@@ -185,6 +187,8 @@ export type HrEmployeesListResponse = {
   items: HrEmployee[];
   total: number;
   employeeTypes: string[];
+  designations?: string[];
+  designationBlank?: boolean;
   stats: {
     active: number;
     onLeave: number;
@@ -245,6 +249,7 @@ export const hrApi = appApi.injectEndpoints({
         const params = new URLSearchParams();
         params.set('limit', String(limit));
         params.set('offset', String(offset));
+        params.set('sort', 'code');
         appendEmployeeDirectorySearchParams(params, filters);
         return `/hr/employees?${params.toString()}`;
       },

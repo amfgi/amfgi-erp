@@ -8,6 +8,7 @@ import { Alert, AlertDescription } from '@/components/ui/shadcn/alert';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { Card, CardContent } from '@/components/ui/shadcn/card';
 import { cn } from '@/lib/utils';
+import { formatDateTime } from '@/lib/utils/formatters';
 import {
   buildManualAdjustmentLinesFromCount,
   buildStockCountDraftLines,
@@ -420,7 +421,7 @@ export default function StockCountSessionPage() {
                     )}
                     onClick={() => setSelectedSessionId(row.id)}
                   >
-                    <td className="px-3 py-2.5 text-foreground">{new Date(row.updatedAt).toLocaleString()}</td>
+                    <td className="px-3 py-2.5 text-foreground">{formatDateTime(row.updatedAt)}</td>
                     <td className="px-3 py-2.5 font-medium text-foreground">{row.title}</td>
                     <td className="px-3 py-2.5 text-muted-foreground">{row.warehouseName}</td>
                     <td className="px-3 py-2.5 text-muted-foreground">{row.status}</td>
@@ -589,7 +590,7 @@ export default function StockCountSessionPage() {
                     <td className="px-3 py-2.5 text-muted-foreground">{revision.revisionNumber}</td>
                     <td className="px-3 py-2.5 font-medium text-foreground">{revision.action}</td>
                     <td className="px-3 py-2.5 text-muted-foreground">{revision.savedByName || '-'}</td>
-                    <td className="px-3 py-2.5 text-muted-foreground">{new Date(revision.createdAt).toLocaleString()}</td>
+                    <td className="px-3 py-2.5 text-muted-foreground">{formatDateTime(revision.createdAt)}</td>
                   </tr>
                 ))}
               </tbody>

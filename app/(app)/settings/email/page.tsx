@@ -14,6 +14,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/shadcn/input';
 import { Select } from '@/components/ui/shadcn/select';
 import { cn } from '@/lib/utils';
+import { formatDateTime } from '@/lib/utils/formatters';
 
 const SECRET_UNCHANGED = '__UNCHANGED__';
 
@@ -436,7 +437,7 @@ export default function SettingsEmailPage() {
                     {sentMail.map((row) => (
                       <tr key={row.id} className="border-b border-border align-top">
                         <td className="py-2 pr-3 whitespace-nowrap text-muted-foreground">
-                          {new Date(row.createdAt).toLocaleString()}
+                          {formatDateTime(row.createdAt)}
                         </td>
                         <td className="py-2 pr-3">{row.companyName}</td>
                         <td className="py-2 pr-3 whitespace-nowrap">{noticeKindLabel(row.kind)}</td>

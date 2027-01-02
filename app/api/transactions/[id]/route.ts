@@ -2,15 +2,8 @@ import { auth } from '@/auth';
 import { prisma } from '@/lib/db/prisma';
 import { serializeJobWithContacts } from '@/lib/jobs/jobContacts';
 import { jobForPrintSelect } from '@/lib/jobs/jobPrintSelect';
-import { buildTransactionActorFields } from '@/lib/utils/auditActor';
 import { successResponse, errorResponse } from '@/lib/utils/apiResponse';
-import { decimalToNumberOrZero } from '@/lib/utils/decimal';
-import {
-  consumeTransactionBatchQuantities,
-  normalizeTransactionBatchLinks,
-  restoreTransactionBatchQuantities,
-} from '@/lib/utils/transactionBatchLinks';
-import { applyMaterialWarehouseDelta, resolveEffectiveWarehouse } from '@/lib/warehouses/stockWarehouses';
+import { reverseAndDeleteStockTransaction } from '@/lib/stock/reverseAndDeleteTransaction';
 import { publishLiveUpdate } from '@/lib/live-updates/server';
 
 function isReconcileTransaction(notes?: string | null) {
@@ -109,7 +102,6 @@ export async function DELETE(_: Request, { params }: { params: Promise<{ id: str
   const companyId = session.user.activeCompanyId;
 
   try {
-    const actorFields = buildTransactionActorFields(session.user);
     const result = await prisma.$transaction(async (tx) => {
       // Get the transaction
       const txn = await tx.transaction.findUnique({
@@ -136,132 +128,13 @@ export async function DELETE(_: Request, { params }: { params: Promise<{ id: str
         }
       }
 
-      // Create reversal transaction for audit trail instead of just deleting
-      if (txn.type === 'STOCK_OUT' || txn.type === 'RETURN') {
-        // Reverse the stock impact
-        await tx.material.update({
-          where: { id: txn.materialId },
-          data: {
-            currentStock: {
-              increment: txn.type === 'STOCK_OUT' ? txn.quantity : -txn.quantity,
-            },
-          },
-        });
-        const reversalWarehouse = await resolveEffectiveWarehouse(tx, {
-          companyId,
-          materialId: txn.materialId,
-          warehouseId: txn.warehouseId,
-        });
-        await applyMaterialWarehouseDelta(
-          tx,
-          companyId,
-          txn.materialId,
-          reversalWarehouse.warehouseId,
-          txn.type === 'STOCK_OUT'
-            ? decimalToNumberOrZero(txn.quantity)
-            : -decimalToNumberOrZero(txn.quantity)
-        );
-
-        // Restore batch quantities for STOCK_OUT
-        if (txn.type === 'STOCK_OUT' && txn.batchesUsed && txn.batchesUsed.length > 0) {
-          await restoreTransactionBatchQuantities(
-            tx,
-            normalizeTransactionBatchLinks(txn.batchesUsed)
-          );
-        }
-
-        if (txn.type === 'RETURN' && txn.batchesUsed && txn.batchesUsed.length > 0) {
-          await consumeTransactionBatchQuantities(
-            tx,
-            normalizeTransactionBatchLinks(txn.batchesUsed),
-            'Stock changed while deleting this return. Please refresh and retry.'
-          );
-        }
-
-        // Create reversal transaction for ledger
-        await tx.transaction.create({
-          data: {
-            companyId,
-            type: 'REVERSAL',
-            materialId: txn.materialId,
-            warehouseId: reversalWarehouse.warehouseId,
-            quantity: txn.quantity,
-            jobId: txn.jobId,
-            notes: `Reversal of ${txn.type} - ${txn.notes || ''}`,
-            date: new Date(),
-            ...actorFields,
-          },
-        });
-      }
-
-      // Delete the original transaction (cascade will remove batchesUsed)
-      await tx.transaction.delete({
-        where: { id },
+      // Reverses stock and deletes linked RETURN children before the parent STOCK_OUT
+      // (Transaction.parent is onDelete: Restrict, so children must go first).
+      await reverseAndDeleteStockTransaction(tx, {
+        companyId,
+        transactionId: txn.id,
+        sessionUser: session.user,
       });
-
-      // If this was a STOCK_OUT, also delete any linked RETURN transactions
-      if (txn.type === 'STOCK_OUT') {
-        const returnTxns = await tx.transaction.findMany({
-          where: {
-            parentTransactionId: txn.id,
-          },
-          include: {
-            batchesUsed: true,
-          },
-        });
-
-        for (const returnTxn of returnTxns) {
-          // Reverse RETURN stock impact
-          await tx.material.update({
-            where: { id: returnTxn.materialId },
-            data: {
-              currentStock: {
-                increment: -returnTxn.quantity,
-              },
-            },
-          });
-          const returnWarehouse = await resolveEffectiveWarehouse(tx, {
-            companyId,
-            materialId: returnTxn.materialId,
-            warehouseId: returnTxn.warehouseId,
-          });
-          await applyMaterialWarehouseDelta(
-            tx,
-            companyId,
-            returnTxn.materialId,
-            returnWarehouse.warehouseId,
-            -decimalToNumberOrZero(returnTxn.quantity)
-          );
-
-          if (returnTxn.batchesUsed && returnTxn.batchesUsed.length > 0) {
-            await consumeTransactionBatchQuantities(
-              tx,
-              normalizeTransactionBatchLinks(returnTxn.batchesUsed),
-              'Stock changed while deleting a linked return. Please refresh and retry.'
-            );
-          }
-
-          // Create reversal for RETURN transaction
-          await tx.transaction.create({
-            data: {
-              companyId,
-              type: 'REVERSAL',
-              materialId: returnTxn.materialId,
-              warehouseId: returnWarehouse.warehouseId,
-              quantity: returnTxn.quantity,
-              jobId: returnTxn.jobId,
-              notes: `Reversal of RETURN - ${returnTxn.notes || ''}`,
-              date: new Date(),
-              ...actorFields,
-            },
-          });
-
-          // Delete the RETURN transaction (cascade will remove batchesUsed)
-          await tx.transaction.delete({
-            where: { id: returnTxn.id },
-          });
-        }
-      }
 
       return { deleted: true };
     });

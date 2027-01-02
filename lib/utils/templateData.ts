@@ -909,7 +909,7 @@ export const MOCK_PREVIEW_DATA: TemplateDataContext = {
   },
   dn: {
     number: 'DN-2026-0042',
-    date: new Date().toLocaleDateString('en-AE', { day: '2-digit', month: 'short', year: 'numeric' }),
+    date: formatDate(new Date()),
     notes: 'Delivery for Phase 1 project. Items packed and ready.',
     totalCost: 5250,
     quantity: 3,
@@ -984,11 +984,7 @@ export const MOCK_PREVIEW_DATA: TemplateDataContext = {
       unit: 'PCS',
     },
   ],
-  today: new Date().toLocaleDateString('en-AE', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  }),
+  today: formatDate(new Date()),
 };
 
 export const MOCK_SUBCONTRACT_DN_DATA: TemplateDataContext = {
@@ -1054,7 +1050,7 @@ export const MOCK_GRN_DATA: GoodsReceiptContext = {
   company: MOCK_PREVIEW_DATA.company,
   grn: {
     number: 'GRN-2024-089',
-    date: new Date().toLocaleDateString('en-AE', { day: '2-digit', month: 'short', year: 'numeric' }),
+    date: formatDate(new Date()),
     totalCost: 8750,
     notes: 'Goods received in good condition. Inspected and accepted.',
   },

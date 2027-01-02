@@ -1,5 +1,6 @@
 import type { Employee, EmployeeStatus, Prisma, PrismaClient } from '@prisma/client';
 
+import { isTemporaryEmploymentType } from '@/lib/hr/employeeCodeSettings';
 import { employeeTypeFromProfileExtension } from '@/lib/hr/employeeTypeSettings';
 import { parseWorkforceProfile } from '@/lib/hr/workforceProfile';
 
@@ -198,6 +199,85 @@ export function sortEmployeesByName<T extends Pick<Employee, 'fullName'> & { pre
   rows: T[]
 ): T[] {
   return [...rows].sort(compareEmployeesBySortLabel);
+}
+
+type EmployeeCodeSerialSource = Pick<Employee, 'fullName'> & {
+  preferredName?: string | null;
+  employeeCode?: string | null;
+  employmentType?: string | null;
+};
+
+/** Trailing digits are the shared serial. The text before them is the prefix. */
+export function employeeCodeSerialParts(code: string | null | undefined): {
+  sequence: number | null;
+  prefix: string;
+} {
+  const trimmed = String(code ?? '').trim();
+  const match = /^(.*?)(\d+)$/.exec(trimmed);
+  if (!match) return { sequence: null, prefix: trimmed };
+  const sequence = Number(match[2]);
+  if (!Number.isFinite(sequence)) return { sequence: null, prefix: trimmed };
+  return { sequence, prefix: match[1] };
+}
+
+/** Number first, then prefix, then name. Codes with no trailing number sort last. */
+export function compareEmployeesByCodeSerial(a: EmployeeCodeSerialSource, b: EmployeeCodeSerialSource): number {
+  const aParts = employeeCodeSerialParts(a.employeeCode);
+  const bParts = employeeCodeSerialParts(b.employeeCode);
+  if (aParts.sequence === null || bParts.sequence === null) {
+    if (aParts.sequence === null && bParts.sequence === null) {
+      const prefixCmp = aParts.prefix.localeCompare(bParts.prefix, undefined, { sensitivity: 'base' });
+      if (prefixCmp !== 0) return prefixCmp;
+      return compareEmployeesBySortLabel(a, b);
+    }
+    return aParts.sequence === null ? 1 : -1;
+  }
+  if (aParts.sequence !== bParts.sequence) return aParts.sequence - bParts.sequence;
+  const prefixCmp = aParts.prefix.localeCompare(bParts.prefix, undefined, { sensitivity: 'base' });
+  if (prefixCmp !== 0) return prefixCmp;
+  return compareEmployeesBySortLabel(a, b);
+}
+
+export function sortEmployeesByCodeSerial<T extends EmployeeCodeSerialSource>(rows: T[]): T[] {
+  return [...rows].sort(compareEmployeesByCodeSerial);
+}
+
+type EmployeeCompanyNameSource = {
+  company?: { name?: string | null } | null;
+};
+
+/** Blank company names sort after named companies. Named companies are A–Z. */
+export function compareEmployeesByCompanyName(a: EmployeeCompanyNameSource, b: EmployeeCompanyNameSource): number {
+  const aName = a.company?.name?.trim() ?? '';
+  const bName = b.company?.name?.trim() ?? '';
+  if (!aName || !bName) {
+    if (!aName && !bName) return 0;
+    return aName ? -1 : 1;
+  }
+  return aName.localeCompare(bName, undefined, { sensitivity: 'base' });
+}
+
+/** Regular employees before Temporary. Missing employment type stays with the regular list. */
+export function compareEmployeesByTemporaryLast(
+  a: { employmentType?: string | null },
+  b: { employmentType?: string | null }
+): number {
+  const aTemporary = isTemporaryEmploymentType(a.employmentType) ? 1 : 0;
+  const bTemporary = isTemporaryEmploymentType(b.employmentType) ? 1 : 0;
+  return aTemporary - bTemporary;
+}
+
+/** Company name, then regular employees, then that company's temporary employees, then code serial. */
+export function sortEmployeesByCompanyThenCode<
+  T extends EmployeeCodeSerialSource & EmployeeCompanyNameSource,
+>(rows: T[]): T[] {
+  return [...rows].sort((a, b) => {
+    const companyCmp = compareEmployeesByCompanyName(a, b);
+    if (companyCmp !== 0) return companyCmp;
+    const temporaryCmp = compareEmployeesByTemporaryLast(a, b);
+    if (temporaryCmp !== 0) return temporaryCmp;
+    return compareEmployeesByCodeSerial(a, b);
+  });
 }
 
 export function readEmployeeDirectoryFiltersFromSearchParams(

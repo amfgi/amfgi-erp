@@ -1,3 +1,4 @@
+import { formatWeekdayDate } from '@/lib/utils/formatters';
 import type {
   AttendanceGridDraftRow,
   AttendanceGridEmployee,
@@ -65,9 +66,7 @@ export function employeeDisplayName(employee: AttendanceSheetEmployee | undefine
 }
 
 export function formatWorkDateLabel(ymd: string): string {
-  const d = new Date(`${ymd}T12:00:00`);
-  if (Number.isNaN(d.getTime())) return ymd;
-  return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  return formatWeekdayDate(ymd) || ymd;
 }
 
 export function toDateYmd(value: string | Date): string {

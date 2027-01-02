@@ -3,7 +3,9 @@
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useBreadcrumbLabel } from '@/components/layout/BreadcrumbLabel';
 import toast from 'react-hot-toast';
+import { formatDateTime } from '@/lib/utils/formatters';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/shadcn/button';
 import {
@@ -107,6 +109,7 @@ export default function SupplierEditor({
   const [formDraft, setFormDraft] = useState<SupplierPartyFormState | null>(null);
   const [isActiveDraft, setIsActiveDraft] = useState<boolean | null>(null);
   const form = formDraft ?? baseForm;
+  useBreadcrumbLabel(isEdit ? form.name : null);
   const isActive = isActiveDraft ?? baseIsActive;
 
   const saving = isCreating || isUpdating;
@@ -259,7 +262,7 @@ export default function SupplierEditor({
                 <div>
                   <dt className="text-xs text-slate-500">externalSyncedAt</dt>
                   <dd className="mt-1 text-sm font-medium text-slate-900 dark:text-white">
-                    {supplier?.externalSyncedAt ? new Date(supplier.externalSyncedAt).toLocaleString() : 'Never'}
+                    {supplier?.externalSyncedAt ? formatDateTime(supplier.externalSyncedAt) : 'Never'}
                   </dd>
                 </div>
               </dl>
@@ -485,7 +488,7 @@ export default function SupplierEditor({
               <Button type="submit" className="w-full" disabled={saving}>
                 {saving ? 'Saving…' : isEdit ? 'Update Supplier' : 'Create Supplier'}
               </Button>
-              <Button type="button" variant="ghost" className="w-full" onClick={() => router.push('/suppliers')} disabled={saving}>
+              <Button type="button" variant="ghost" className="w-full" data-nav-href="/suppliers" onClick={() => router.push('/suppliers')} disabled={saving}>
                 Cancel
               </Button>
             </div>

@@ -3,18 +3,21 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
+import { useBreadcrumbLabel } from '@/components/layout/BreadcrumbLabel';
 import { Button, buttonVariants } from '@/components/ui/shadcn/button';
 import { cn } from '@/lib/utils';
 import FileInput from '@/components/ui/FileInput';
 import Modal from '@/components/ui/Modal';
 import SearchSelect from '@/components/ui/SearchSelect';
+import { formatDate, formatDateTime } from '@/lib/utils/formatters';
+import { receiptNumberFromPriceLogNote } from '@/lib/utils/priceLogNotes';
+import { MaterialSupplierLog } from '@/components/stock/MaterialSupplierLog';
 import toast from 'react-hot-toast';
 import {
   useCreateCategoryMutation,
   useCreateMaterialLogMutation,
   useCreateMaterialMutation,
   useCreateMaterialUomMutation,
-  useCreatePriceLogMutation,
   useCreateUnitMutation,
   useCreateWarehouseMutation,
   useDeleteMaterialUomMutation,
@@ -120,6 +123,37 @@ function formatNumber(value?: number | null) {
   return new Intl.NumberFormat('en-US', { maximumFractionDigits: 3 }).format(value);
 }
 
+function byNewestApplied<T extends { id: string; timestamp: string | Date }>(rows: T[]) {
+  return [...rows].sort((left, right) => {
+    const delta = new Date(right.timestamp).getTime() - new Date(left.timestamp).getTime();
+    if (delta !== 0) return delta;
+    return right.id.localeCompare(left.id);
+  });
+}
+
+function formatHistoryAmount(currencyCode: string, amount: number | string) {
+  return `${currencyCode} ${Number(amount)}`;
+}
+
+function PriceHistoryNote({ notes }: { notes?: string | null }) {
+  if (!notes) return null;
+  const receiptNumber = receiptNumberFromPriceLogNote(notes);
+  if (!receiptNumber) {
+    return <p className="mt-2 text-xs italic text-muted-foreground">{notes}</p>;
+  }
+  return (
+    <p className="mt-2 text-xs italic text-muted-foreground">
+      Updated via goods receipt:{' '}
+      <Link
+        href={`/stock/goods-receipt/receive?view=${encodeURIComponent(receiptNumber)}`}
+        className="font-medium text-primary underline underline-offset-2"
+      >
+        {receiptNumber}
+      </Link>
+    </p>
+  );
+}
+
 function inputClassName() {
   return 'w-full rounded-md border border-border bg-background px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring';
 }
@@ -212,7 +246,6 @@ function MaterialEditor({
   const [createCategory] = useCreateCategoryMutation();
   const [createWarehouse] = useCreateWarehouseMutation();
   const [createMaterialLog] = useCreateMaterialLogMutation();
-  const [createPriceLog] = useCreatePriceLogMutation();
   const [upsertMaterialAssembly] = useUpsertMaterialAssemblyMutation();
 
   const [unitModal, setUnitModal] = useState(false);
@@ -231,6 +264,7 @@ function MaterialEditor({
   const [stockType, setStockType] = useState(material?.stockType ?? '');
   const [allowNegativeConsumption, setAllowNegativeConsumption] = useState(material?.allowNegativeConsumption ?? false);
   const [externalItemName, setExternalItemName] = useState(material?.externalItemName ?? '');
+  const [ids, setIds] = useState(material?.ids ?? '');
   const [reorderLevel, setReorderLevel] = useState(material?.reorderLevel?.toString() ?? '');
   const [unitCost, setUnitCost] = useState(material?.unitCost?.toString() ?? '');
   const [netWeight, setNetWeight] = useState(material?.netWeight?.toString() ?? '');
@@ -270,6 +304,7 @@ function MaterialEditor({
     setStockType(material.stockType ?? '');
     setAllowNegativeConsumption(material.allowNegativeConsumption ?? false);
     setExternalItemName(material.externalItemName ?? '');
+    setIds(material.ids ?? '');
     setReorderLevel(material.reorderLevel?.toString() ?? '');
     setUnitCost(material.unitCost?.toString() ?? '');
     setNetWeight(material.netWeight?.toString() ?? '');
@@ -316,6 +351,8 @@ function MaterialEditor({
     );
   }, [materialAssembly, isCreateMode, isStockAssembly]);
 
+  const newestMaterialLogs = useMemo(() => byNewestApplied(materialLogs), [materialLogs]);
+  const newestPriceLogs = useMemo(() => byNewestApplied(priceLogs), [priceLogs]);
   const assemblyMaterialOptions = useMemo(
     () =>
       allMaterials.filter((entry) => entry.id !== material?.id && entry.isActive).map((entry) => ({
@@ -346,6 +383,7 @@ function MaterialEditor({
     : parseFloat(unitCost) || 0;
 
   const pageTitle = isCreateMode ? 'New material' : material.name;
+  useBreadcrumbLabel(isCreateMode ? null : material?.name);
   const pageSubtitle = isCreateMode
     ? 'Set the stock base, costing, and warehouse defaults in one compact pass.'
     : 'Update stock settings, packaging conversions, and change history.';
@@ -502,6 +540,7 @@ function MaterialEditor({
         stockType: stockType.trim(),
         allowNegativeConsumption,
         externalItemName: externalItemName.trim() || undefined,
+        ids: ids.trim() || (isCreateMode ? undefined : null),
         imageUrl,
         photoGallery: galleryFiles,
         documentFiles,
@@ -531,6 +570,8 @@ function MaterialEditor({
           externalItemName: { from: null, to: externalItemName || null },
         };
 
+        if (ids.trim()) changes.ids = { from: null, to: ids.trim() };
+
         if (description) changes.description = { from: null, to: description };
         const createdReorderLevel = parseReorderLevelInput(reorderLevel);
         if (createdReorderLevel !== null) changes.reorderLevel = { from: null, to: createdReorderLevel };
@@ -546,16 +587,6 @@ function MaterialEditor({
           action: 'created',
           changes,
         }).unwrap();
-
-        const parsedUnitCost = useAssemblyDynamicCost ? calculatedAssemblyUnitCost : parseFloat(unitCost) || 0;
-        if (parsedUnitCost > 0) {
-          await createPriceLog({
-            materialId: result.id,
-            previousPrice: 0,
-            currentPrice: parsedUnitCost,
-            source: 'manual',
-          }).unwrap();
-        }
 
         if (stockType === 'Stock Assembly') {
           await upsertMaterialAssembly({
@@ -575,9 +606,6 @@ function MaterialEditor({
         router.push(`/stock/materials/${result.id}`);
         return;
       }
-
-      const previousUnitCost = material.unitCost || 0;
-      const newUnitCost = useAssemblyDynamicCost ? calculatedAssemblyUnitCost : parseFloat(unitCost) || 0;
 
       await updateMaterial({ id: material.id, data: payload }).unwrap();
 
@@ -604,8 +632,8 @@ function MaterialEditor({
         };
       }
       if (unit !== material.unit) changes.unit = { from: material.unit, to: unit };
-      if (category !== material.category) changes.category = { from: material.category || null, to: category || null };
-      if (warehouse !== material.warehouse) changes.warehouse = { from: material.warehouse || null, to: warehouse || null };
+      if (category !== (material.category ?? '')) changes.category = { from: material.category || null, to: category || null };
+      if (warehouse !== (material.warehouse ?? '')) changes.warehouse = { from: material.warehouse || null, to: warehouse || null };
       if (stockType !== material.stockType) changes.stockType = { from: material.stockType, to: stockType };
       if (allowNegativeConsumption !== material.allowNegativeConsumption) {
         changes.allowNegativeConsumption = {
@@ -613,10 +641,16 @@ function MaterialEditor({
           to: allowNegativeConsumption ? 'Yes' : 'No',
         };
       }
-      if (externalItemName !== material.externalItemName) {
+      if (externalItemName !== (material.externalItemName ?? '')) {
         changes.externalItemName = {
           from: material.externalItemName || null,
           to: externalItemName || null,
+        };
+      }
+      if (ids.trim() !== (material.ids ?? '')) {
+        changes.ids = {
+          from: material.ids || null,
+          to: ids.trim() || null,
         };
       }
       const nextReorderLevel = parseReorderLevelInput(reorderLevel);
@@ -662,15 +696,6 @@ function MaterialEditor({
           materialId: material.id,
           action: 'updated',
           changes,
-        }).unwrap();
-      }
-
-      if (previousUnitCost !== newUnitCost) {
-        await createPriceLog({
-          materialId: material.id,
-          previousPrice: previousUnitCost,
-          currentPrice: newUnitCost,
-          source: 'manual',
         }).unwrap();
       }
 
@@ -768,7 +793,7 @@ function MaterialEditor({
 
         <div className="flex shrink-0 flex-wrap gap-2">
           {!isCreateMode ? (
-            <Button variant="outline" size="sm" onClick={() => router.push('/stock/materials')}>
+            <Button variant="outline" size="sm" data-nav-href="/stock/materials" onClick={() => router.push('/stock/materials')}>
               Back to materials
             </Button>
           ) : null}
@@ -800,12 +825,12 @@ function MaterialEditor({
             label: 'Unit cost',
             value:
               resolvedUnitCostValue > 0 || unitCost || material?.unitCost !== undefined
-                ? `${currencyCode} ${resolvedUnitCostValue.toFixed(2)}`
+                ? `${currencyCode} ${resolvedUnitCostValue.toFixed(4)}`
                 : '-',
             note: useAssemblyDynamicCost
               ? 'Calculated from assembly components'
               : latestPriceLog
-                ? `Latest change ${new Date(latestPriceLog.timestamp).toLocaleDateString()}`
+                ? `Latest change ${formatDate(latestPriceLog.timestamp)}`
                 : 'Manual cost baseline',
           },
           {
@@ -969,6 +994,16 @@ function MaterialEditor({
                   onChange={(e) => setExternalItemName(e.target.value)}
                   className={inputClassName()}
                   placeholder="e.g. QuickBooks item code"
+                />
+              </FieldShell>
+
+              <FieldShell label="IDs" hint="Codes, tags or numbers. Saved exactly as typed.">
+                <input
+                  value={ids}
+                  onChange={(e) => setIds(e.target.value)}
+                  maxLength={2000}
+                  className={inputClassName()}
+                  placeholder="e.g. abcd, Abcd, GHGF"
                 />
               </FieldShell>
 
@@ -1547,16 +1582,16 @@ function MaterialEditor({
                 <div>
                   <h3 className="mb-3 text-sm font-medium text-foreground">Material edits</h3>
                   <div className="space-y-3">
-                    {materialLogs.length === 0 ? (
+                    {newestMaterialLogs.length === 0 ? (
                       <p className="text-sm text-muted-foreground">No edits yet.</p>
                     ) : (
-                      materialLogs.map((log) => (
+                      newestMaterialLogs.map((log) => (
                         <div key={log.id} className="rounded-xl border border-border bg-muted/40 p-3 dark:border-border dark:bg-muted/30">
                           <div className="flex items-center justify-between gap-3">
                             <span className="text-sm font-medium text-emerald-700 dark:text-emerald-300">
                               {log.action === 'created' ? 'Created' : 'Updated'}
                             </span>
-                            <span className="text-xs text-muted-foreground">{new Date(log.timestamp).toLocaleString()}</span>
+                            <span className="text-xs text-muted-foreground">{formatDateTime(log.timestamp)}</span>
                           </div>
                           <p className="mt-1 text-xs text-muted-foreground">
                             Changed by <span className="text-foreground">{log.changedBy || 'System'}</span>
@@ -1580,30 +1615,43 @@ function MaterialEditor({
                 <div>
                   <h3 className="mb-3 text-sm font-medium text-foreground">Price history</h3>
                   <div className="space-y-3">
-                    {priceLogs.length === 0 ? (
+                    {newestPriceLogs.length === 0 ? (
                       <p className="text-sm text-muted-foreground">No price changes.</p>
                     ) : (
-                      priceLogs.map((log) => (
+                      newestPriceLogs.map((log) => (
                         <div key={log.id} className="rounded-xl border border-border bg-muted/40 p-3 text-sm dark:border-border dark:bg-muted/30">
                           <div className="flex items-center justify-between gap-3">
                             <span className="font-medium text-foreground">
                               {log.source === 'manual' ? 'Manual update' : 'Bill-linked'}
                             </span>
-                            <span className={log.currentPrice > log.previousPrice ? 'text-red-600 dark:text-red-300' : 'text-emerald-700 dark:text-emerald-300'}>
-                              {currencyCode} {log.previousPrice} → {currencyCode} {log.currentPrice}
+                            <span className={Number(log.currentPrice) > Number(log.previousPrice) ? 'text-red-600 dark:text-red-300' : 'text-emerald-700 dark:text-emerald-300'}>
+                              {formatHistoryAmount(currencyCode, log.previousPrice)} → {formatHistoryAmount(currencyCode, log.currentPrice)}
                             </span>
                           </div>
-                          <p className="mt-2 text-xs text-muted-foreground">{new Date(log.timestamp).toLocaleString()}</p>
+                          {log.enteredPrice != null && log.enteredPrice !== '' ? (
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              Entered {currencyCode} {Number(log.enteredPrice).toFixed(2)}
+                            </p>
+                          ) : null}
+                          <p className="mt-2 text-xs text-muted-foreground">{formatDateTime(log.timestamp)}</p>
                           <p className="mt-1 text-xs text-muted-foreground">
                             Changed by <span className="text-foreground">{log.changedBy || 'System'}</span>
                           </p>
-                          {log.notes ? <p className="mt-2 text-xs italic text-muted-foreground">{log.notes}</p> : null}
+                          <PriceHistoryNote notes={log.notes} />
                         </div>
                       ))
                     )}
                   </div>
                 </div>
               </div>
+              {material ? (
+                <MaterialSupplierLog
+                  materialId={material.id}
+                  materialName={material.name}
+                  unit={material.unit}
+                  currencyCode={currencyCode}
+                />
+              ) : null}
             </SectionShell>
           ) : null}
         </div>
@@ -1618,7 +1666,7 @@ function MaterialEditor({
                   label: 'Unit cost',
                   value:
                     resolvedUnitCostValue > 0 || unitCost || material?.unitCost !== undefined
-                      ? `${currencyCode} ${resolvedUnitCostValue.toFixed(2)}`
+                      ? `${currencyCode} ${resolvedUnitCostValue.toFixed(4)}`
                       : '-',
                 },
                 { label: 'Warehouse', value: warehouse || material?.warehouse || '-' },

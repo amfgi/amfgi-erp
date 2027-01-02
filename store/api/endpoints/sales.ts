@@ -1,4 +1,5 @@
 import { appApi } from '../appApi';
+import type { QuotationCompanyInfo } from '@/lib/sales/quotationCompanyInfo';
 import type { QuotationDocument } from '@/lib/sales/quotationDocument';
 
 export type SalesStage = 'QUERY' | 'QUOTATION' | 'PURCHASE_ORDER';
@@ -18,10 +19,14 @@ export type SalesLine = {
   fields: SalesLineField[];
 };
 
-export type SalesRevision = {
+export type SalesRevisionMeta = {
   id: string;
   revision: number;
   quotationLabel: string;
+  createdAt: string;
+};
+
+export type SalesRevision = SalesRevisionMeta & {
   snapshot: {
     quotationMode: 'SINGLE' | 'MULTIPLE';
     startDate: string | null;
@@ -39,7 +44,6 @@ export type SalesRevision = {
       }>;
     }>;
   };
-  createdAt: string;
 };
 
 export type SalesOption = {
@@ -99,7 +103,7 @@ export type SalesRecord = {
   poValue: number | null;
   budgetDetails: string | null;
   purchaseOrderNotes: string | null;
-  revisions: SalesRevision[];
+  revisions: SalesRevisionMeta[];
   jobId: string | null;
   currencyCode: string;
   customer: {
@@ -121,7 +125,7 @@ export type SalesRecord = {
   attachments: SalesAttachment[];
   job: { id: string; jobNumber: string } | null;
   quotationDocument: QuotationDocument | null;
-  company: { letterheadUrl: string | null; name: string } | null;
+  company: { letterheadUrl: string | null; name: string; quotationInfo: QuotationCompanyInfo | null } | null;
   forwarded?: boolean;
 };
 
@@ -190,6 +194,11 @@ const salesApi = appApi.injectEndpoints({
     getSalesQuery: builder.query<SalesRecord, string>({
       query: (id) => `/sales/queries/${id}`,
       transformResponse: (response: { data: SalesRecord }) => response.data,
+      providesTags: (_result, _error, id) => [{ type: 'SalesQuery', id }],
+    }),
+    getSalesRevisions: builder.query<SalesRevision[], string>({
+      query: (id) => `/sales/queries/${id}/revisions`,
+      transformResponse: (response: { data: SalesRevision[] }) => response.data,
       providesTags: (_result, _error, id) => [{ type: 'SalesQuery', id }],
     }),
     getSalesmen: builder.query<SalesmanOption[], void>({
@@ -405,6 +414,7 @@ const salesApi = appApi.injectEndpoints({
 export const {
   useGetSalesQueriesQuery,
   useGetSalesQueryQuery,
+  useGetSalesRevisionsQuery,
   useGetSalesmenQuery,
   useCreateSalesQueryMutation,
   useDeleteSalesQueryMutation,
